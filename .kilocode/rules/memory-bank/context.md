@@ -1,3 +1,11 @@
+## 2026-12-01 — Last-N short 4–24, full Long catalog, floors do not drop
+
+Canonical `/workspace/CTS-K-N`, dirty on main `ee9aaa5` until the containing PR. Checkpoint `/workspace/backups/CTS-K-N/20261201T143139Z-before-lastn-short-4-24-pf-floor`. Empty or scalar settings process all four stages: Long 10–70 step 5, Short 4–24 step 4, Last 1–5, both signs (1,560 choices). Explicit grids stay exact. Classic PF and the PositionCost ratio are separate floors, both at least the stage minimum 1.10. A mature own tape below the parent ratio is rejected; a short own tape still bootstraps. Ring cap 800.
+
+Focused tests passed: `shared/cts-lastn/blocks.test.ts`, `lib/trade-simulation/last-n-stage-score.test.ts`, `__tests__/unit/independent-stage-last-n.test.ts` (native 2 children per parent) and `__tests__/unit/coherent-stage-thresholds.test.ts`.
+
+Paper sim `reports/trade-sim-5d-3d-30sym`: 5 trading days, 3 prehistory days, 30 symbols, end `2026-12-01T00:00:00Z`, 846s, exit 0. No keys, no orders. Axis +23.41 USD, PF 3.668. Normal −64.47, PF 0.485. Last-N base 432 passes, PF 0.359; main/real/live 428 passes, same PF. No Last-N cell was profitable, so stage PF, minimum step and the Axis derivation were not retuned. Not production readiness.
+
 ## 2026-12-01 — Last-N short 12–24, every Last sign, all stages
 
 Canonical `/workspace/CTS-K-N`, merged to main as `3a43e22` in [PR 595](https://github.com/mxssnx-creator/CTS-K-N/pull/595), from `3cb5595`. Verified pre-edit checkpoint `/workspace/backups/CTS-K-N/20261201T131925Z-before-lastn-short-12-24`. Empty or scalar `lastNBlocks` process base, main, real and live with Short 12/16/20/24, Last counts 1–5, and both Last signs independent (400 choices per stage, catalog 1,040). Explicit grids are unchanged. Focused tests: `shared/cts-lastn/blocks.test.ts`, `lib/trade-simulation/last-n-stage-score.test.ts`, and `__tests__/unit/independent-stage-last-n.test.ts` (7 passed, including native 2 children per parent).

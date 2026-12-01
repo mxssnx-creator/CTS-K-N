@@ -254,6 +254,22 @@ export function mainTradePfRatioPasses(
 }
 
 /**
+ * Floor for a child lane. The stage minimum never falls, and a measured parent
+ * ratio above that minimum is kept, so a later stage cannot qualify a Set
+ * whose PositionCost ratio is below the Set it came from. The 99 no-loss
+ * profit-factor sentinel is not a ratio and is ignored.
+ */
+export function promotionProfitFactorFloor(stageMin: number, ...measured: unknown[]): number {
+  let floor = Number.isFinite(stageMin) && stageMin > 0 ? stageMin : 1
+  for (const raw of measured) {
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value <= floor || value >= 99) continue
+    floor = value
+  }
+  return floor
+}
+
+/**
  * Coherent ProfitFactor thresholds across the stage pipeline.
  *
  * Every stage compares the same kind of figure (`avgProfitFactor`) against its

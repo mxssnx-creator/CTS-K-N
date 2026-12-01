@@ -133,6 +133,7 @@ import {
   mainTradePfRatioToGrossMovePct,
   movePctToMainTradePfRatio,
   normalizeMainTradeStagePfRatio,
+  promotionProfitFactorFloor,
   resolveCoherentStageThresholds,
   scaleMainTradePfCoordinate,
 } from "@/lib/main-trade-profit-factor"
@@ -3315,7 +3316,17 @@ export class StrategyCoordinator {
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
         const selection = selectStageLastNWindow(historyKeys, tapes, policy, {
           ...metrics,
-          minProfitFactor: Math.max(metrics.minProfitFactor, Number(source.blockMinimumProfitFactor) || 0),
+          // Every Long/Short/Last choice is processed. The ratio floor is the
+          // stage minimum, raised only by this Set's own Block minimum — not
+          // by the indication factor or by a shorter parent's window, both of
+          // which dropped legal lanes. Classic PF uses the stage minimum on
+          // its own scale, so a PositionCost ratio cannot fail it.
+          minProfitFactor: promotionProfitFactorFloor(
+            metrics.minProfitFactor,
+            source.blockMinimumProfitFactor,
+          ),
+          minClassicProfitFactor: metrics.minProfitFactor,
+          parentProfitFactor: Number(source.prevPos?.positionCostRatio) || 0,
         })
         if (!selection) continue
         const { stats, historySetKey } = selection

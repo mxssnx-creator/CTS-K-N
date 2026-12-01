@@ -79,19 +79,41 @@ export function prepareStageLastNTape(records: string[], profitFactorFloor = set
 
 export type StageLastNTape = ReturnType<typeof prepareStageLastNTape>
 
-/** One measured parent tape can bootstrap a lane until its exact window matures. */
+/** One measured parent tape can bootstrap a lane until its exact window matures.
+ * `minProfitFactor` is the PositionCost ratio floor (stage minimum, or the
+ * parent Set's measured ratio when that is higher). `minClassicProfitFactor`
+ * is the realised gross/gross floor. It is not the PositionCost ratio: a
+ * window can clear ratio 1.5 with a classic factor of 1.2, and using the
+ * ratio there rejects the same parent tape that just qualified.
+ */
 export function selectStageLastNWindow(
   historyKeys: readonly string[],
   tapes: ReadonlyMap<string, StageLastNTape>,
   policy: BlockPolicy,
-  metrics: { minProfitFactor: number; maxDrawdownTime: number; maxDrawdownRatio?: number },
+  metrics: {
+    minProfitFactor: number
+    minClassicProfitFactor?: number
+    /** Measured parent PositionCost ratio. Applied only to the lane's own mature tape, not to a bootstrap of that parent. */
+    parentProfitFactor?: number
+    maxDrawdownTime: number
+    maxDrawdownRatio?: number
+  },
 ): { historySetKey: string; stats: PosWindowStats } | undefined {
+  const classicFloor = Number.isFinite(metrics.minClassicProfitFactor) && (metrics.minClassicProfitFactor as number) > 0
+    ? metrics.minClassicProfitFactor as number
+    : metrics.minProfitFactor
+  const ownKey = historyKeys[0]
   for (const historySetKey of historyKeys) {
     const tape = tapes.get(historySetKey)
     if (!tape) continue
     const { state, stats } = tape(policy)
     if (state === "insufficient") continue
-    if (!stats || stats.positionCostRatio < metrics.minProfitFactor ||
+    const realized = stats?.profitFactor
+    const realizedHolds = realized === undefined || !Number.isFinite(realized) || realized >= classicFloor
+    const parentRatio = Number(metrics.parentProfitFactor)
+    const dropped = historySetKey === ownKey && Number.isFinite(parentRatio) && parentRatio > metrics.minProfitFactor &&
+      (stats?.positionCostRatio ?? 0) + 1e-9 < parentRatio
+    if (!stats || stats.positionCostRatio < metrics.minProfitFactor || !realizedHolds || dropped ||
       stats.avgDDT > metrics.maxDrawdownTime || !passesDrawdownRatio(stats.drawdownRatio ?? 0, metrics.maxDrawdownRatio ?? 0)) {
       return undefined
     }

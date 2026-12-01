@@ -2,6 +2,7 @@ import { getRedisClient, initRedis } from "@/lib/redis-db"
 import { ensureProcessingStageLastN, stageBlockPolicies, stageLastNAncestors, stageLastNChoices } from "@/lib/disjoint-last-n"
 import { prepareStageLastNTape, selectStageLastNWindow, stageLastNLaneKey } from "@/lib/stage-last-n-lineage"
 import { derivePosWindowStats, getStrategySetLedgerBatch, recordStrategySetCloseOutcome, strategyOutcomeRecord } from "@/lib/pos-history"
+import { LONG_COUNTS, SHORT_COUNTS } from "@/shared/cts-lastn/blocks"
 import { StrategyCoordinator } from "@/lib/strategy-coordinator"
 
 const positive = { long: 4, short: 2, minimal: 1, shortPolarity: "positive", minimalPolarity: "positive" } as const
@@ -18,15 +19,16 @@ test("empty and scalar settings process every stage, while an explicit grid stay
   const filled = ensureProcessingStageLastN({})
   for (const stage of ["base", "main", "real", "live"] as const) {
     const choices = stageLastNChoices(filled, stage)
-    expect(choices).toHaveLength(400)
-    expect([...new Set(choices.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([12, 16, 20, 24])
+    expect(choices).toHaveLength(LONG_COUNTS.length * SHORT_COUNTS.length * 5 * 4)
+    expect([...new Set(choices.map(choice => choice.long))].sort((a, b) => a - b)).toEqual([...LONG_COUNTS])
+    expect([...new Set(choices.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([...SHORT_COUNTS])
     expect([...new Set(choices.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5])
     expect(new Set(choices.map(choice => choice.minimalPolarity))).toEqual(new Set(["positive", "negative"]))
     expect(new Set(choices.map(choice => choice.shortPolarity))).toEqual(new Set(["positive", "negative"]))
   }
   const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }))
-  expect(stageLastNChoices(scalar, "base")).toHaveLength(400)
-  expect(stageLastNChoices(scalar, "live")).toHaveLength(400)
+  expect(stageLastNChoices(scalar, "base")).toHaveLength(LONG_COUNTS.length * SHORT_COUNTS.length * 5 * 4)
+  expect(stageLastNChoices(scalar, "live")).toHaveLength(LONG_COUNTS.length * SHORT_COUNTS.length * 5 * 4)
   const explicit = stageBlockPolicies({ base: { ...positive, grid: {
     long: [10, 20], short: [4, 8], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],
   } } })
@@ -47,8 +49,9 @@ test("normalizes the whole signed Cartesian grid and inherits each configured Ba
   expect(() => stageBlockPolicies({ real: { ...positive, longMode: "inherit" } })).toThrow("Configure Base Long")
   expect(() => stageBlockPolicies({ live: { ...base, longMode: "none", grid: { ...base.grid, short: [0], minimal: [0] } } }))
     .toThrow("A stage without Long needs Short or Last")
-  expect(() => stageBlockPolicies({ real: { ...base, grid: { ...base.grid, long: [500], short: [100] } } }))
-    .toThrow("exceeds the retained outcome history")
+  expect(() => stageBlockPolicies({ real: { ...base, grid: {
+    long: [500], short: [200], minimal: [5], shortPolarity: ["positive", "negative"], minimalPolarity: ["positive", "negative"],
+  } } })).not.toThrow()
 })
 
 test("each signed decision takes its own blocks and only older samples calibrate Auto PF", () => {
@@ -82,6 +85,37 @@ test("an insufficient exact lane can bootstrap from its parent while mature fail
   expect(selectStageLastNWindow(["unsettled", "parent"], maps, positive, metrics)).toBeUndefined()
   expect(selectStageLastNWindow(["missing"], maps, positive, metrics)).toBeUndefined()
   expect(selectStageLastNWindow(["parent"], maps, positive, { ...metrics, maxDrawdownTime: 1 })).toBeUndefined()
+})
+
+test("a child keeps its parent's PositionCost ratio without judging classic PF on that ratio", () => {
+  // Newest-first +3, +3, -4.5. Mean net +0.5 → PositionCost ratio 1.5 at cost 0.1.
+  // Classic PF is 6/4.5 = 1.333, which is below 1.5. The same tape must still bootstrap.
+  const mixed = { long: 3, short: 0, minimal: 0, shortPolarity: "positive" as const, minimalPolarity: "positive" as const }
+  const parent = tape([3, 3, -4.5])
+  expect(parent(mixed).state).toBe("qualified")
+  const ratio = parent(mixed).stats?.positionCostRatio ?? 0
+  const classic = parent(mixed).stats?.profitFactor ?? 0
+  expect(ratio).toBeGreaterThan(1.4)
+  expect(classic).toBeGreaterThan(1.1)
+  expect(classic).toBeLessThan(ratio)
+  const maps = new Map([["thin", tape([1])], ["parent", parent]])
+  expect(selectStageLastNWindow(["thin", "parent"], maps, mixed, {
+    minProfitFactor: ratio, minClassicProfitFactor: classic, maxDrawdownTime: 60,
+  })).toMatchObject({ historySetKey: "parent" })
+  expect(selectStageLastNWindow(["thin", "parent"], maps, mixed, {
+    minProfitFactor: ratio, minClassicProfitFactor: ratio, maxDrawdownTime: 60,
+  })).toBeUndefined()
+  // A mature own tape below the parent ratio is rejected. A short own tape still bootstraps.
+  const own = tape([0.3, 0.3, 0.3])
+  const held = new Map<string, ReturnType<typeof tape>>([["own", own], ["parent", parent]])
+  expect(own(mixed).state).toBe("qualified")
+  expect(own(mixed).stats?.positionCostRatio ?? 0).toBeLessThan(ratio)
+  expect(selectStageLastNWindow(["own", "parent"], held, mixed, {
+    minProfitFactor: 1.1, minClassicProfitFactor: 1.1, parentProfitFactor: ratio, maxDrawdownTime: 60,
+  })).toBeUndefined()
+  expect(selectStageLastNWindow(["thin", "parent"], maps, mixed, {
+    minProfitFactor: 1.1, minClassicProfitFactor: 1.1, parentProfitFactor: ratio, maxDrawdownTime: 60,
+  })).toMatchObject({ historySetKey: "parent" })
 })
 
 test("a settled signed child updates only its own ancestor path exactly once", async () => {

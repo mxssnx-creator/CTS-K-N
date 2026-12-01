@@ -1,4 +1,4 @@
-import { AUTO_PF_CALIBRATION, LAST_N_OUTCOME_RING_CAP, MINIMAL_COUNTS, SHORT_COUNTS, blockPolicyKey, checkBlockPolicy, type BlockPolicy, type Polarity } from "@/shared/cts-lastn/blocks"
+import { AUTO_PF_CALIBRATION, LAST_N_OUTCOME_RING_CAP, LONG_COUNTS, MINIMAL_COUNTS, SHORT_COUNTS, blockPolicyKey, checkBlockPolicy, type BlockPolicy, type Polarity } from "@/shared/cts-lastn/blocks"
 export const DEFAULT_AUTO_PF_RATIO = 4;
 export function normalizeStageAutoPfRatio(value: unknown): number {
   if (value === undefined || value === null || value === "") return DEFAULT_AUTO_PF_RATIO;
@@ -92,13 +92,13 @@ export function usesIndependentLastNLanes(policies: StageBlockPolicies): boolean
   })
 }
 
-/** Independent Long counts used when a stage has no explicit grid. */
-export const DEFAULT_STAGE_LAST_N_LONG = Object.freeze([10, 20, 30, 40, 50])
+/** Every catalog Long count. A stage with no explicit grid processes all of them. */
+export const DEFAULT_STAGE_LAST_N_LONG = LONG_COUNTS
 
-/** Every Short count, every Last count, and both signs. Fresh arrays so callers can store them. */
+/** Every Long, every Short (4–24 step 4), every Last count, and both signs. */
 export function defaultStageLastNGrid(): StageBlockGrid {
   return {
-    long: [...DEFAULT_STAGE_LAST_N_LONG],
+    long: [...LONG_COUNTS],
     short: [...SHORT_COUNTS],
     minimal: [...MINIMAL_COUNTS],
     shortPolarity: ["positive", "negative"],
@@ -120,10 +120,10 @@ export function defaultStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy 
 }
 
 /**
- * Empty or scalar Last-N settings process every stage. Short is 12–24 step 4.
- * Last is each count 1–5 and both signs, crossed independently of Long and Short.
- * A stage that already has an explicit grid is left unchanged so an operator
- * selection, and tests that pin one, stay exact. Missing stages still inherit.
+ * Empty or scalar Last-N settings process every stage. Short is 4–24 step 4.
+ * Long is every catalog count, Last is each count 1–5, and both Short and Last
+ * signs are independent lanes. A stage that already has an explicit grid is
+ * left unchanged so an operator selection, and tests that pin one, stay exact.
  */
 export function ensureProcessingStageLastN(
   policies: StageBlockPolicies,
