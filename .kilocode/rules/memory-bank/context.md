@@ -1,6 +1,6 @@
 ## 2026-12-01 — Last-N short 4–24, full Long catalog, floors do not drop
 
-Canonical `/workspace/CTS-K-N`, dirty on main `ee9aaa5` until the containing PR. Checkpoint `/workspace/backups/CTS-K-N/20261201T143139Z-before-lastn-short-4-24-pf-floor`. Empty or scalar settings process all four stages: Long 10–70 step 5, Short 4–24 step 4, Last 1–5, both signs (1,560 choices). Explicit grids stay exact. Classic PF and the PositionCost ratio are separate floors, both at least the stage minimum 1.10. A mature own tape below the parent ratio is rejected; a short own tape still bootstraps. Ring cap 800.
+Canonical `/workspace/CTS-K-N`, branch `codex/lastn-short-4-24-stage-floors`, [PR 597](https://github.com/mxssnx-creator/CTS-K-N/pull/597), from main `ee9aaa5`. Checkpoint `/workspace/backups/CTS-K-N/20261201T143139Z-before-lastn-short-4-24-pf-floor`. Empty or scalar settings process all four stages: Long 10–70 step 5, Short 4–24 step 4, Last 1–5, both signs (1,560 choices). Explicit grids stay exact. Classic PF and the PositionCost ratio are separate floors, both at least the stage minimum 1.10. A mature own tape below the parent ratio is rejected; a short own tape still bootstraps. Ring cap 800.
 
 Focused tests passed: `shared/cts-lastn/blocks.test.ts`, `lib/trade-simulation/last-n-stage-score.test.ts`, `__tests__/unit/independent-stage-last-n.test.ts` (native 2 children per parent) and `__tests__/unit/coherent-stage-thresholds.test.ts`.
 
