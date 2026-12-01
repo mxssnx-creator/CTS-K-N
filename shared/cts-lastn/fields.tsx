@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import {DEFAULT_BLOCK_POLICY,LONG_COUNTS,SHORT_COUNTS,MINIMAL_COUNTS,blockRequired,type BlockPolicy} from "./blocks.ts";
-const SHORT_OPTIONS = [0, 4, 8, 12, 16, 20, 24, 28, 30, ...SHORT_COUNTS];
+const SHORT_OPTIONS = [0, ...SHORT_COUNTS];
 /** Settings only: enabling a policy never enables exchange trading. */
 export function BlockPolicyFields({value,onChange,label="Disjoint Last-N blocks"}:{value?:BlockPolicy;onChange:(v:BlockPolicy|undefined)=>void;label?:string}){
  const p=value??DEFAULT_BLOCK_POLICY;

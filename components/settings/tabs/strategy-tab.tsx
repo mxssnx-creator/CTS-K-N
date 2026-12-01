@@ -1,7 +1,7 @@
 "use client"
 import {BlockPolicyFields} from "@/shared/cts-lastn/fields"
-import { LAST_N_STAGES, baseLongChoices, normalizeStageAutoPfRatio, stageBlockPolicies, type LastNStage, type StageBlockGrid, type StageBlockPolicy } from "@/lib/disjoint-last-n"
-import { MINIMAL_COUNTS, type Polarity } from "@/shared/cts-lastn/blocks"
+import { LAST_N_STAGES, baseLongChoices, defaultStageLastNGrid, normalizeStageAutoPfRatio, stageBlockPolicies, type LastNStage, type StageBlockPolicy } from "@/lib/disjoint-last-n"
+import { type Polarity } from "@/shared/cts-lastn/blocks"
 import {VolumeRatioSliders} from "@/shared/cts-volume/sliders.tsx"
 import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolveTrailingSwitch } from "@/lib/strategy-execution-policy"
 
@@ -96,13 +96,7 @@ function LastNGridFields({ stage, policy, onChange }: {
   policy: StageBlockPolicy
   onChange: (value: StageBlockPolicy) => void
 }) {
-  const defaults: StageBlockGrid = {
-    long: [10, 20, 30, 40, 50],
-    short: stage === "real" || stage === "live" ? [4, 8, 12, 16, 20, 24, 28, 30] : [4, 8, 12, 16],
-    minimal: [...MINIMAL_COUNTS],
-    shortPolarity: ["positive", "negative"],
-    minimalPolarity: ["positive", "negative"],
-  }
+  const defaults = defaultStageLastNGrid()
   const grid = policy.grid
   const stageLabel = stage === "live" ? "Exec / Live" : stage
   const counts = (key: "long" | "short" | "minimal", label: string) => grid && (
@@ -137,9 +131,10 @@ function LastNGridFields({ stage, policy, onChange }: {
   return (
     <div className="mb-4 space-y-2">
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={Boolean(grid)} onChange={event => onChange({ ...policy, grid: event.target.checked ? {
-          ...defaults, long: [policy.long], short: [policy.short], minimal: [policy.minimal],
-        } : undefined })} />
+        <input type="checkbox" checked={Boolean(grid)} onChange={event => onChange({
+          ...policy,
+          grid: event.target.checked ? defaultStageLastNGrid() : undefined,
+        })} />
         Evaluate independent {stageLabel} window combinations
       </label>
       {grid && <div className="grid gap-3 sm:grid-cols-3">

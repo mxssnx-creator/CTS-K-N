@@ -1,5 +1,5 @@
 import { getRedisClient, initRedis } from "@/lib/redis-db"
-import { stageBlockPolicies, stageLastNAncestors, stageLastNChoices } from "@/lib/disjoint-last-n"
+import { ensureProcessingStageLastN, stageBlockPolicies, stageLastNAncestors, stageLastNChoices } from "@/lib/disjoint-last-n"
 import { prepareStageLastNTape, selectStageLastNWindow, stageLastNLaneKey } from "@/lib/stage-last-n-lineage"
 import { derivePosWindowStats, getStrategySetLedgerBatch, recordStrategySetCloseOutcome, strategyOutcomeRecord } from "@/lib/pos-history"
 import { StrategyCoordinator } from "@/lib/strategy-coordinator"
@@ -13,6 +13,28 @@ const outcome = (pnlPct: number) => ({ pnl: pnlPct, pnlPct, positionCostPct: 0.1
 const tape = (moves: number[]) => prepareStageLastNTape(moves.map(move => strategyOutcomeRecord(outcome(move))!))
 
 afterAll(async () => { await getRedisClient().close?.() })
+
+test("empty and scalar settings process every stage, while an explicit grid stays exact", () => {
+  const filled = ensureProcessingStageLastN({})
+  for (const stage of ["base", "main", "real", "live"] as const) {
+    const choices = stageLastNChoices(filled, stage)
+    expect(choices).toHaveLength(400)
+    expect([...new Set(choices.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([12, 16, 20, 24])
+    expect([...new Set(choices.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5])
+    expect(new Set(choices.map(choice => choice.minimalPolarity))).toEqual(new Set(["positive", "negative"]))
+    expect(new Set(choices.map(choice => choice.shortPolarity))).toEqual(new Set(["positive", "negative"]))
+  }
+  const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }))
+  expect(stageLastNChoices(scalar, "base")).toHaveLength(400)
+  expect(stageLastNChoices(scalar, "live")).toHaveLength(400)
+  const explicit = stageBlockPolicies({ base: { ...positive, grid: {
+    long: [10, 20], short: [4, 8], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],
+  } } })
+  const kept = ensureProcessingStageLastN(explicit)
+  expect(stageLastNChoices(kept, "base")).toHaveLength(4)
+  expect(stageLastNChoices(kept, "main")).toHaveLength(4)
+  expect(kept.base?.grid?.minimalPolarity).toEqual(["positive"])
+})
 
 test("normalizes the whole signed Cartesian grid and inherits each configured Base Long count", () => {
   const base = { ...positive, grid: { long: [10, 20, 10], short: [4, 8], minimal: [1, 2],

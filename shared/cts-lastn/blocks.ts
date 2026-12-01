@@ -1,6 +1,6 @@
 /** Completed-position blocks, newest first. Inputs already contain costs exactly once. */
 export const LONG_COUNTS = Object.freeze(Array.from({length:13},(_,i)=>10+i*5));
-export const SHORT_COUNTS = Object.freeze(Array.from({length:6},(_,i)=>5+i*3));
+export const SHORT_COUNTS = Object.freeze([12, 16, 20, 24]);
 export const MINIMAL_COUNTS = Object.freeze([1,2,3,4,5]);
 export type Polarity = 'positive' | 'negative';
 export interface BlockPolicy { long:number; short:number; minimal:number; shortPolarity:Polarity; minimalPolarity:Polarity; autoPfRatio?:number }
@@ -61,7 +61,7 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
     : net>0&&(signOnly||pf!==null&&pf>=minPf));
   return {offset,requested:n,count,gp,gl,net,pf,state:unknown?'unknown':count<n?'insufficient':passed?'qualified':'failed'};
 }
-/** One prefix per exact configuration can evaluate all 1,560 policies without copying position arrays. */
+/** One prefix per exact configuration can evaluate all 1,040 policies without copying position arrays. */
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
   const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,true);
