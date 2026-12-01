@@ -1,3 +1,9 @@
+## 2026-12-01 — Last-N short 12–24, every Last sign, all stages
+
+Canonical `/workspace/CTS-K-N`, from main `3cb5595`. Verified pre-edit checkpoint `/workspace/backups/CTS-K-N/20261201T131925Z-before-lastn-short-12-24`. Empty or scalar `lastNBlocks` process base, main, real and live with Short 12/16/20/24, Last counts 1–5, and both Last signs independent (400 choices per stage, catalog 1,040). Explicit grids are unchanged. Focused tests: `shared/cts-lastn/blocks.test.ts`, `lib/trade-simulation/last-n-stage-score.test.ts`, and `__tests__/unit/independent-stage-last-n.test.ts` (7 passed, including native 2 children per parent).
+
+Paper sim `reports/trade-sim-50h-2d-25sym`, 50h trade / 48h prehistory / 25 symbols, end `2026-11-30T09:52:00Z`, exit 0, 335.4s. No keys, no orders. Normal −18.49 USD PF 0.399. Last-N paper filter: 9 booked passes, all losses, −0.675 USD, PF 0. Downstream stages bootstrapped and matched base. Not a profitability promotion. No x02 or deploy.
+
 ## 2026-11-27 — holding-time consistency and evidence
 
 Canonical `/workspace/CTS-K-N`, branch `codex/max-auto-hold-time-20261127`, starting at merged main `d38febc3c21f0ca628e8b5a2f2ad424db5632592`. See the containing pull request for the reviewed revision. The pre-edit source checkpoint is `/workspace/backups/CTS-K-N/20261127T102746Z-before-max-and-auto-hold-time`.

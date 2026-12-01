@@ -5,6 +5,7 @@ import {
   stageBlockPolicies,
   stageLastNAncestors,
   stageLastNChoices,
+  ensureProcessingStageLastN,
   usesIndependentLastNLanes,
   type LastNStage,
   type StageBlockPolicies,
@@ -3933,7 +3934,7 @@ export class StrategyCoordinator {
         ? Math.min(55, Math.max(5, Math.round(liveEvalRaw / 5) * 5))
         : 20
       const autoPfRatio = normalizeStageAutoPfRatio((s as any).strategyAutoPfRatio)
-      const lastNBlocks = stageBlockPolicies((s as any).lastNBlocks)
+      const lastNBlocks = ensureProcessingStageLastN(stageBlockPolicies((s as any).lastNBlocks), autoPfRatio)
       for (const policy of Object.values(lastNBlocks)) policy.autoPfRatio = autoPfRatio
       this._coordinationSettings.lastNBlocks = lastNBlocks
       this._coordinationSettings.lastNLaneChoices = usesIndependentLastNLanes(lastNBlocks)

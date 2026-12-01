@@ -147,7 +147,28 @@ lines.push(`- Prehistory (not booked): ${stamp(Date.parse(report.window.prehistF
 lines.push(`- Trading (booked): ${stamp(Date.parse(report.window.tradeFromUtc))} → ${stamp(Date.parse(report.window.tradeToUtc))} UTC, ${bucketHours}-hour buckets, ${bucketCount} buckets`)
 lines.push(`- Start balance ${report.startBalance} USDT, stake ${report.stakePerBaseEntry} USDT per base entry (1 %), PositionCost ${report.positionCostPct} %`)
 lines.push(`- Base gate: min ${report.gate.minCount} measured closes, window ${report.gate.window}, stage PF ${report.gate.stagePf}; gate explanation: ${report.gateExplanation}`)
-lines.push(`- Not modelled: ${report.funnel.notModelled.join(", ")} (the funnel reports their Base-valid count only)`)
+lines.push(`- Not modelled: ${report.funnel.notModelled.join("; ")}`)
+if (report.lastN) {
+  lines.push(`- Last-N paper filter: ${report.lastN.choicesPerStage} choices on each of base, main, real and live. Short ${report.lastN.grid.short.join("/")}, Last ${report.lastN.grid.minimal.join("/")} × ${report.lastN.grid.minimalPolarity.join("+")}. ${report.lastN.model}`)
+  lines.push(`- Last-N coverage: ${report.lastN.coordinates} Base-gate buckets; ${report.lastN.coordinatesReachingMinWindow} reach the shortest window (${report.lastN.minWindow} closes); ${report.lastN.coordinatesReachingMaxWindow} reach the longest (${report.lastN.maxWindow}).`)
+  lines.push("")
+  lines.push("## Last-N stages")
+  lines.push("")
+  lines.push(mdTable(
+    ["Stage", "Choices", "Entered", "Booked entered", "Booked passed", "Net USD", "PF", "Win %", "Policies qualified ≥1", "Policies on a final tape", "Qualified evals", "Block failed", "Block ok, stage rejected", "Insufficient evals"],
+    report.lastN.stages.map((stage) => [stage.stage, stage.choices, stage.entered, stage.bookedEntered, stage.bookedPassed, usd(stage.bookedNetUsd), pf(stage.bookedProfitFactor), pctOrDash(stage.bookedWinRatePct), stage.policiesQualifiedAtLeastOnce, stage.policiesQualifiedOnAnyFinalTape, stage.qualifiedEvaluations, stage.failedEvaluations, stage.blockQualifiedStageRejected, stage.insufficientEvaluations]),
+  ))
+  lines.push("")
+  lines.push("### Last, Short and Long cells")
+  lines.push("")
+  const cellRows = []
+  for (const stage of report.lastN.stages) {
+    for (const row of [...stage.last, ...stage.short, ...stage.long]) {
+      cellRows.push([stage.stage, row.block, row.count, row.polarity ?? "positive PF", row.policies, row.bookedPassed, usd(row.bookedNetUsd), pf(row.bookedProfitFactor), pctOrDash(row.bookedWinRatePct), row.qualifiedEvaluations])
+    }
+  }
+  lines.push(mdTable(["Stage", "Block", "Count", "Sign", "Policies", "Booked passed", "Net USD", "PF", "Win %", "Qualified evals"], cellRows))
+}
 lines.push("")
 lines.push("## Funnel")
 lines.push("")
@@ -238,7 +259,13 @@ const html = `<!doctype html>
 <p>Prehistory: ${report.funnel.preCalc.candidates} candidates, ${report.funnel.preCalc.admittedNotBooked} admitted but not booked (these are the measured history for the gate).</p>
 <p>Trading: ${report.funnel.trading.candidates} candidates, ${report.funnel.trading.admitted} admitted (${pctOrDash(report.funnel.trading.admittedRate)}). Block mean volume factor ${num(report.funnel.blockFactorMean, 3)}; trailing positions ${report.funnel.trailingPositions}.</p>
 <p>Whole stream measured-ready entries: ${report.funnel.measuredReadyWholeStream}.</p>
+${report.lastN ? `<p>Last-N paper filter: ${esc(report.lastN.choicesPerStage)} choices × 4 stages. ${esc(report.lastN.model)}</p>` : ""}
 </div>
+${report.lastN ? `<h2>Last-N stages</h2>
+<p class="muted">Short ${esc(report.lastN.grid.short.join(", "))}. Last counts ${esc(report.lastN.grid.minimal.join(", "))} with ${esc(report.lastN.grid.minimalPolarity.join(" and "))} signs, each combination independent. ${esc(report.lastN.coordinates)} Base-gate buckets; ${esc(report.lastN.coordinatesReachingMinWindow)} reach ${esc(report.lastN.minWindow)} closes and ${esc(report.lastN.coordinatesReachingMaxWindow)} reach ${esc(report.lastN.maxWindow)}. A booked pass is a Normal entry admitted by at least one policy of that cell after the previous stage passed.</p>
+${htmlTable(["Stage", "Choices", "Entered", "Booked entered", "Booked passed", "Net USD", "PF", "Win %", "Policies qualified ≥1", "Policies on a final tape", "Qualified evals", "Block failed", "Block ok, stage rejected", "Insufficient evals"], report.lastN.stages.map((stage) => [stage.stage, stage.choices, stage.entered, stage.bookedEntered, stage.bookedPassed, usd(stage.bookedNetUsd), pf(stage.bookedProfitFactor), pctOrDash(stage.bookedWinRatePct), stage.policiesQualifiedAtLeastOnce, stage.policiesQualifiedOnAnyFinalTape, stage.qualifiedEvaluations, stage.failedEvaluations, stage.blockQualifiedStageRejected, stage.insufficientEvaluations]))}
+<h3>Each Last, Short and Long possibility</h3>
+${htmlTable(["Stage", "Block", "Count", "Sign", "Policies", "Booked passed", "Net USD", "PF", "Win %", "Qualified evals"], report.lastN.stages.flatMap((stage) => [...stage.last, ...stage.short, ...stage.long].map((row) => [stage.stage, row.block, row.count, row.polarity ?? "positive PF", row.policies, row.bookedPassed, usd(row.bookedNetUsd), pf(row.bookedProfitFactor), pctOrDash(row.bookedWinRatePct), row.qualifiedEvaluations])))}` : ""}
 
 <h2>Families over the trading window</h2>
 ${htmlTable(familyHeaders, familyRows)}
@@ -274,7 +301,7 @@ ${htmlTable(coordHeaders, coordRows)}
 <div class="card">
 <ul>
 <li>Entries are the engine's own direct-indication rows on real 1-minute bars, with the engine's protection and the shared short-range exits at market execution.</li>
-<li>Money is simulated: ${report.stakePerBaseEntry} USDT per base entry; equity is marked to the minute close, gross of exit fees. Main, Real and Live are not modelled.</li>
+<li>Money is simulated: ${report.stakePerBaseEntry} USDT per base entry; equity is marked to the minute close, gross of exit fees. ${report.lastN ? "Last-N stages above are a paper filter on the admitted tape, not private per-policy rings and not venue orders." : "Main, Real and Live are not modelled."}</li>
 <li>Trailing uses the Historic Test defaults (stop ${report.positionCostPct * 20} %, take-profit ${report.positionCostPct * 5} %, trailing distance 0.4 %, start ratio 0.3) on every admitted entry. DCA runs each of the four entry models on its own.</li>
 <li>One five-day sample on public candles with no slippage model beyond the shared round-trip cost. It is not a validation of live profitability.</li>
 </ul>

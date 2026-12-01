@@ -11,11 +11,11 @@ test('20/10/3 uses 33 disjoint closes and a negative tail cannot contaminate the
   v[4]=NaN;assert.equal(evaluateBlocks(blockPrefix(v),p,1.1).state,'unknown');
 });
 test('all requested signed combinations are distinct and agree with an independent scalar slicing oracle',()=>{
-  assert.deepEqual(LONG_COUNTS,[10,15,20,25,30,35,40,45,50,55,60,65,70]);assert.deepEqual(SHORT_COUNTS,[5,8,11,14,17,20]);assert.deepEqual(MINIMAL_COUNTS,[1,2,3,4,5]);
-  const policies=[...blockPolicies()];assert.equal(policies.length,1560);assert.equal(new Set(policies.map(blockPolicyKey)).size,1560);
+  assert.deepEqual(LONG_COUNTS,[10,15,20,25,30,35,40,45,50,55,60,65,70]);assert.deepEqual(SHORT_COUNTS,[12,16,20,24]);assert.deepEqual(MINIMAL_COUNTS,[1,2,3,4,5]);
+  const policies=[...blockPolicies()];assert.equal(policies.length,1040);assert.equal(new Set(policies.map(blockPolicyKey)).size,1040);
   let seed=17;const rnd=()=>((seed=(1664525*seed+1013904223)>>>0)/2**32);
   for(let run=0;run<20;run++){
-    const values=Array.from({length:95},()=>Math.floor(rnd()*19)-8),pre=blockPrefix(values);
+    const values=Array.from({length:99},()=>Math.floor(rnd()*19)-8),pre=blockPrefix(values,99);
     for(const p of policies){
       const r=evaluateBlocks(pre,p,1.1);
       for(const [name,offset,n] of [['long',p.short+p.minimal,p.long],['short',p.minimal,p.short],['minimal',0,p.minimal]] as const){

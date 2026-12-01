@@ -1,3 +1,9 @@
+## 2026-12-01 — Last-N short 12–24 and every Last sign
+
+Canonical `/workspace/CTS-K-N` continues from GitHub main `3cb5595`. The verified pre-edit checkpoint is `/workspace/backups/CTS-K-N/20261201T131925Z-before-lastn-short-12-24`. Empty or scalar Last-N settings now process base, main, real and live. Short counts are 12, 16, 20 and 24. Last is each count 1–5 crossed with both signs. Long stays 10, 20, 30, 40 and 50. An explicit grid is not rewritten. The catalog is 1,040 signed policies (13 × 4 × 5 × 2 × 2). The default stage grid is 400 choices.
+
+The paper trade window is 50 trading hours and 48 prehistory hours, 25 BingX symbols, end `2026-11-30T09:52:00Z`. It is public klines only. No keys and no orders. Normal net was −18.49 USD (PF 0.399). The Last-N paper filter admitted 9 of 781 Normal entries, all losses, net −0.675 USD, PF 0. Main, real and live matched that result by ancestor bootstrap because their own windows stayed shorter than 23 closes. One of 192 Base-gate buckets reached the 79-close maximum. Long 50 never qualified. This is not a profitability result and not production readiness. x02 parity and deployment were not run.
+
 ## 2026-11-27 — holding time and exact final qualification
 
 Canonical `/workspace/CTS-K-N` uses branch `codex/max-auto-hold-time-20261127` from merged main `d38febc3c21f0ca628e8b5a2f2ad424db5632592`. The containing pull request records the published revision and hosted checks. The verified pre-edit checkpoint is `/workspace/backups/CTS-K-N/20261127T102746Z-before-max-and-auto-hold-time`.

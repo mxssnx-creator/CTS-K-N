@@ -18,7 +18,9 @@
  *   trailing  replayTrailing on the price path of each admitted entry
  *   dca       runDcaBacktest for each entry model (momentum, mean reversion,
  *             breakout, relative), DEFAULT_DCA_PROFILE, accumulation on
- * Main, Real and Live are not modelled offline; the funnel says so.
+ * Main, Real and Live engine lanes are not forked. The report scores the default
+ * Last-N grid on the admitted tape: every stage, Short 12–24 step 4, and each
+ * Last count with both signs. That score is a paper filter, not venue orders.
  *
  * Money: start balance 1000 USDT, each base entry stakes 1 % of the start
  * balance. Block scales the stake by its volume multiplier, DCA by its exposure
@@ -51,7 +53,9 @@ import { setActiveProtectionFloors } from "@/lib/protection-floors"
 import { StepBasedIndicators } from "@/lib/step-based-indicators"
 import * as coordinator from "@/lib/strategy-coordinator"
 import { applyBaseGate, backtestTradesForSymbol, BACKTEST_BASE_GATE, type BacktestTrade } from "@/lib/connection-backtest"
-import { movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { movePctToMainTradePfRatio, MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
+import { DEFAULT_AUTO_PF_RATIO, ensureProcessingStageLastN, stageLastNChoices } from "@/lib/disjoint-last-n"
+import { scoreLastNStageWindow } from "@/lib/trade-simulation/last-n-stage-score"
 import { normalizePositionCostPercent } from "@/lib/position-cost"
 import { deriveAxisTrades, deriveBlockTrades } from "@/lib/historic-test-family-derivations"
 import { replayTrailing } from "@/lib/historic-test-family-replay"
@@ -555,6 +559,27 @@ async function main(): Promise<void> {
   const preCandidates = candidates.filter((t) => t.entryTime < tradeStartMs).length
   const preAdmitted = gated.admitted.filter((t) => t.entryTime < tradeStartMs).length
 
+  const lastNStarted = Date.now()
+  const lastNPolicies = ensureProcessingStageLastN({}, DEFAULT_AUTO_PF_RATIO)
+  const lastN = scoreLastNStageWindow({
+    trades: gated.admitted.map((t) => ({
+      symbol: t.symbol,
+      type: t.type,
+      direction: t.direction,
+      rule: t.rule,
+      entryTime: t.entryTime,
+      exitTime: t.exitTime,
+      netPct: t.netPct,
+      booked: t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs,
+    })),
+    policies: stageLastNChoices(lastNPolicies, "base"),
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    positionCostPct,
+    stakeUsd: STAKE,
+  })
+  const lastNScoreMs = Date.now() - lastNStarted
+  console.error(`[sim] last-n paper score ${lastNScoreMs} ms, ${lastN.choicesPerStage} choices × ${lastN.stages.length} stages, ${lastN.coordinates} coordinates`)
+
   const { families, blockFactors } = buildFamilies(booked, candlesBySymbol, usable, plan)
 
   const series: Record<Family, EquityRow[]> = {} as any
@@ -752,12 +777,17 @@ async function main(): Promise<void> {
       preCalc: { candidates: preCandidates, admittedNotBooked: preAdmitted },
       trading: { candidates: tradeCandidates.length, admitted: booked.length, admittedRate: tradeCandidates.length > 0 ? pct((booked.length / tradeCandidates.length) * 100, 1) : null },
       measuredReadyWholeStream: gated.measuredReady,
-      notModelled: ["main", "real", "live"],
+      notModelled: [
+        "private Last-N outcome ring per policy path",
+        "drawdown-time gate (these closes have no drawdown minutes)",
+        "live venue orders",
+      ],
       blockFactorMean: blockFactors.length > 0 ? pct(blockFactors.reduce((s, v) => s + v, 0) / blockFactors.length, 3) : null,
       trailingPositions,
     },
     indicationFlags: Object.fromEntries(INDICATION_FLAGS.map((flag) => [flag, true])),
     gateExplanation: gateCheck,
+    lastN: { ...lastN, scoreMs: lastNScoreMs },
     bucketFunnel: bucketFunnel.map((cell, index) => ({
       index,
       fromMs: tradeStartMs + index * bucketMsRequested,
@@ -784,6 +814,16 @@ async function main(): Promise<void> {
     symbolsUsed: report.symbolsUsed,
     symbolErrors,
     funnel: report.funnel,
+    lastN: {
+      choicesPerStage: lastN.choicesPerStage,
+      stages: lastN.stages.map((stage) => ({
+        stage: stage.stage,
+        bookedPassed: stage.bookedPassed,
+        bookedNetUsd: stage.bookedNetUsd,
+        profitFactor: stage.bookedProfitFactor,
+        policiesQualifiedAtLeastOnce: stage.policiesQualifiedAtLeastOnce,
+      })),
+    },
     families: summaryByFamily,
     typesWithoutResults,
     coordinatesWithoutResults: coordinatesWithoutResults.length,

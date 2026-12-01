@@ -1,4 +1,4 @@
-import { AUTO_PF_CALIBRATION, LAST_N_OUTCOME_RING_CAP, blockPolicyKey, checkBlockPolicy, type BlockPolicy, type Polarity } from "@/shared/cts-lastn/blocks"
+import { AUTO_PF_CALIBRATION, LAST_N_OUTCOME_RING_CAP, MINIMAL_COUNTS, SHORT_COUNTS, blockPolicyKey, checkBlockPolicy, type BlockPolicy, type Polarity } from "@/shared/cts-lastn/blocks"
 export const DEFAULT_AUTO_PF_RATIO = 4;
 export function normalizeStageAutoPfRatio(value: unknown): number {
   if (value === undefined || value === null || value === "") return DEFAULT_AUTO_PF_RATIO;
@@ -90,6 +90,49 @@ export function usesIndependentLastNLanes(policies: StageBlockPolicies): boolean
     const policy = policies[stage]
     return policy?.grid !== undefined || Boolean(policy?.longMode && policy.longMode !== "configured")
   })
+}
+
+/** Independent Long counts used when a stage has no explicit grid. */
+export const DEFAULT_STAGE_LAST_N_LONG = Object.freeze([10, 20, 30, 40, 50])
+
+/** Every Short count, every Last count, and both signs. Fresh arrays so callers can store them. */
+export function defaultStageLastNGrid(): StageBlockGrid {
+  return {
+    long: [...DEFAULT_STAGE_LAST_N_LONG],
+    short: [...SHORT_COUNTS],
+    minimal: [...MINIMAL_COUNTS],
+    shortPolarity: ["positive", "negative"],
+    minimalPolarity: ["positive", "negative"],
+  }
+}
+
+export function defaultStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy {
+  const grid = defaultStageLastNGrid()
+  return {
+    long: grid.long[0],
+    short: grid.short[0],
+    minimal: grid.minimal[0],
+    shortPolarity: "positive",
+    minimalPolarity: "positive",
+    ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
+    grid,
+  }
+}
+
+/**
+ * Empty or scalar Last-N settings process every stage. Short is 12–24 step 4.
+ * Last is each count 1–5 and both signs, crossed independently of Long and Short.
+ * A stage that already has an explicit grid is left unchanged so an operator
+ * selection, and tests that pin one, stay exact. Missing stages still inherit.
+ */
+export function ensureProcessingStageLastN(
+  policies: StageBlockPolicies,
+  autoPfRatio: number = DEFAULT_AUTO_PF_RATIO,
+): StageBlockPolicies {
+  if (usesIndependentLastNLanes(policies)) return policies
+  const next: StageBlockPolicies = {}
+  for (const stage of LAST_N_STAGES) next[stage] = defaultStageBlockPolicy(autoPfRatio)
+  return stageBlockPolicies(next)
 }
 
 function stageWindowSizes(policies: StageBlockPolicies, policy: StageBlockPolicy) {
