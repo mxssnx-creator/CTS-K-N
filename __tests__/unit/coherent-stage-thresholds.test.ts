@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { MAIN_TRADE_PF_RATIO_MAX, resolveCoherentStageThresholds } from "@/lib/main-trade-profit-factor"
+import { MAIN_TRADE_PF_RATIO_MAX, promotionProfitFactorFloor, resolveCoherentStageThresholds } from "@/lib/main-trade-profit-factor"
 
 describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
   test("a later stage looser than an earlier one is lifted — no dead gates", () => {
@@ -50,5 +50,17 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
     expect(src).toContain("lifted (was looser than the stage before)")
     // Reported once per change, not every cycle.
     expect(src).toContain("this._lastThresholdSignature !== thresholdSignature")
+  })
+
+  test("a child lane cannot qualify below its parent ratio", () => {
+    expect(promotionProfitFactorFloor(1.1, 1.42, 0)).toBe(1.42)
+    expect(promotionProfitFactorFloor(1.1, 1.02, 99)).toBe(1.1)
+    expect(promotionProfitFactorFloor(1.1, Number.NaN)).toBe(1.1)
+    const src = readFileSync(resolve(process.cwd(), "lib/strategy-coordinator.ts"), "utf8")
+    expect(src).toContain("promotionProfitFactorFloor(")
+    expect(src).toContain("minClassicProfitFactor:")
+    const gate = readFileSync(resolve(process.cwd(), "lib/stage-last-n-lineage.ts"), "utf8")
+    expect(gate).toContain("realized >= classicFloor")
+    expect(gate).toContain("stats.positionCostRatio < metrics.minProfitFactor")
   })
 })

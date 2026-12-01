@@ -181,6 +181,7 @@ function replay(trades: readonly HoldStudyTrade[], grid: Grid, start: number, co
         }
         const selected = selectStageLastNWindow(evidence, stageTapes, policy, {
           minProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage],
+          minClassicProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage],
           maxDrawdownTime: 240,
         })
         if (selected) {

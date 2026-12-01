@@ -78,8 +78,8 @@ const OVERALL_BUCKET = "_overall"
 // average PF (∑max(0,pnl) / ∑max(0,-pnl)) and DDT over just that window.
 //
 // RING_CAP is the hard storage cap; callers pass the actual window N they
-// want (always ≤ RING_CAP). 600 comfortably covers the largest eval window
-// in play (Real/Main eval counts + the 550 DDT cap) with headroom.
+// want (always ≤ RING_CAP). 800 covers the largest legal Last-N window
+// (Long 500 + Short 200 + Last 5 + 24 Auto PF closes) with headroom.
 const RING_CAP = LAST_N_OUTCOME_RING_CAP
 
 /** The (symbol × type × direction) measured-close ring the Base gate reads. */
