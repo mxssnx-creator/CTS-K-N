@@ -82,7 +82,7 @@ import {
   DEFAULT_MAIN_INDICATION_PROFILE,
   readStoredIndicationProfile,
 } from "@/lib/active-indication-profile"
-import { MAX_BASE_STEP, MAX_INDICATION_WINDOW, normalizeBaseMinStep } from "@/lib/constants"
+import { DEFAULT_BASE_MIN_STEP, MAX_BASE_STEP, MAX_INDICATION_WINDOW, normalizeBaseMinStep } from "@/lib/constants"
 import {
   getCanonicalConnectionSettingsOverlay,
   overlayNonEmpty,
@@ -965,7 +965,10 @@ export class IndicationSetsProcessor {
    */
   // Full inclusive grids are the default. Batching/concurrency may bound work
   // in flight, but never the configured calculation space.
-  private directionMoveRanges: number[] = Array.from({ length: 29 }, (_, i) => i + 2)
+  private directionMoveRanges: number[] = Array.from(
+    { length: MAX_BASE_STEP - DEFAULT_BASE_MIN_STEP + 1 },
+    (_, index) => index + DEFAULT_BASE_MIN_STEP,
+  )
   private optimalRanges: number[] = [...this.directionMoveRanges]
   private drawdownRatios: number[] = [0.5, 1.0, 1.5]
   private lastPartRatios: number[] = [0.25, 0.5]

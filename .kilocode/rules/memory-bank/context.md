@@ -1,3 +1,11 @@
+## 2026-12-02 — Base min step 4, exact-set stage PF, 5-day rerun
+
+Canonical `/workspace/CTS-K-N`. Pre-edit checkpoint `/workspace/backups/CTS-K-N/20261202T101414Z-before-min-step-4-stage-pf`. Default base minimum step is 4. The allowed floor stays 2. Trailing still defaults to 3 and is lifted to the base minimum, so an empty setting is 4. Coordination sample windows default to 4, 5, 10, 20, 30. Active outbreak ranges default to 4, 5, 10. Historical Redis migration literals were not rewritten.
+
+Non-axis family admission is the evaluated set's own closes (`symbol|type|direction|rule`; DCA uses its own entry key). Five measured closes and a window of 25 are required. Each later stage must clear 1.10 and the best PositionCost ratio that already qualified the previous stage, so the required PF does not fall. Last-N uses the same set key, both signs, and the same non-dropping floor. A sibling rule cannot qualify the set. No orders.
+
+Paper sim `reports/trade-sim-5d-3d-30sym-step4`: trade 2026-11-26 to 2026-12-01, 72h prehistory, 30/30 symbols, 796s, exit 0. Public BingX 1-minute klines. Live books: normal 171 trades, −4.12 USD, PF 0.452, drawdown 0.46%; axis 17 trades, +0.12 USD, PF 1.322, drawdown 0.02%; block 228, PF 0.458; trailing 951, PF 0.537; DCA 94, PF 0.194. Stage counts (trade window) normal 576/171/171/171, so main did not loosen. Last-N on 780 sets: base PF 0.539 (3,451 passes), main/real/live PF 0.575 (2,508). The floor did not drop. Forward PF of the non-axis books is still below 1. The 1.10 stage minimum was not lowered. Not production readiness. No deploy.
+
 ## 2026-12-01 — Last-N short 4–24, full Long catalog, floors do not drop
 
 Canonical `/workspace/CTS-K-N`, branch `codex/lastn-short-4-24-stage-floors`, [PR 597](https://github.com/mxssnx-creator/CTS-K-N/pull/597), from main `ee9aaa5`. Checkpoint `/workspace/backups/CTS-K-N/20261201T143139Z-before-lastn-short-4-24-pf-floor`. Empty or scalar settings process all four stages: Long 10–70 step 5, Short 4–24 step 4, Last 1–5, both signs (1,560 choices). Explicit grids stay exact. Classic PF and the PositionCost ratio are separate floors, both at least the stage minimum 1.10. A mature own tape below the parent ratio is rejected; a short own tape still bootstraps. Ring cap 800.

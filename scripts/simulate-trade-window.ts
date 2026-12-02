@@ -57,6 +57,10 @@ import { applyBaseGate, backtestTradesForSymbol, BACKTEST_BASE_GATE, type Backte
 import { movePctToMainTradePfRatio, MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
 import { DEFAULT_AUTO_PF_RATIO, ensureProcessingStageLastN, stageLastNChoices } from "@/lib/disjoint-last-n"
 import { scoreLastNStageWindow } from "@/lib/trade-simulation/last-n-stage-score"
+import { evaluateStageSets, type StageSetInput } from "@/lib/trade-simulation/stage-set-pf"
+import { DEFAULT_BASE_MIN_STEP, normalizeTrailingMinStep } from "@/lib/constants"
+import { DEFAULT_MAIN_COORDINATION_SETTINGS } from "@/lib/multi-range-coordination"
+import { DEFAULT_ACTIVE_OUTBREAK_RANGES } from "@/lib/active-outbreak-indication"
 import { normalizePositionCostPercent } from "@/lib/position-cost"
 import { deriveAxisTrades, deriveBlockTrades } from "@/lib/historic-test-family-derivations"
 import { replayTrailing } from "@/lib/historic-test-family-replay"
@@ -248,11 +252,33 @@ function protectionFor(
   return { takeProfitPct: 0, stopLossPct: 0 }
 }
 
-/** Every engine indication switched on explicitly (defaults already are; this makes the run independent of stored settings). */
+/** Every engine indication switched on, and the operator min step forced to 4.
+ *  Stored settings of 2 must not put a shorter sample or outbreak window back. */
 const INDICATION_FLAGS = ["directionEnabled", "moveEnabled", "activeEnabled", "optimalEnabled", "autoEnabled", "trendEnabled", "trendCombinedEnabled"] as const
+function liftMinStepRanges(raw: unknown, fallback: readonly number[]): number[] {
+  const values = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,]+/) : []
+  const lifted = values
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0)
+    .map((value) => value < DEFAULT_BASE_MIN_STEP ? DEFAULT_BASE_MIN_STEP : Math.round(value))
+  const unique = [...new Set(lifted)].sort((a, b) => a - b)
+  return unique.length > 0 ? unique : [...fallback]
+}
 function withAllIndications(settings: any): any {
   const next = { ...(settings || {}) }
   for (const flag of INDICATION_FLAGS) next[flag] = true
+  next.minStep = DEFAULT_BASE_MIN_STEP
+  next.trailingMinStep = normalizeTrailingMinStep(next.trailingMinStep, DEFAULT_BASE_MIN_STEP)
+  const coordinationRanges = liftMinStepRanges(
+    next.defaultCoordination?.timeframesMinutes ?? next.defaultCoordinationRanges,
+    DEFAULT_MAIN_COORDINATION_SETTINGS.timeframesMinutes,
+  )
+  next.defaultCoordinationRanges = coordinationRanges
+  next.defaultCoordination = {
+    ...(next.defaultCoordination || DEFAULT_MAIN_COORDINATION_SETTINGS),
+    timeframesMinutes: coordinationRanges,
+  }
+  next.activeOutbreakRanges = liftMinStepRanges(next.activeOutbreakRanges, DEFAULT_ACTIVE_OUTBREAK_RANGES)
   return next
 }
 
@@ -319,10 +345,10 @@ async function runWorker(): Promise<void> {
           takeProfitPct: plan.positionCostPct * 5,
           stopLossPct: plan.positionCostPct * 20,
           roundTripCostPct: roundTripCostPercent({}),
-          tradeStartTime: plan.tradeStartMs,
+          tradeStartTime: plan.preStartMs,
         })
         for (const t of dca.trades as DcaBacktestTrade[]) {
-          if (t.entryTime < plan.tradeStartMs) continue
+          if (t.entryTime < plan.preStartMs || t.entryTime >= plan.tradeEndMs) continue
           work.dca.push({
             entry, direction: t.direction, entryTime: t.entryTime, exitTime: t.exitTime, entryPrice: t.initialEntryPrice,
             netPct: t.pnlPctOfInitialNotional, mult: t.volumeRatio || 1, exitReason: t.exitReason,
@@ -376,29 +402,94 @@ function utcHour(ms: number): string {
   return new Date(ms).toISOString().slice(11, 16)
 }
 
-/** Per-family position list, keyed by family, from the admitted stream and the price paths. */
+function tradeSetKey(trade: BacktestTrade): string {
+  return `${trade.symbol}|${trade.type}|${trade.direction}|${trade.rule}`
+}
+
+function inTradeWindow(entryTime: number, plan: Plan): boolean {
+  return entryTime >= plan.tradeStartMs && entryTime < plan.tradeEndMs
+}
+
+interface FamilyTagged extends StageSetInput {
+  symbol: string
+  direction: "long" | "short"
+  entryPrice: number
+  variant: string
+  mult: number
+}
+
+function stageOptions(positionCostPct: number) {
+  return {
+    positionCostPct,
+    minCount: BACKTEST_BASE_GATE.minCount,
+    window: BACKTEST_BASE_GATE.window,
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+  }
+}
+
+function bookedStageCounts<T extends StageSetInput>(
+  result: { byStage: Record<"base" | "main" | "real" | "live", T[]> },
+  plan: Plan,
+) {
+  const count = (rows: readonly T[]) => rows.reduce((sum, row) => sum + (inTradeWindow(row.entryTime, plan) ? 1 : 0), 0)
+  return {
+    base: count(result.byStage.base),
+    main: count(result.byStage.main),
+    real: count(result.byStage.real),
+    live: count(result.byStage.live),
+  }
+}
+
+function asPosition(family: Family, row: FamilyTagged): SimPosition {
+  return {
+    family, variant: row.variant, symbol: row.symbol, direction: row.direction,
+    openedAt: row.entryTime, closedAt: row.exitTime, entryPrice: row.entryPrice,
+    netPct: row.netPct, mult: row.mult,
+  }
+}
+
+/** Per-family books. Each non-axis family is judged on its own evaluated set.
+ *  Live is the only booked stage: base, main, real and live all cleared, and
+ *  a later stage never sat below the ratio that qualified the one before it.
+ *  Axis stays the Position-Count filter on that corrected normal stream. */
 function buildFamilies(
-  booked: BacktestTrade[],
+  candidates: BacktestTrade[],
   candlesBySymbol: Map<string, DcaBacktestCandle[]>,
   dcaWork: SymbolWork[],
   plan: Plan,
-): { families: Record<Family, SimPosition[]>; blockFactors: number[] } {
-  const normal: SimPosition[] = booked.map((t) => ({
-    family: "normal", variant: t.type, symbol: t.symbol, direction: t.direction as "long" | "short",
-    openedAt: t.entryTime, closedAt: t.exitTime, entryPrice: t.entryPrice, netPct: t.netPct, mult: 1,
+): {
+  families: Record<Family, SimPosition[]>
+  blockFactors: number[]
+  normalBooked: BacktestTrade[]
+  prehistoryLive: number
+  stageCounts: Record<"normal" | "block" | "trailing" | "dca", ReturnType<typeof bookedStageCounts>>
+} {
+  const options = stageOptions(plan.positionCostPct)
+  const normalTagged = candidates.map((trade) => ({ ...trade, setKey: tradeSetKey(trade) }))
+  const normalStages = evaluateStageSets(normalTagged, options)
+  const normalLive = normalStages.live
+    .filter((trade) => inTradeWindow(trade.entryTime, plan))
+    .sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
+  const normal: SimPosition[] = normalLive.map((trade) => ({
+    family: "normal", variant: trade.type, symbol: trade.symbol, direction: trade.direction,
+    openedAt: trade.entryTime, closedAt: trade.exitTime, entryPrice: trade.entryPrice,
+    netPct: trade.netPct, mult: 1,
   }))
-  // Derivations read the baseline in time order and keep each source position's own price and costs.
+
   const baselineSorted = [...normal].sort((a, b) => a.openedAt - b.openedAt || a.closedAt - b.closedAt)
-  const baseline = baselineSorted.map((p) => ({ signedResultR: p.netPct / plan.positionCostPct, openedAt: p.openedAt, closedAt: p.closedAt }))
+  const baseline = baselineSorted.map((position) => ({
+    signedResultR: position.netPct / plan.positionCostPct,
+    openedAt: position.openedAt,
+    closedAt: position.closedAt,
+  }))
   const queueBy = (positions: SimPosition[]) => {
     const map = new Map<string, SimPosition[]>()
-    for (const p of positions) {
-      const key = `${p.openedAt}|${p.closedAt}`
-      map.set(key, [...(map.get(key) || []), p])
+    for (const position of positions) {
+      const key = `${position.openedAt}|${position.closedAt}`
+      map.set(key, [...(map.get(key) || []), position])
     }
     return map
   }
-
   const axisPositions: SimPosition[] = []
   const axisQueue = queueBy(baselineSorted)
   for (const out of deriveAxisTrades(baseline)) {
@@ -406,60 +497,112 @@ function buildFamilies(
     if (source) axisPositions.push({ ...source, family: "axis" })
   }
 
-  const blockPositions: SimPosition[] = []
-  const blockFactors: number[] = []
-  const blockQueue = queueBy(baselineSorted)
-  for (const out of deriveBlockTrades(baseline)) {
-    const source = blockQueue.get(`${out.openedAt}|${out.closedAt}`)?.shift()
-    if (!source) continue
-    const base = source.netPct / plan.positionCostPct
-    const mult = Math.abs(base) > 1e-12 ? out.signedResultR / base : 1
-    const finite = Number.isFinite(mult) && mult > 0 ? mult : 1
-    blockFactors.push(finite)
-    blockPositions.push({ ...source, family: "block", mult: finite })
+  const bySet = new Map<string, BacktestTrade[]>()
+  for (const trade of candidates) {
+    const key = tradeSetKey(trade)
+    const list = bySet.get(key)
+    if (list) list.push(trade)
+    else bySet.set(key, [trade])
   }
+  const blockTagged: FamilyTagged[] = []
+  for (const [setKey, list] of bySet) {
+    list.sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
+    const derived = deriveBlockTrades(list.map((trade) => ({
+      signedResultR: trade.netPct / plan.positionCostPct,
+      openedAt: trade.entryTime,
+      closedAt: trade.exitTime,
+    })))
+    const count = Math.min(list.length, derived.length)
+    for (let index = 0; index < count; index++) {
+      const trade = list[index]
+      const leg = derived[index]
+      const base = trade.netPct / plan.positionCostPct
+      const mult = Math.abs(base) > 1e-12 ? Number(leg.signedResultR) / base : 1
+      blockTagged.push({
+        setKey,
+        entryTime: trade.entryTime,
+        exitTime: trade.exitTime,
+        netPct: Number(leg.signedResultR) * plan.positionCostPct,
+        symbol: trade.symbol,
+        direction: trade.direction,
+        entryPrice: trade.entryPrice,
+        variant: trade.type,
+        mult: Number.isFinite(mult) && mult > 0 ? mult : 1,
+      })
+    }
+  }
+  const blockStages = evaluateStageSets(blockTagged, options)
+  const blockLive = blockStages.live.filter((row) => inTradeWindow(row.entryTime, plan))
+  const blockFactors = blockLive.map((row) => row.mult)
+  const blockPositions = blockLive.map((row) => asPosition("block", row))
 
-  // Trailing: each admitted entry is walked forward on its own candles with a trailing stop.
-  const trailingPositions: SimPosition[] = []
   const trailingOptions = {
     stopLossPct: plan.positionCostPct * 20,
     takeProfitPct: plan.positionCostPct * 5,
     positionCostPercent: plan.positionCostPct,
     roundTripCostPercent: roundTripCostPercent({}),
   }
-  for (const p of normal) {
-    const candles = candlesBySymbol.get(p.symbol)
+  const trailingTagged: FamilyTagged[] = []
+  for (const trade of candidates) {
+    const candles = candlesBySymbol.get(trade.symbol)
     if (!candles) continue
-    const trade = {
-      direction: p.direction, entryTime: p.openedAt, exitTime: p.closedAt, exitReason: "tp" as const,
-      initialEntryPrice: p.entryPrice, averageEntryPrice: p.entryPrice, exitPrice: p.entryPrice, volumeRatio: 1,
-      dcaSteps: 0, pnlPctOfInitialNotional: 0, holdTimeMin: 0, drawdownTimeMin: 0, maxAdversePnlPct: 0,
-    }
-    const out = replayTrailing(candles, [trade], trailingOptions)
-    if (out.length === 0) continue
-    const r = out[0]
-    const closedAt = Number(r.closedAt)
+    const replayed = replayTrailing(candles, [{
+      direction: trade.direction, entryTime: trade.entryTime, exitTime: trade.exitTime, exitReason: "tp",
+      initialEntryPrice: trade.entryPrice, averageEntryPrice: trade.entryPrice, exitPrice: trade.entryPrice,
+      volumeRatio: 1, dcaSteps: 0, pnlPctOfInitialNotional: 0, holdTimeMin: 0, drawdownTimeMin: 0, maxAdversePnlPct: 0,
+    }], trailingOptions)
+    if (replayed.length === 0) continue
+    const closedAt = Number(replayed[0].closedAt)
     if (!Number.isFinite(closedAt)) continue
-    trailingPositions.push({
-      family: "trailing", variant: p.variant, symbol: p.symbol, direction: p.direction,
-      openedAt: p.openedAt, closedAt, entryPrice: p.entryPrice,
-      netPct: Number(r.signedResultR) * plan.positionCostPct, mult: 1,
+    trailingTagged.push({
+      setKey: tradeSetKey(trade),
+      entryTime: trade.entryTime,
+      exitTime: closedAt,
+      netPct: Number(replayed[0].signedResultR) * plan.positionCostPct,
+      symbol: trade.symbol,
+      direction: trade.direction,
+      entryPrice: trade.entryPrice,
+      variant: trade.type,
+      mult: 1,
     })
   }
+  const trailingStages = evaluateStageSets(trailingTagged, options)
+  const trailingPositions = trailingStages.live
+    .filter((row) => inTradeWindow(row.entryTime, plan))
+    .map((row) => asPosition("trailing", row))
 
-  const dcaPositions: SimPosition[] = []
+  const dcaTagged: FamilyTagged[] = []
   for (const work of dcaWork) {
-    for (const d of work.dca) {
-      dcaPositions.push({
-        family: "dca", variant: `dca_${d.entry}`, symbol: work.symbol, direction: d.direction as "long" | "short",
-        openedAt: d.entryTime, closedAt: d.exitTime, entryPrice: d.entryPrice, netPct: d.netPct, mult: d.mult,
+    for (const trade of work.dca) {
+      dcaTagged.push({
+        setKey: `${work.symbol}|dca_${trade.entry}|${trade.direction}`,
+        entryTime: trade.entryTime,
+        exitTime: trade.exitTime,
+        netPct: trade.netPct,
+        symbol: work.symbol,
+        direction: trade.direction as "long" | "short",
+        entryPrice: trade.entryPrice,
+        variant: `dca_${trade.entry}`,
+        mult: trade.mult,
       })
     }
   }
+  const dcaStages = evaluateStageSets(dcaTagged, options)
+  const dcaPositions = dcaStages.live
+    .filter((row) => inTradeWindow(row.entryTime, plan))
+    .map((row) => asPosition("dca", row))
 
   return {
     families: { normal, axis: axisPositions, block: blockPositions, trailing: trailingPositions, dca: dcaPositions },
     blockFactors,
+    normalBooked: normalLive,
+    prehistoryLive: normalStages.live.reduce((sum, trade) => sum + (trade.entryTime < plan.tradeStartMs ? 1 : 0), 0),
+    stageCounts: {
+      normal: bookedStageCounts(normalStages, plan),
+      block: bookedStageCounts(blockStages, plan),
+      trailing: bookedStageCounts(trailingStages, plan),
+      dca: bookedStageCounts(dcaStages, plan),
+    },
   }
 }
 
@@ -549,21 +692,21 @@ async function main(): Promise<void> {
     return Number.isFinite(value) ? value : undefined
   }
 
-  // Base gate over the whole stream: the prehistory closes are the measured history.
+  // Exact-set stage gate. The mixed symbol|type|direction bucket stays in the
+  // report as a reference; it does not admit a family.
   const candidates: BacktestTrade[] = []
   for (const w of usable) candidates.push(...w.candidates)
-  const gated = applyBaseGate(candidates, positionCostPct, BACKTEST_BASE_GATE, movePctToMainTradePfRatio)
-  const booked = gated.admitted
-    .filter((t) => t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs)
-    .sort((a, b) => a.entryTime - b.entryTime)
+  const mixedGate = applyBaseGate(candidates, positionCostPct, BACKTEST_BASE_GATE, movePctToMainTradePfRatio)
   const tradeCandidates = candidates.filter((t) => t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs)
   const preCandidates = candidates.filter((t) => t.entryTime < tradeStartMs).length
-  const preAdmitted = gated.admitted.filter((t) => t.entryTime < tradeStartMs).length
+  const { families, blockFactors, normalBooked, prehistoryLive, stageCounts } = buildFamilies(candidates, candlesBySymbol, usable, plan)
+  const booked = normalBooked
+  const preAdmitted = prehistoryLive
 
   const lastNStarted = Date.now()
   const lastNPolicies = ensureProcessingStageLastN({}, DEFAULT_AUTO_PF_RATIO)
   const lastN = scoreLastNStageWindow({
-    trades: gated.admitted.map((t) => ({
+    trades: candidates.map((t) => ({
       symbol: t.symbol,
       type: t.type,
       direction: t.direction,
@@ -580,8 +723,7 @@ async function main(): Promise<void> {
   })
   const lastNScoreMs = Date.now() - lastNStarted
   console.error(`[sim] last-n paper score ${lastNScoreMs} ms, ${lastN.choicesPerStage} choices × ${lastN.stages.length} stages, ${lastN.coordinates} coordinates`)
-
-  const { families, blockFactors } = buildFamilies(booked, candlesBySymbol, usable, plan)
+  console.error(`[sim] stage live booked normal=${stageCounts.normal.live} block=${stageCounts.block.live} trailing=${stageCounts.trailing.live} dca=${stageCounts.dca.live}`)
 
   const series: Record<Family, EquityRow[]> = {} as any
   const seriesOptions = { startBalance: START_BALANCE, stakeUsd: STAKE, fromMs: tradeStartMs, toMs: tradeEndMs, priceAt }
@@ -694,10 +836,8 @@ async function main(): Promise<void> {
     else cell.pfBelowStage++
   })
   const gateAdmittedTotal = [...gateCells.values()].reduce((sum, cell) => sum + cell.admitted, 0)
-  const gateCheck = gateAdmittedTotal === booked.length
-    ? "matches applyBaseGate"
-    : `MISMATCH: explain ${gateAdmittedTotal} vs gate ${booked.length}`
-  if (gateCheck !== "matches applyBaseGate") console.error(`[sim] gate explanation ${gateCheck}`)
+  const mixedBooked = mixedGate.admitted.filter((trade) => inTradeWindow(trade.entryTime, plan)).length
+  const gateExplanation = `exact set symbol|type|direction|rule; window ${BACKTEST_BASE_GATE.window}, min ${BACKTEST_BASE_GATE.minCount}, stage PF ${BACKTEST_BASE_GATE.stagePf}; later stages keep the best ratio already cleared; families book the live pass. Mixed-bucket reference would admit ${mixedBooked} (explain ${gateAdmittedTotal}).`
   const coordinates = [...coordMap.values()]
     .sort((a, b) => `${a.type}|${a.direction}|${a.rule}`.localeCompare(`${b.type}|${b.direction}|${b.rule}`))
     .map((c) => ({
@@ -770,14 +910,16 @@ async function main(): Promise<void> {
     startBalance: START_BALANCE,
     stakePerBaseEntry: STAKE,
     positionCostPct,
-    gate: BACKTEST_BASE_GATE,
+    gate: { ...BACKTEST_BASE_GATE, setKey: "symbol|type|direction|rule", minStep: DEFAULT_BASE_MIN_STEP },
     symbolsRequested: SYMBOLS.length,
     symbolsUsed: usable.length,
     symbolErrors,
     funnel: {
       preCalc: { candidates: preCandidates, admittedNotBooked: preAdmitted },
       trading: { candidates: tradeCandidates.length, admitted: booked.length, admittedRate: tradeCandidates.length > 0 ? pct((booked.length / tradeCandidates.length) * 100, 1) : null },
-      measuredReadyWholeStream: gated.measuredReady,
+      measuredReadyWholeStream: mixedGate.measuredReady,
+      mixedBucketBooked: mixedBooked,
+      stages: stageCounts,
       notModelled: [
         "private Last-N outcome ring per policy path",
         "drawdown-time gate (these closes have no drawdown minutes)",
@@ -787,7 +929,7 @@ async function main(): Promise<void> {
       trailingPositions,
     },
     indicationFlags: Object.fromEntries(INDICATION_FLAGS.map((flag) => [flag, true])),
-    gateExplanation: gateCheck,
+    gateExplanation,
     lastN: { ...lastN, scoreMs: lastNScoreMs },
     bucketFunnel: bucketFunnel.map((cell, index) => ({
       index,

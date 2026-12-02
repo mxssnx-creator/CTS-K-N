@@ -6,10 +6,10 @@ import { strategyIndicationConfigurationIdentity, withoutVolatileIndicationConfi
 
 const src = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8")
 
-describe("operator minimum steps: Base 2 and trailing 3", () => {
+describe("operator minimum steps: Base 4 and trailing 3", () => {
   test("the constants", () => {
     expect(DEFAULT_TRAILING_MIN_STEP).toBe(3)
-    expect(DEFAULT_BASE_MIN_STEP).toBe(2)
+    expect(DEFAULT_BASE_MIN_STEP).toBe(4)
   })
   test("every trailingMinStep default uses it, and the base-step users do not", () => {
     for (const f of ["components/settings/utils.ts", "components/settings/strategy-coordination-section.tsx", "lib/redis-migrations.ts", "lib/trailing-settings.ts"]) {

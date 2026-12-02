@@ -72,8 +72,10 @@ export const MIN_VOLUME_STEP_RATIO = 0.2
 export const MAX_VOLUME_STEP_RATIO = 1.8
 
 // Base indication windows are exhaustive from the configured minimum through
-// MAX_BASE_STEP. Two is the operator-requested fresh-install default;
-// changing the lower bound never samples the remaining integer windows.
+// MAX_BASE_STEP. Four is the operator-requested fresh-install default
+// (2026-12-02). The allowed floor stays two: an explicit step of 2 or 3 is
+// still valid, and changing the lower bound never samples the remaining
+// integer windows.
 //
 // The upper bound was 30, which truncated the Direction and Move indications
 // exactly where they were still improving. Measured over 22 symbols on
@@ -101,7 +103,7 @@ export const MAX_BASE_STEP = 30
  * they happened to share a constant. The window grid gets its own bound.
  */
 export const MAX_INDICATION_WINDOW = 48
-export const DEFAULT_BASE_MIN_STEP = 2
+export const DEFAULT_BASE_MIN_STEP = 4
 /**
  * Trailing starts at step three by default, independently of the Base default.
  * Explicit saved values remain configurable; trailing cannot precede the

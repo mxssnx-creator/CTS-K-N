@@ -44,7 +44,7 @@ export const DEFAULT_MAIN_COORDINATION_SETTINGS: CommonCoordinationSettings = {
   // Default-indication calculation ranges are candle/sample counts, not
   // Trend/Common minute timeframes. The shared shape keeps the generic
   // coordinator reusable; UI and metadata label these as ranges.
-  timeframesMinutes: [2, 5, 10, 20, 30],
+  timeframesMinutes: [4, 5, 10, 20, 30],
   rangeSteps: [2, 2.5, 3],
   drawdownRatios: [1, 1.5, 2],
   higherRangeDrawdownScale: 0.5,

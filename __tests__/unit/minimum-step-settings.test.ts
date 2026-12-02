@@ -3,9 +3,9 @@ import { resolveMinimumStepSettings } from "@/lib/minimum-step-settings"
 import { buildTrailingProfiles } from "@/lib/trailing-settings"
 
 describe("minimum steps shared by simulation and live settings", () => {
-  test.each([undefined, null, {}, "{}"])("missing settings use Base 2 and trailing 3: %p", raw => {
-    expect(resolveMinimumStepSettings(raw)).toEqual({ minStep: 2, trailingMinStep: 3 })
-    expect(buildTrailingProfiles(["0.3:0.1"])[0].minStep).toBe(3)
+  test.each([undefined, null, {}, "{}"])("missing settings use Base 4 and trailing lifted to 4: %p", raw => {
+    expect(resolveMinimumStepSettings(raw)).toEqual({ minStep: 4, trailingMinStep: 4 })
+    expect(buildTrailingProfiles(["0.3:0.1"])[0].minStep).toBe(4)
   })
 
   test.each([
@@ -22,8 +22,8 @@ describe("minimum steps shared by simulation and live settings", () => {
     expect(resolveMinimumStepSettings(raw)).toEqual({ minStep, trailingMinStep })
   })
 
-  test.each([undefined, null, "", 0, -1, NaN, Infinity, "bad"])("invalid trailing minimum falls back to 3: %p", raw => {
-    expect(normalizeTrailingMinStep(raw)).toBe(3)
+  test.each([undefined, null, "", 0, -1, NaN, Infinity, "bad"])("invalid trailing minimum cannot precede Base 4: %p", raw => {
+    expect(normalizeTrailingMinStep(raw)).toBe(4)
     expect(normalizeTrailingMinStep(raw, 8)).toBe(8)
   })
 

@@ -102,7 +102,7 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
                     <div className="space-y-1">
                       <Label className="text-xs">Calculation ranges (samples)</Label>
                       <Input
-                        value={numericListValue(settings.defaultCoordinationRanges, [2, 5, 10, 20, 30])}
+                        value={numericListValue(settings.defaultCoordinationRanges, [4, 5, 10, 20, 30])}
                         onChange={(event) =>
                           handleSettingChange("defaultCoordinationRanges", event.target.value)}
                         placeholder="2, 5, 10, 20, 30"
@@ -259,7 +259,7 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
                     <div className="space-y-1">
                       <Label className="text-xs">Active outbreak position ranges</Label>
                       <Input
-                        value={numericListValue(settings.activeOutbreakRanges, [3, 5, 10])}
+                        value={numericListValue(settings.activeOutbreakRanges, [4, 5, 10])}
                         onChange={(event) => handleSettingChange("activeOutbreakRanges", event.target.value)}
                         placeholder="3, 5, 10"
                       />

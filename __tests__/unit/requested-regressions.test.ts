@@ -658,10 +658,10 @@ describe("requested regression guardrails", () => {
     const coordinationSection = read("components/settings/strategy-coordination-section.tsx")
 
     expect(constants).toContain("export const MIN_BASE_STEP = 2")
-    expect(constants).toContain("export const DEFAULT_BASE_MIN_STEP = 2")
+    expect(constants).toContain("export const DEFAULT_BASE_MIN_STEP = 4")
     expect(manager).toContain("MAX_BASE_STEP - minStep + 1")
     expect(manager).toContain("(_, index) => index + minStep")
-    expect(settingsTab).toContain("Steps generated: 2, 3, 4, …, 29, 30")
+    expect(settingsTab).toContain("Steps generated: 4, 5, 6, …, 29, 30")
     expect(coordinationSection).toContain("min={MIN_BASE_STEP}")
     expect(coordinationSection).toContain("max={MAX_BASE_STEP}")
     expect(coordinationSection).toContain("all {MAX_BASE_STEP - value.minStep + 1} windows")
