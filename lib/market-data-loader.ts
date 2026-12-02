@@ -441,8 +441,13 @@ async function readSyntheticHistory(
  * instead of having no price at all.
  */
 async function marketDataConnector(connectionId: string) {
-  return (await exchangeConnectorFactory.getOrCreateConnector(connectionId))
-    ?? (await exchangeConnectorFactory.getPublicMarketDataConnector(connectionId))
+  const trading = await exchangeConnectorFactory.getOrCreateConnector(connectionId)
+  // Development without saved keys builds a simulated trading connector, which
+  // is truthy and used to hide the public kline connector. Historic on a live
+  // connection still needs the venue's real minute bars.
+  const simulatedStandIn = String((trading as { constructor?: { name?: string } } | null)?.constructor?.name || "") === "SimulatedConnector"
+  if (trading && !simulatedStandIn) return trading
+  return (await exchangeConnectorFactory.getPublicMarketDataConnector(connectionId)) ?? trading
 }
 
 /**
