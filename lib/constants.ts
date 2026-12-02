@@ -17,10 +17,9 @@ export const DEFAULT_VOLUME_FACTOR = MIN_VOLUME_FACTOR
 export const BASE_VOLUME_RATIO = 1.0
 // Explicit global execution ratio. Every pseudo/live sizing result carries
 // this provenance as `systemVolumeFactor`, and adjustment reasons surface it,
-// so a configured channel factor of 1 requests one fifth of the former
-// notional without hiding the reduction from UI/statistics consumers. Venue
-// quantity/notional floors remain authoritative for executable orders.
-export const SYSTEM_VOLUME_FACTOR_MULTIPLIER = 0.2
+// so a configured factor of 1 is one times the position budget. Venue
+// quantity and notional floors remain the only automatic reduction.
+export const SYSTEM_VOLUME_FACTOR_MULTIPLIER = 1
 
 export function applySystemVolumeFactor(value: unknown): number {
   const parsed = Number(value)

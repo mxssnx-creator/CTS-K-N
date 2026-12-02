@@ -611,7 +611,7 @@ function getDefaultSettings(): Settings {
     risk_percentage: 20,
 
     prehistoricDataDays: 5, // Legacy (days) — kept for backward compat
-    prehistoric_range_hours: 8, // Canonical: 1-50h, step 1, default 8h — read by engine-manager
+    prehistoric_range_hours: 16, // Canonical: 1-50h, step 1, default 16h — read by engine-manager
     marketTimeframe: 1, // Default 1 second update interval (1,2,3,5,10,15 options)
 
     mainTradeInterval: 1, // Main trade execution interval in seconds (default: 1, range: 1-10)

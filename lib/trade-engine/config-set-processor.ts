@@ -1381,6 +1381,11 @@ export class ConfigSetProcessor {
           `indications=${indicationResults} | strategies=${strategyPositions} | ` +
           `calc=${tCalcMs}ms | total=${tSymMs}ms`
         )
+        // One symbol of 16h / 1s candles plus the indication matrix is the
+        // peak allocation. Release it before the next symbol so the dev
+        // process does not climb into the host OOM killer.
+        const release = (globalThis as { gc?: () => void }).gc
+        if (typeof release === "function") release()
       } catch (error) {
         if (error instanceof PrehistoricProcessingCancelledError) throw error
         console.error(`[v0] [ConfigSetProcessor] ✗ ${symbol}:`, error instanceof Error ? error.message : String(error))

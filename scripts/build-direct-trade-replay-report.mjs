@@ -291,7 +291,7 @@ ${table(["Strategy · direction", "Configurations", "Positive base lane", "Posit
 <tr><th>Take-profit (%)</th><td>${esc(summary.dimensions.takeProfitPercent.join(", "))}</td></tr>
 <tr><th>Position cost (%)</th><td>${esc(summary.dimensions.positionCostPercent.join(", "))} (base ${baseCost}, stress ${stressCost})</td></tr>
 <tr><th>Block (Block on)</th><td>counts ${esc(summary.dimensions.blockCounts.join(", "))} · volume ratios ${esc(summary.dimensions.blockVolumeRatios.join(", "))} · increment steps ${esc(summary.dimensions.blockIncrementSteps.join(", "))}</td></tr>
-<tr><th>Connection volume factor (requested)</th><td>${esc(summary.dimensions.volumeFactor)}: notional multiplier ${esc((summary.dimensions.volumeFactor * 0.2).toFixed(3))} (system multiplier 0.2). PF is not affected; USDT PnL and drawdown scale with notional. The Direct default factor in code is 0.1.</td></tr>
+<tr><th>Connection volume factor (requested)</th><td>${esc(summary.dimensions.volumeFactor)}: notional multiplier ${esc(Number(summary.dimensions.volumeFactor).toFixed(3))} (system multiplier 1). PF is not affected; USDT PnL and drawdown scale with notional. The Direct default factor in code is 0.1.</td></tr>
 <tr><th>Recent-position window · DDT rule</th><td>${esc(summary.dimensions.recentPositionWindow)} positions · ${esc(summary.dimensions.maxDrawdownTimeMin)} min (system default)</td></tr>
 </tbody></table></div>
 <h2>Limitations</h2>

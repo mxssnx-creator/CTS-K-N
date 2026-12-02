@@ -4,18 +4,19 @@
  * The operator slider is a coordination ratio, not the direct per-Set volume
  * multiplier.  The requested anchor is:
  *
- *   ratio 10.0 -> 0.02 × Base volume per valid Position-Count Set
+ *   ratio 10.0 -> 0.10 × Base volume per valid Position-Count Set
  *
  * Every valid Set contributes independently, so 300 valid Sets at ratio 10
- * coordinate to 300 × 0.02 = 6.0 Base-volume units before the normal exchange
- * minimum-volume floor is applied.
+ * coordinate to 300 × 0.10 = 30.0 Base-volume units before the normal exchange
+ * minimum-volume floor is applied. That larger per-Set share lets Axis
+ * dominate the other families when both are eligible.
  */
 
 export const POS_COUNT_VOLUME_RATIO_MIN = 0.1
 export const POS_COUNT_VOLUME_RATIO_MAX = 10
 export const POS_COUNT_VOLUME_RATIO_STEP = 0.1
 export const POS_COUNT_VOLUME_RATIO_DEFAULT = 3
-export const POS_COUNT_VOLUME_MULTIPLIER_AT_MAX = 0.02
+export const POS_COUNT_VOLUME_MULTIPLIER_AT_MAX = 0.1
 
 const round = (value: number, decimals: number): number => {
   const factor = 10 ** decimals

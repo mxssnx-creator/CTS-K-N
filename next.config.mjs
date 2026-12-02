@@ -147,10 +147,18 @@ const nextConfig = {
         ? { exclude: ["error", "warn"] }
         : false,
   },
+  // Drop inactive dev pages quickly. The preview host has 4GB and no swap;
+  // a compiled dashboard left in the webpack cache is enough to OOM the
+  // process while prehistoric calculations are running.
+  onDemandEntries: {
+    maxInactiveAge: 20 * 1000,
+    pagesBufferLength: 2,
+  },
   experimental: {
     serverActions: {
       allowedOrigins: getServerActionAllowedOrigins(),
     },
+    webpackMemoryOptimizations: true,
     // Next 15 races final manifest/export writes on this overlay filesystem.
     // It was first visible in the side-by-side `.next-prod` build and is also
     // reproducible in OpenNext's normal `.next` build as a zero-byte

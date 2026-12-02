@@ -212,7 +212,7 @@ export function StatisticsOverview({ settings }: StatisticsOverviewProps) {
             </div>
             <div className="p-3 border rounded-lg">
               <div className="text-xs text-muted-foreground mb-1">Prehistoric Data</div>
-              <div className="font-medium">{settings.prehistoric_range_hours ?? 8} hours</div>
+              <div className="font-medium">{settings.prehistoric_range_hours ?? 16} hours</div>
             </div>
             <div className="p-3 border rounded-lg">
               <div className="text-xs text-muted-foreground mb-1">Main / Real / Live Lookbacks</div>
