@@ -86,7 +86,7 @@ describe("X02 Prod-VST live minimum sizing", () => {
       tradeMode: "main",
     })
 
-    expect(ordinary.maxExecutionNotionalUsd).toBeCloseTo(1.8322, 4)
+    expect(ordinary.maxExecutionNotionalUsd).toBeCloseTo(3.6644, 4)
     expect(ordinary.finalVolume).toBe(0)
   })
 })

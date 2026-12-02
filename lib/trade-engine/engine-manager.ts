@@ -63,9 +63,9 @@ const getHeapStatistics: (() => { heap_size_limit?: number; heap_total_size?: nu
 
 const _ENGINE_BUILD_VERSION = "11.0.0"
 
-const DEFAULT_PREHISTORIC_RANGE_HOURS = 16
+const DEFAULT_PREHISTORIC_RANGE_HOURS = 72
 const MIN_PREHISTORIC_RANGE_HOURS = 1
-const MAX_PREHISTORIC_RANGE_HOURS = 50
+const MAX_PREHISTORIC_RANGE_HOURS = 72
 
 /**
  * Resolve one canonical Historic window for bootstrap and continuous replay.
@@ -2646,7 +2646,7 @@ export class TradeEngineManager {
    *
    * Default range: last 8 HOURS, processed at 1-second timeframe intervals.
    * (The range is user-tunable via `app_settings.prehistoric_range_hours`,
-   * bounded to 1-50h, step 1.) Prehistoric output drives the "prev position"
+   * bounded to 1-72h, step 1.) Prehistoric output drives the "prev position"
    * context consumed by the realtime processor — see the `prehistoric:{id}:done`
    * gate in `startRealtimeProcessor` below.
    *
@@ -2660,7 +2660,7 @@ export class TradeEngineManager {
     preserveProgressOnRetry?: boolean
   }): Promise<void> {
     // Default: 8-HOUR look-back, 1-second timeframe interval.
-    // User can override via `app_settings.prehistoric_range_hours` (1-50h, step 1).
+    // User can override via `app_settings.prehistoric_range_hours` (1-72h, step 1).
     // Legacy `trade_engine_state:{id}.prehistoric_range_days` is still respected for
     // backward compatibility.
     const DEFAULT_TIMEFRAME_SECONDS = 1
@@ -4805,7 +4805,7 @@ export class TradeEngineManager {
    * Continuous, forever, at `prehistoricIntervalMs` (default 1000 ms).
    * Each cycle:
    *   1. Compute the look-back window from `prehistoric_range_hours`
-   *      (default 16 h; bounds 1–50 h).
+   *      (default 72 h / 3 days; bounds 1–72 h).
    *   2. For the next fair slice of symbols (bounded, rotating worker pool):
    *        runIndStratCycle(symbol, "historical", { window })
    *   3. Record a heartbeat after each productive pass. Completion gates remain

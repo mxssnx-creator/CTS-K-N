@@ -121,7 +121,7 @@ export function OverallTab({
 
                 <div className="grid md:grid-cols-2 gap-6">
                   {/*
-                    Prehistoric range in HOURS (1-50, step 1, default 16).
+                    Prehistoric range in HOURS (1-72, step 1, default 72 / 3 days).
                     Stored under app_settings.prehistoric_range_hours and read
                     by lib/trade-engine/engine-manager.ts → loadPrehistoricData.
                     Replaces the legacy days slider (1-15 days, default 5).
@@ -129,17 +129,17 @@ export function OverallTab({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <Label>Hours of Prehistoric Data</Label>
-                      <span className="text-sm font-medium">{settings.prehistoric_range_hours ?? 16} h</span>
+                      <span className="text-sm font-medium">{settings.prehistoric_range_hours ?? 72} h</span>
                     </div>
                     <Slider
                       min={1}
-                      max={50}
+                      max={72}
                       step={1}
-                      value={[settings.prehistoric_range_hours ?? 16]}
+                      value={[settings.prehistoric_range_hours ?? 72]}
                       onValueChange={([value]) => handleSettingChange("prehistoric_range_hours", value)}
                     />
                     <p className="text-xs text-muted-foreground">
-                      Historical candle range loaded on engine start (1-50 hours, default 16)
+                      Historical candle range loaded on engine start (1-72 hours, default 72 / 3 days)
                     </p>
                   </div>
 

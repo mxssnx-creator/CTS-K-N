@@ -1,12 +1,11 @@
 import { VolumeCalculator } from "@/lib/volume-calculator"
 
 const base = {
-  accountBalance: 10_000, currentPrice: 100, positionCostPercent: 0.1,
+  accountBalance: 6_000, currentPrice: 100, positionCostPercent: 0.1,
   positionsAverage: 10, leverage: 5, exchangeMinVolume: 0.001, tradeMode: "main" as const,
-  // This file tests VARIANT scaling against the exchange floor. The live
-  // engine factor is orthogonal to that, and its default moved from 1 to 0.1
-  // (b4797115: more concurrent minimum-size orders), so pin it to identity
-  // here rather than letting a sizing-policy change re-scale every figure.
+  // Channel factor pinned at 1. Budget is 0.60 USD: under the $5 floor, and
+  // the 10× ordinary ceiling can still afford one minimum order so a larger
+  // variant is allowed to scale that floor.
   mainVolumeFactor: 1,
 }
 const run = (sizeMultiplier: number) =>
@@ -15,8 +14,8 @@ const run = (sizeMultiplier: number) =>
 describe("a strategy increase survives the exchange minimum floor", () => {
   test("the base alone still clamps to the plain minimum", () => {
     const plain = run(1)
-    // Intended 0.2 USD is far under the 5 USD floor, so the floor applies.
-    expect(plain.intendedNotionalUsd).toBeCloseTo(0.2, 8)
+    // Intended 0.60 USD is far under the 5 USD floor, so the floor applies.
+    expect(plain.intendedNotionalUsd).toBeCloseTo(0.6, 8)
     expect(plain.volumeUsd).toBeCloseTo(5, 8)
   })
 

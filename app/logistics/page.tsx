@@ -439,7 +439,7 @@ function MainSystemTab({
             <Row label="Indication exact-lane cooldown" value={`${indicationTimeoutMs} ms`} />
             <Row label="Common exact-lane cooldown" value={`${commonTimeoutSeconds} s`} />
             <Row label="Base exact-Set re-entry" value={`${(baseCooldownMs / 1000).toFixed(2)} s after close`} />
-            <Row label="History range" value={`${settingNumber("prehistoric_range_hours", 8)} hours`} />
+            <Row label="History range" value={`${settingNumber("prehistoric_range_hours", 72)} hours`} />
             <Row label="Config key" mono value={`settings:trade_engine_state:{connId}`} />
           </Block>
           <Block icon={BarChart3} title="Load Symbols" sub="main symbol list or exchange top-N by volume" accent="blue">

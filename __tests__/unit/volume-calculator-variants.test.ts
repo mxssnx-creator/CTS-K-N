@@ -77,13 +77,13 @@ describe("live volume coordination by strategy variant", () => {
       sizeMultiplier: 5,
     })
 
-    // sizeMultiplier 5 does not exceed the ordinary 5x allocation, so this
-    // position keeps the ordinary ceiling and the cap still engages exactly as
-    // before. Only a variant asking for MORE than 5x reaches the 15x limit.
+    // sizeMultiplier 5 stays inside the 15× variant ceiling. The ordinary
+    // channel ceiling is the volume-factor maximum (10×), so a 10× channel
+    // factor composed with a 5× variant is cut there rather than at 5×.
     expect(result.intendedNotionalUsd).toBeCloseTo(500, 10)
-    expect(result.maxExecutionNotionalUsd).toBeCloseTo(50, 10)
-    expect(result.finalVolume).toBeCloseTo(0.5, 10)
-    expect(result.volumeUsd).toBeCloseTo(50, 10)
+    expect(result.maxExecutionNotionalUsd).toBeCloseTo(100, 10)
+    expect(result.finalVolume).toBeCloseTo(1, 10)
+    expect(result.volumeUsd).toBeCloseTo(100, 10)
     expect(result.liveMultiplierCapped).toBe(true)
   })
 

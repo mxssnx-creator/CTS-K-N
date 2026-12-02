@@ -955,10 +955,10 @@ describe("requested regression guardrails", () => {
     const strategy = read("lib/strategy-coordinator.ts")
     const envExample = read(".env.example")
 
-    expect(historic).toContain('process.env.PREHISTORIC_CALC_YIELD_EVERY || "256"')
+    expect(historic).toContain('process.env.PREHISTORIC_CALC_YIELD_EVERY || "64"')
     expect(indications).toContain('process.env.INDICATION_CANDIDATE_YIELD_EVERY || "4"')
     expect(indications).toContain('process.env.COMMON_INDICATION_CALC_BATCH_SIZE || "4"')
-    expect(envExample).toContain("PREHISTORIC_CALC_YIELD_EVERY=256")
+    expect(envExample).toContain("PREHISTORIC_CALC_YIELD_EVERY=64")
     expect(envExample).toContain("INDICATION_CANDIDATE_YIELD_EVERY=4")
     expect(envExample).toContain("COMMON_INDICATION_CALC_BATCH_SIZE=4")
     expect(envExample).toContain("STRATEGY_COOPERATIVE_YIELD_EVERY=64")

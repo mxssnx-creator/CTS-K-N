@@ -343,7 +343,7 @@ export function SystemTab({ settings, handleSettingChange }: SystemTabProps) {
 
             {/* Prehistoric / historical calc look-back window. Controls how far back
                 the engine fetches and processes historical market data during the
-                prehistoric phase. 1–50h, step 1, default 16h. */}
+                prehistoric phase. 1–72h, step 1, default 72h (3 days). */}
             <div className="space-y-4 border-t pt-4">
               <h3 className="text-lg font-semibold">Historical Calc Range</h3>
               <p className="text-xs text-muted-foreground">
@@ -358,20 +358,20 @@ export function SystemTab({ settings, handleSettingChange }: SystemTabProps) {
                  <div className="flex items-center justify-between">
                    <Label>Historical Range</Label>
                    <span className="text-sm font-semibold tabular-nums">
-                     {settings.prehistoric_range_hours ?? 16}h
+                     {settings.prehistoric_range_hours ?? 72}h
                    </span>
                  </div>
                  <Slider
-                   value={[settings.prehistoric_range_hours ?? 16]}
+                   value={[settings.prehistoric_range_hours ?? 72]}
                    onValueChange={(v) => handleSettingChange("prehistoric_range_hours", v[0])}
                    min={1}
-                   max={50}
+                   max={72}
                    step={1}
                  />
                  <div className="flex justify-between text-[10px] text-muted-foreground">
                    <span>1h</span>
-                   <span>Default 8h</span>
-                   <span>50h</span>
+                   <span>3 days</span>
+                   <span>72h</span>
                  </div>
 
                  {/* New UI control for Prehistoric Progression Timeout */}

@@ -106,7 +106,7 @@ async function yieldToEventLoop(): Promise<void> {
 // changing it affects scheduling only, never evaluation results.
 const HISTORIC_CALC_YIELD_EVERY = Math.max(
   64,
-  Math.min(8192, Number.parseInt(process.env.PREHISTORIC_CALC_YIELD_EVERY || "256", 10) || 256),
+  Math.min(8192, Number.parseInt(process.env.PREHISTORIC_CALC_YIELD_EVERY || "64", 10) || 64),
 )
 
 function groupConfigsByType<T extends { type?: string }>(configs: T[]): Array<[string, T[]]> {

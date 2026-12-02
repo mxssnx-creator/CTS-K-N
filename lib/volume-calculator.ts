@@ -55,13 +55,13 @@ import { tradingPairKey } from "@/lib/trading-pair-keys"
 /** Hard upper bound for one live/VST position relative to its PositionCost budget. */
 /**
  * Ordinary ceiling on the executed notional of one position, as a multiple of
- * its PositionCost allocation. This governs EVERY position, so it stays at 5x:
- * raising it outright re-sizes ordinary entries system-wide and lets
- * small-balance connections clear exchange minimums they were previously
- * blocked by. A variant that genuinely requests more is handled by
- * VARIANT_EXECUTION_NOTIONAL_CEILING below.
+ * its PositionCost allocation. It matches the operator channel-factor maximum
+ * so a configured live/preset factor in [0.1, 10] is the size that reaches the
+ * venue for a 1× variant. A factor above this ceiling used to be rewritten
+ * down to 5×, which made a raised volume factor look unchanged. A variant that
+ * genuinely requests more is handled by VARIANT_EXECUTION_NOTIONAL_CEILING.
  */
-export const MAX_LIVE_POSITION_COST_MULTIPLIER = 5
+export const MAX_LIVE_POSITION_COST_MULTIPLIER = 10
 
 /**
  * Ceiling for a position whose VARIANT (Block/DCA) asks for more than the
