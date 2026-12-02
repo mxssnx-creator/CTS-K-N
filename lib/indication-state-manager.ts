@@ -30,7 +30,7 @@ import {
   canonicalIndicationLaneIdentity,
 } from "@/lib/indication-lane-identity"
 import { getCanonicalConnectionSettingsOverlay, overlayNonEmpty } from "@/lib/connection-settings-overlay"
-import { MAX_BASE_STEP, normalizeBaseMinStep } from "@/lib/constants"
+import { MAX_INDICATION_WINDOW, clampLaneOpenOrders, normalizeBaseMinStep } from "@/lib/constants"
 import { DEFAULT_TAKE_PROFIT_POSITION_COST_STEPS } from "@/lib/position-cost"
 
 export interface IndicationState {
@@ -129,10 +129,12 @@ export class IndicationStateManager {
           this.positionCooldown = 3
         }
 
-        // The Base contract is fixed: one open position for every exact
-        // symbol+type+configuration+direction lane. Legacy wider settings
-        // must not turn this into either a direction-wide cap or >1 per lane.
-        this.maxPositionsPerConfig = 1
+        // One indication × symbol × config × direction is its own lane.
+        // Default 1 open order, never more than 2. A wider legacy setting
+        // is clamped; it is not a direction-wide or cross-config cap.
+        const requestedOpen = indicationSettings.maxPositionsPerConfigDirection
+          ?? indicationSettings.maxPositionsPerConfig
+        this.maxPositionsPerConfig = clampLaneOpenOrders(requestedOpen)
       }
 
       const settings = overlayNonEmpty(
@@ -389,7 +391,7 @@ export class IndicationStateManager {
     }
 
     const minRange = this.minBaseStep
-    const maxRange = MAX_BASE_STEP
+    const maxRange = MAX_INDICATION_WINDOW
 
     this.cachedRanges = { minRange, maxRange, timestamp: now }
 

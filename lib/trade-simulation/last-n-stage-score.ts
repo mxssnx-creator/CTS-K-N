@@ -2,6 +2,7 @@ import { LAST_N_STAGES, type LastNStage } from "@/lib/disjoint-last-n"
 import { movePctToMainTradePfRatio, promotionProfitFactorFloor } from "@/lib/main-trade-profit-factor"
 import { profitFactor, winRatePct, type ProfitFactorValue } from "@/lib/stats-canonical"
 import {
+  AUTO_PF_CALIBRATION,
   blockPrefix,
   blockRequired,
   evaluateBlocks,
@@ -57,6 +58,8 @@ export interface LastNStageScore {
   bookedEntered: number
   bookedPassed: number
   bookedNetUsd: number
+  bookedGrossProfitUsd: number
+  bookedGrossLossUsd: number
   bookedWinRatePct: number | null
   bookedProfitFactor: ProfitFactorValue
   policyEvaluations: number
@@ -67,6 +70,8 @@ export interface LastNStageScore {
   insufficientEvaluations: number
   unknownEvaluations: number
   policiesQualifiedAtLeastOnce: number
+  /** 1 when that policy qualified at least once. Present only if requested. */
+  policyEver?: Uint8Array
   policiesQualifiedOnAnyFinalTape: number
   meanQualifyingPoliciesOnFinalTape: number
   meanQualifyingPoliciesWhenEntered: number
@@ -244,6 +249,8 @@ export function scoreLastNStageWindow(input: {
   stagePf: Readonly<Record<LastNStage, number>>
   positionCostPct: number
   stakeUsd: number
+  /** When set, each stage includes a 0/1 flag per policy that qualified at least once. */
+  includePolicyEver?: boolean
 }): LastNWindowScore {
   const stages = input.stages ?? LAST_N_STAGES
   const policies = input.policies
@@ -300,9 +307,11 @@ export function scoreLastNStageWindow(input: {
     const carriedClassic = new Float64Array(policies.length)
     const stageHighRatio = stages.map(() => new Float64Array(policies.length))
     const stageHighClassic = stages.map(() => new Float64Array(policies.length))
-    const cap = maxWindow > 0 ? maxWindow : Number.POSITIVE_INFINITY
-    // Newest already-closed nets, capped at the longest policy. A later entry
-    // cannot see a close that has not exited, and a sibling set is not here.
+    const cap = maxWindow > 0 ? maxWindow + AUTO_PF_CALIBRATION : Number.POSITIVE_INFINITY
+    // Newest already-closed nets, plus the Auto-PF calibration tail. A later
+    // entry cannot see a close that has not exited, and a sibling set is not
+    // here. Clipping at the decision window alone drops the 24 older samples
+    // the calibrated floor is computed from.
     const newest = (entryTime: number, passStage: number | null): number[] => {
       const out: number[] = []
       for (let index = closes.length - 1; index >= 0 && out.length < cap; index--) {
@@ -478,6 +487,8 @@ export function scoreLastNStageWindow(input: {
         bookedEntered: bookedEntered[stageIndex],
         bookedPassed: acc.passed,
         bookedNetUsd: Math.round((acc.gp - acc.gl) * 10000) / 10000,
+        bookedGrossProfitUsd: acc.gp,
+        bookedGrossLossUsd: acc.gl,
         bookedWinRatePct: winRatePct(acc.wins, acc.losses),
         bookedProfitFactor: profitFactor(acc.gp, acc.gl),
         policyEvaluations: policyEvaluations[stageIndex],
@@ -487,6 +498,7 @@ export function scoreLastNStageWindow(input: {
         insufficientEvaluations: insufficientEvaluations[stageIndex],
         unknownEvaluations: unknownEvaluations[stageIndex],
         policiesQualifiedAtLeastOnce: everCount,
+        ...(input.includePolicyEver ? { policyEver: ever[stageIndex] } : {}),
         policiesQualifiedOnAnyFinalTape: finalAny,
         meanQualifyingPoliciesOnFinalTape: coordinates > 0 ? Math.round((finalCounts[stageIndex] / coordinates) * 100) / 100 : 0,
         meanQualifyingPoliciesWhenEntered: entered[stageIndex] > 0

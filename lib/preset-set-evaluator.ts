@@ -90,44 +90,45 @@ export class PresetSetEvaluator {
       symbolPositions.get(pos.symbol)!.push(pos)
     }
 
+    // One weak symbol must not disable the set. Measured on the 24h trade +
+    // 24h prehistory window, a pooled config-wide last-50 cleared no set, and
+    // a one-symbol veto dropped every set. The floor stays the same: disable
+    // only when every symbol that has a full window is under it.
     const symbolStats = new Map()
-    let shouldDisableSet = false
-
+    let fullWindows = 0
+    let clearedWindows = 0
     for (const [symbol, symPositions] of symbolPositions.entries()) {
       const totalPositions = symPositions.length
       const lastNPositions = symPositions.slice(0, evaluationCount)
-
-      if (lastNPositions.length < evaluationCount) {
-        symbolStats.set(symbol, { totalPositions, lastNPositions: lastNPositions.length, avgProfitFactor: 0, recentAvgProfitFactor: 0, shouldDisable: false })
-        continue
-      }
-
       const allPF = symPositions.map((p: any) => p.profit_factor || 0)
       const recentPF = lastNPositions.map((p: any) => p.profit_factor || 0)
-
-      const avgProfitFactor = allPF.reduce((a: number, b: number) => a + b, 0) / allPF.length
-      const recentAvgProfitFactor = recentPF.reduce((a: number, b: number) => a + b, 0) / recentPF.length
-
-      const shouldDisable = recentAvgProfitFactor < minProfitFactor
-      symbolStats.set(symbol, { totalPositions, lastNPositions: lastNPositions.length, avgProfitFactor, recentAvgProfitFactor, shouldDisable })
-
-      if (shouldDisable) {
-        shouldDisableSet = true
-        console.log(`[v0] Symbol ${symbol} in Set ${set.name} underperforming: recent PF ${recentAvgProfitFactor.toFixed(3)} < min ${minProfitFactor}`)
-      }
+      const avgProfitFactor = allPF.length > 0 ? allPF.reduce((a: number, b: number) => a + b, 0) / allPF.length : 0
+      const recentAvgProfitFactor = recentPF.length > 0 ? recentPF.reduce((a: number, b: number) => a + b, 0) / recentPF.length : 0
+      const full = lastNPositions.length >= evaluationCount
+      const shouldDisable = full && recentAvgProfitFactor < minProfitFactor
+      if (full) fullWindows++
+      if (full && recentAvgProfitFactor >= minProfitFactor) clearedWindows++
+      symbolStats.set(symbol, {
+        totalPositions,
+        lastNPositions: lastNPositions.length,
+        avgProfitFactor,
+        recentAvgProfitFactor,
+        shouldDisable,
+      })
     }
+    const shouldDisableSet = fullWindows > 0 && clearedWindows === 0
 
     const allPF = positions.map((p: any) => p.profit_factor || 0)
     const overallProfitFactor = allPF.length > 0 ? allPF.reduce((a: number, b: number) => a + b, 0) / allPF.length : 0
 
     if (shouldDisableSet) {
-      console.log(`[v0] Auto-disabling Set ${set.name} due to underperformance`)
+      console.log(`[v0] Auto-disabling Set ${set.name}: every full symbol window is under ${minProfitFactor}`)
       await setSettings(`preset_config_set:${setId}`, {
         ...set,
         is_active: false,
         last_evaluation_at: new Date().toISOString(),
         auto_disabled_at: new Date().toISOString(),
-        auto_disabled_reason: "Profit factor below threshold for one or more symbols",
+        auto_disabled_reason: "Profit factor below threshold on every symbol window",
       })
       await client.srem("preset_configuration_sets:active", setId)
     } else {

@@ -57,6 +57,7 @@ import { applyBaseGate, backtestTradesForSymbol, BACKTEST_BASE_GATE, type Backte
 import { movePctToMainTradePfRatio, MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
 import { DEFAULT_AUTO_PF_RATIO, ensureProcessingStageLastN, stageLastNChoices } from "@/lib/disjoint-last-n"
 import { scoreLastNStageWindow } from "@/lib/trade-simulation/last-n-stage-score"
+import { scoreStableSetChain } from "@/lib/trade-simulation/stable-set-chain"
 import { evaluateStageSets, type StageSetInput } from "@/lib/trade-simulation/stage-set-pf"
 import { DEFAULT_BASE_MIN_STEP, normalizeTrailingMinStep } from "@/lib/constants"
 import { DEFAULT_MAIN_COORDINATION_SETTINGS } from "@/lib/multi-range-coordination"
@@ -606,6 +607,68 @@ function buildFamilies(
   }
 }
 
+function pfCell(value: { value?: number | null; infinite?: boolean } | number | null | undefined): string {
+  if (value && typeof value === "object") {
+    if (value.infinite) return "∞"
+    return value.value == null ? "—" : Number(value.value).toFixed(3)
+  }
+  if (value == null) return "—"
+  return Number(value).toFixed(3)
+}
+
+function renderStableComparison(report: any, families: Record<string, any>): string {
+  const stable = report.stableChain
+  const row = (name: string, book: any) =>
+    `<tr><td>${name}</td><td>${book?.trades ?? book?.positions ?? "—"}</td><td>${pfCell(book?.classicProfitFactor ?? book?.profitFactor)}</td><td>${book?.positionCostRatio == null ? "—" : Number(book.positionCostRatio).toFixed(3)}</td><td>${book?.netPctSum == null ? (book?.netUsd == null ? "—" : Number(book.netUsd).toFixed(2)) : Number(book.netPctSum).toFixed(2)}</td></tr>`
+  const lastNRows = (stable.lastN?.stages ?? []).map((stage: any) =>
+    `<tr><td>${stage.stage}</td><td>${stage.choices}</td><td>${stage.policiesQualifiedAtLeastOnce}</td><td>${stage.bookedPassed}</td><td>${pfCell(stage.bookedProfitFactor)}</td><td>${stage.insufficientEvaluations}</td></tr>`
+  ).join("")
+  const actualLastN = (report.lastN?.stages ?? []).map((stage: any) =>
+    `<tr><td>${stage.stage}</td><td>${stage.choices}</td><td>${stage.policiesQualifiedAtLeastOnce}</td><td>${stage.bookedPassed}</td><td>${pfCell(stage.bookedProfitFactor)}</td><td>${stage.insufficientEvaluations}</td></tr>`
+  ).join("")
+  const laneRows = (stable.lanes ?? []).map((lane: any) => [
+    row(`Base max ${lane.maxOpen} open (valid sets)`, lane.base.book),
+    row(`Main axis max ${lane.maxOpen} open`, lane.main.book),
+    row(`Real block count 1, max ${lane.maxOpen}`, lane.realCount1.book),
+    row(`Real block count 2, max ${lane.maxOpen}`, lane.realCount2.book),
+  ].join("")).join("")
+  const reachRows = (stable.reachable ?? []).map((slot: any) =>
+    row(`Reachable base max ${slot.maxOpen}, last ${slot.window} min ${slot.minCount} (${slot.baseValidated} lanes)`, slot.baseBook)
+    + row(`Reachable main max ${slot.maxOpen}, last ${slot.window} min ${slot.minCount} (${slot.mainValidated} lanes)`, slot.mainBook)
+  ).join("")
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Stable vs actual — 24h trade + 24h prehistory</title>
+<style>
+body{font-family:ui-sans-serif,system-ui,sans-serif;margin:2rem;color:#1a1a1a;background:#f7f6f3}
+h1{font-size:1.4rem} table{border-collapse:collapse;margin:1rem 0} td,th{border:1px solid #ccc;padding:.35rem .6rem;text-align:right}
+td:first-child,th:first-child{text-align:left} .note{max-width:52rem;line-height:1.45}
+</style></head><body>
+<h1>Stable set chain vs current book</h1>
+<p class="note">${stable.model}</p>
+<p>Window ${report.window.prehistFromUtc} prehistory → ${report.window.tradeFromUtc} trade → ${report.window.tradeToUtc}. Symbols used ${report.symbolsUsed}. Stage floor ${stable.stagePf} (not lowered). Cost ${stable.costPct}%.</p>
+<h2>Sets</h2>
+<p>Direction lanes evaluated ${stable.sets.evaluated}. Configs with no signals ${stable.sets.noSignals}. Prehistory shorter than ${stable.evalCloses}: ${stable.sets.insufficientPrehistory}. Rejected by the ${stable.stagePf} floor: ${stable.sets.rejectedByFloor}. Base-valid lanes: ${stable.sets.validated}. Pooled configs clearing the floor: ${stable.sets.configWideValidated}. Configs with a direction under the floor: ${stable.sets.vetoedConfigs}. Fixed-grid base-valid lanes: ${stable.sets.fixedGridValidated}. Ranges ${stable.sets.ranges.from}–${stable.sets.ranges.to} (${stable.sets.ranges.count}).</p>
+<h2>Independent lanes — max 1 or 2 open orders</h2>
+<table><thead><tr><th>Book</th><th>Trades</th><th>Classic PF</th><th>PositionCost ratio</th><th>Net %</th></tr></thead><tbody>
+${laneRows}
+${reachRows}
+${row("Actual normal (current sim)", families.normal)}
+${row("Actual axis 12/4/1/4", families.axis)}
+${row("Actual block", families.block)}
+${row("Actual trailing", families.trailing)}
+${row("Actual dca", families.dca)}
+</tbody></table>
+<p>Equity of the max-1 Main book. Lanes do not share a slot. Taken ${stable.liveCap.taken}, rejected ${stable.liveCap.rejectedByCap}. Classic PF ${pfCell(stable.liveCap.classicProfitFactor)}. PositionCost ratio ${stable.liveCap.positionCostRatio == null ? "—" : Number(stable.liveCap.positionCostRatio).toFixed(3)}. Balance ${stable.liveCap.startBalance} → ${Number(stable.liveCap.endBalance).toFixed(4)}. Max DD ${Number(stable.liveCap.maxDrawdownPct).toFixed(2)}%.</p>
+<p class="note">Classic PF is gross profit / gross loss of the booked forward trades. The PositionCost ratio is the stage unit (1.10 means +1 × PositionCost after cost). A ratio at or above 1.10 is the gate. It is not the same number as classic PF. Prehistoric closes are not in these books. A later stage does not book a lane whose own last 50 sits below the ratio its parent already cleared.</p>
+<h2>Last-N on the stable set tapes</h2>
+<p class="note">Every catalog policy is evaluated on each direction's own order tape (max 1 open, newest closes plus the Auto-PF tail). A short tape is insufficient, not a pass.</p>
+<table><thead><tr><th>Stage</th><th>Choices</th><th>Policies qualified ≥1</th><th>Booked passed</th><th>Booked PF</th><th>Insufficient evals</th></tr></thead><tbody>${lastNRows}</tbody></table>
+<p>Long ${ (stable.lastN?.longCounts ?? []).join(", ") }. Short ${ (stable.lastN?.shortCounts ?? []).join(", ") }. Last ${ (stable.lastN?.lastCounts ?? []).join(", ") }. Coordinates ${stable.lastN?.coordinates ?? 0}, reaching shortest ${stable.lastN?.coordinatesReachingMinWindow ?? 0}, longest ${stable.lastN?.coordinatesReachingMaxWindow ?? 0}.</p>
+<h2>Last-N on the current direct-indication tapes</h2>
+<table><thead><tr><th>Stage</th><th>Choices</th><th>Policies qualified ≥1</th><th>Booked passed</th><th>Booked PF</th><th>Insufficient evals</th></tr></thead><tbody>${actualLastN}</tbody></table>
+</body></html>`
+}
+
 async function main(): Promise<void> {
   const startedAt = Date.now()
   const tradeHoursRequested = envInt("SIM_TRADE_HOURS", 0, 0, 14 * 24)
@@ -724,6 +787,17 @@ async function main(): Promise<void> {
   const lastNScoreMs = Date.now() - lastNStarted
   console.error(`[sim] last-n paper score ${lastNScoreMs} ms, ${lastN.choicesPerStage} choices × ${lastN.stages.length} stages, ${lastN.coordinates} coordinates`)
   console.error(`[sim] stage live booked normal=${stageCounts.normal.live} block=${stageCounts.block.live} trailing=${stageCounts.trailing.live} dca=${stageCounts.dca.live}`)
+
+  const stableStarted = Date.now()
+  console.error("[sim] stable set chain: every window 4–48 × drawdown × last-part × factor, prehistoric last-50")
+  const stableChain = scoreStableSetChain({
+    candlesBySymbol,
+    tradeStartMs,
+    tradeEndMs,
+    positionCostPct,
+    roundTripCostPct: roundTripCostPercent({}),
+  })
+  console.error(`[sim] stable set chain ${Date.now() - stableStarted} ms sets=${stableChain.sets.validated}/${stableChain.sets.evaluated} main1=${stableChain.lanes?.[0]?.main.validated} reach=${(stableChain.reachable ?? []).map((slot: any) => `${slot.maxOpen}/${slot.minCount}:base ${slot.baseValidated} ratio ${slot.baseBook.positionCostRatio} main ${slot.mainValidated} ratio ${slot.mainBook.positionCostRatio}`).join(" | ")}`)
 
   const series: Record<Family, EquityRow[]> = {} as any
   const seriesOptions = { startBalance: START_BALANCE, stakeUsd: STAKE, fromMs: tradeStartMs, toMs: tradeEndMs, priceAt }
@@ -943,6 +1017,7 @@ async function main(): Promise<void> {
     coordinates,
     bySymbol,
     families: summaryByFamily,
+    stableChain,
     buckets: Object.fromEntries(FAMILIES.map((family) => [family, buckets[family]])),
     series: Object.fromEntries(FAMILIES.map((family) => [family, series[family].filter((_, i) => i % 15 === 14 || i === series[family].length - 1)])),
   }
@@ -950,6 +1025,7 @@ async function main(): Promise<void> {
   mkdirSync(outDir, { recursive: true })
   writeFileSync(join(outDir, "trade-window-simulation.json"), JSON.stringify(report, null, 2))
   writeFileSync(join(outDir, "trade-window-series.json"), JSON.stringify(Object.fromEntries(FAMILIES.map((f) => [f, series[f]]))))
+  writeFileSync(join(outDir, "stable-vs-actual.html"), renderStableComparison(report, summaryByFamily))
   rmSync(workDir, { recursive: true, force: true })
   console.log(JSON.stringify({
     outDir,
@@ -968,6 +1044,13 @@ async function main(): Promise<void> {
       })),
     },
     families: summaryByFamily,
+    stableChain: {
+      sets: stableChain.sets,
+      books: stableChain.books,
+      liveCap: stableChain.liveCap,
+      lastN: stableChain.lastN,
+      scoreMs: stableChain.scoreMs,
+    },
     typesWithoutResults,
     coordinatesWithoutResults: coordinatesWithoutResults.length,
   }, null, 2))

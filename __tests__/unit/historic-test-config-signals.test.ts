@@ -15,9 +15,9 @@ function series(pattern: number[], start = 1_789_000_000_000): any[] {
 describe("signals come from the system's own indication configs", () => {
   test("the grid is the production grid and each config has a stable key", () => {
     expect(DEFAULT_INDICATION_GRID.ranges[0]).toBe(4)
-    expect(DEFAULT_INDICATION_GRID.ranges.at(-1)).toBe(30)
+    expect(DEFAULT_INDICATION_GRID.ranges.at(-1)).toBe(48)
     expect(DEFAULT_INDICATION_GRID.drawdownRatios).toEqual([0.5, 1.0, 1.5])
-    expect(enumerateIndicationConfigs()).toHaveLength(27 * 3 * 2 * 3)
+    expect(enumerateIndicationConfigs()).toHaveLength(45 * 3 * 2 * 3)
     expect(enumerateIndicationConfigs({}, 5)).toHaveLength(5)
     expect(indicationConfigKey({ range: 8, drawdownRatio: 1, lastPartRatio: 0.25, factorMultiplier: 1.1 }))
       .toBe("r8:dd1:lp0.25:f1.1")

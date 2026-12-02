@@ -16,7 +16,7 @@
  */
 import { evaluateIndependentDirections } from "@/lib/directional-evaluation"
 import type { DcaBacktestCandle } from "@/lib/dca-backtest"
-import { DEFAULT_BASE_MIN_STEP, MAX_BASE_STEP } from "@/lib/constants"
+import { DEFAULT_BASE_MIN_STEP, MAX_INDICATION_WINDOW } from "@/lib/constants"
 
 export type HistoricSignalDirection = "long" | "short"
 export interface HistoricSignal {
@@ -35,7 +35,7 @@ export interface IndicationConfig {
 /** The production defaults; the operator grid overrides them per connection. */
 export const DEFAULT_INDICATION_GRID = {
   ranges: Array.from(
-    { length: MAX_BASE_STEP - DEFAULT_BASE_MIN_STEP + 1 },
+    { length: MAX_INDICATION_WINDOW - DEFAULT_BASE_MIN_STEP + 1 },
     (_, index) => index + DEFAULT_BASE_MIN_STEP,
   ),
   drawdownRatios: [0.5, 1.0, 1.5],

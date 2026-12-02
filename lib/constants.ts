@@ -167,9 +167,17 @@ export const MAX_DRAWDOWN_TIME_MINUTES = 240
 export const MAX_DRAWDOWN_TIME_MS = MAX_DRAWDOWN_TIME_MINUTES * 60 * 1000
 
 // A zero stage cap is the canonical persisted representation of Unlimited.
-// Base and Main enumerate the complete configured Cartesian space; their only
-// admission bound is one open Base pseudo-position per exact
-// symbol × type/name × config × direction lane.
+// Base and Main enumerate the complete configured Cartesian space. The only
+// admission bound is per exact indication × symbol × config × direction:
+// 1 open order by default, 2 at most. Lanes do not share that cap.
+export const LANE_OPEN_ORDERS_MIN = 1
+export const LANE_OPEN_ORDERS_MAX = 2
+export function clampLaneOpenOrders(value: unknown, fallback = LANE_OPEN_ORDERS_MIN): number {
+  const parsed = Math.floor(Number(value))
+  const chosen = Number.isFinite(parsed) ? parsed : fallback
+  if (!Number.isFinite(chosen)) return LANE_OPEN_ORDERS_MIN
+  return Math.max(LANE_OPEN_ORDERS_MIN, Math.min(LANE_OPEN_ORDERS_MAX, chosen))
+}
 export const STAGE_1_MAX_LONG_POSITIONS = 0
 export const STAGE_1_MAX_SHORT_POSITIONS = 0
 export const STAGE_1_MAX_TOTAL_POSITIONS = 0
