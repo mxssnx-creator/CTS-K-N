@@ -38,7 +38,7 @@ const __DBGC = (message: string): void => {
     console.warn(`[v0] [HistoricTiming] ${message}`)
   }
 }
-import { ENGINE_STAGE_HISTORY_CANDLES, loadRangeMinuteBars } from "@/lib/market-data-loader"
+import { ENGINE_STAGE_HISTORY_CANDLES, connectionTradesLiveFunds, loadRangeMinuteBars } from "@/lib/market-data-loader"
 import { expandMinuteBarsToSeconds } from "@/lib/market-data-1s-backfill"
 import { ENGINE_STAGE_HISTORY_MINUTES } from "@/lib/engine-stage-history"
 import { minuteBars, summarizeTypeReplay, typeReplayWarmupMinutes, type TypeReplayClose } from "./prehistoric-type-replay"
@@ -923,10 +923,27 @@ export class ConfigSetProcessor {
         })
         // --- Load all available candles for this symbol ---
         let candles: any[] = []
+        const envelopeRaw = await client.get(marketDataKey(symbol, "1s", this.connectionId))
+        let ignoreSyntheticTail = false
+        if (typeof envelopeRaw === "string") {
+          try {
+            if (JSON.parse(envelopeRaw)?.source === "synthetic") {
+              const connection = await getConnection(this.connectionId).catch(() => null)
+              ignoreSyntheticTail = connectionTradesLiveFunds(connection)
+            }
+          } catch { /* an unreadable envelope is not a synthetic series */ }
+        }
+        if (ignoreSyntheticTail) {
+          console.log(
+            `[v0] [ConfigSetProcessor] ${symbol}: ignoring synthetic tail; Historic uses the real minute range`,
+          )
+        }
 
-        const candlesRaw = await client.get(marketDataKey(symbol, "candles", this.connectionId))
-        if (candlesRaw) {
-          candles = JSON.parse(candlesRaw)
+        if (!ignoreSyntheticTail) {
+          const candlesRaw = await client.get(marketDataKey(symbol, "candles", this.connectionId))
+          if (candlesRaw) {
+            candles = JSON.parse(candlesRaw)
+          }
         }
 
         // The hot candles key is deliberately bounded. Load only the
@@ -940,7 +957,7 @@ export class ConfigSetProcessor {
           requiredHistoryCandles,
           Math.ceil(Math.max(0, effectiveEnd.getTime() - effectiveStart.getTime()) / intervalMs),
         )
-        if (candles.length < requestedRangeCandles) {
+        if (!ignoreSyntheticTail && candles.length < requestedRangeCandles) {
           const chunkCandles = await getHistoricCandlesForRange(symbol, {
             startMs: effectiveStart.getTime(),
             endMs: effectiveEnd.getTime(),
@@ -951,8 +968,10 @@ export class ConfigSetProcessor {
 
         // The stored history covers the stage window (about 120 minutes of
         // seconds). A longer prehistoric range is completed from the venue's
-        // real one-minute bars resolved to seconds, so a 24 h range is
-        // evaluated over 24 h of data instead of the newest two hours.
+        // real one-minute bars resolved to seconds, so a 72 h / 3-day range
+        // is evaluated over that whole window instead of the newest two hours.
+        // A synthetic tail on a live book is dropped above, so this fill
+        // covers the range start rather than stopping at the generated tail.
         let rangeMinuteBars: any[] = []
         if (marketType !== "forex") {
           // 90 minutes before the range warm the per-type measurement up, so

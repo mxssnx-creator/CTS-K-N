@@ -74,6 +74,22 @@ describe("prehistoric range backfill", () => {
     expect(getOHLCV).not.toHaveBeenCalled()
   })
 
+  test("a live-funds connection still loads real minutes over a synthetic tail", async () => {
+    connections.set("bingx-x01", {
+      id: "bingx-x01",
+      exchange: "bingx",
+      market_type: "perpetual_futures",
+      is_live_trade: "1",
+    })
+    strings.set(marketDataKey("BTCUSDT", "1s", "bingx-x01"), JSON.stringify({ source: "synthetic", candles: [] }))
+    const start = now - 72 * 60 * MINUTE
+    getOHLCV.mockResolvedValue([bar(start, 100, 101)])
+    const bars = await loadRangeMinuteBars("BTCUSDT", { connectionId: "bingx-x01", startMs: start, endMs: now, nowMs: now })
+    expect(getOHLCV).toHaveBeenCalledWith("BTCUSDT", "1m", 72 * 60 + 2)
+    expect(bars).toHaveLength(1)
+    expect(bars[0]).toMatchObject({ timestamp: start, open: 100, close: 101 })
+  })
+
   test("a synthetic stored series is never extended with real bars", async () => {
     strings.set(marketDataKey("BTCUSDT", "1s", "bingx-x02"), JSON.stringify({ source: "synthetic", candles: [] }))
     expect(await loadRangeSecondsFromMinuteBars("BTCUSDT", { connectionId: "bingx-x02", startMs: now - 3_600_000, endMs: now, nowMs: now })).toEqual([])

@@ -260,12 +260,29 @@ async function isConnectionDemo(connectionId?: string): Promise<boolean> {
   try {
     const conn = await getConnection(connectionId)
     if (!conn) return false
-    const env = (conn.environment || "") as string
-    const isTestnet = isTruthyFlag(conn.is_testnet)
-    return env === "prod-vst" || isTestnet
+    return connectionIsDemo(conn)
   } catch {
     return false
   }
+}
+
+function connectionIsDemo(connection: any): boolean {
+  const env = String(connection?.environment || "")
+  return env === "prod-vst" || isTruthyFlag(connection?.is_testnet)
+}
+
+/**
+ * Real-funds connections must not evaluate a generated price series.
+ * A development process still sets NODE_ENV=development, so the paper
+ * synthetic switch is not enough on its own.
+ */
+export function connectionTradesLiveFunds(connection: any): boolean {
+  if (!connection || connectionIsDemo(connection)) return false
+  return (
+    isTruthyFlag(connection.is_live_trade) ||
+    isTruthyFlag(connection.live_trade_enabled) ||
+    isTruthyFlag(connection.live_trade_requested)
+  )
 }
 
 async function writeHistoricCandleChunks(
@@ -560,7 +577,7 @@ async function fetchRealMarketData(
 }
 }
 
-/** Longest range paged from one-minute klines (the BingX connector reads at most 24 × 500 bars). */
+/** Longest range paged from one-minute klines (24 × 500 bars = 200 h, above the 72 h / 3-day Historic window). */
 const RANGE_BACKFILL_MAX_MINUTES = 12_000
 
 /**
@@ -583,20 +600,26 @@ export async function loadRangeMinuteBars(
     if (!connection) return []
     const marketType = normalizeMarketType(connection.market_type ?? connection.asset_class, connection.exchange)
     if (marketType === "forex") return []
-    // Never splice real bars into a synthetic paper series.
+    // Never splice real bars into a synthetic paper series. A live-funds
+    // connection is not a paper series: a short generated tail must not hide
+    // the venue's real minute history (the 3-day Historic window).
     const envelopeRaw = await getClient().get(marketDataKey(symbol, "1s", connectionId)).catch(() => null)
     if (typeof envelopeRaw === "string") {
       try {
-        if (JSON.parse(envelopeRaw)?.source === "synthetic") return []
+        if (JSON.parse(envelopeRaw)?.source === "synthetic" && !connectionTradesLiveFunds(connection)) return []
       } catch { /* an unreadable envelope says nothing about the source */ }
     }
     const canonicalSymbol = normalizeMarketSymbol(symbol, marketType)
     const nowMs = Number(options.nowMs) || Date.now()
     const minutes = Math.min(RANGE_BACKFILL_MAX_MINUTES, Math.ceil((nowMs - startMs) / 60_000) + 2)
+    // One page is 500 minutes. A 3-day window is about 9 pages and does not
+    // fit the 15s tail deadline that guards a single ticker read.
+    const pages = Math.min(24, Math.max(1, Math.ceil(minutes / 500)))
+    const timeoutMs = Math.max(resolveMarketDataFetchDeadlineMs(), Math.min(120_000, pages * 5_000))
     const bars = await withMarketDataFetchDeadline(async () => {
       const connector = await marketDataConnector(connectionId)
       return connector ? connector.getOHLCV(canonicalSymbol, "1m", minutes) : null
-    }, `Range backfill ${connectionId}:${canonicalSymbol}`)
+    }, `Range backfill ${connectionId}:${canonicalSymbol}`, timeoutMs)
     if (!Array.isArray(bars) || bars.length === 0) return []
     const byMinute = new Map<number, MarketDataCandle>()
     for (const bar of bars as MarketDataCandle[]) {
@@ -620,10 +643,11 @@ export async function loadRangeMinuteBars(
 /**
  * Real one-second candles for the part of a prehistoric range that is older
  * than the stored history. The loader keeps only the stage window (about 120
- * minutes of seconds), so a longer prehistoric range (8 h by default, up to
- * 50 h) used to be evaluated over that window only. The missing older part is
- * filled from the venue's REAL one-minute bars (loadRangeMinuteBars) resolved
- * to seconds — the same resolution the 120-minute backfill uses.
+ * minutes of seconds), so a longer prehistoric range (72 h / 3 days by
+ * default, bounds 1–72 h) used to be evaluated over that window only. The
+ * missing older part is filled from the venue's REAL one-minute bars
+ * (loadRangeMinuteBars) resolved to seconds — the same resolution the
+ * 120-minute backfill uses.
  */
 export async function loadRangeSecondsFromMinuteBars(
   symbol: string,
@@ -692,9 +716,11 @@ export async function loadMarketDataForEngine(
     uniqueSymbols = Array.from(new Set(uniqueSymbols.map((symbol) => marketType === "forex"
       ? normalizeForexSymbol(symbol)
       : normalizeMarketSymbol(symbol, marketType)).filter(Boolean)))
+    const liveFunds = connectionTradesLiveFunds(selectedConnection)
     const allowSynthetic =
-      syntheticMarketDataAllowed() ||
-      (await isConnectionDemo(scopedConnectionId))
+      !liveFunds &&
+      (syntheticMarketDataAllowed() ||
+      (await isConnectionDemo(scopedConnectionId)))
 
     // Default symbols if none provided — matches the production set seeded by
     // migrations (ordered by 1h volatility per standing directive).
@@ -830,7 +856,12 @@ export async function loadMarketDataForEngine(
     const loadOne = async (symbol: string): Promise<void> => {
       try {
         // Try to fetch real 1s data first.
-        const realData = await fetchRealMarketData(symbol, "1s", ONE_DAY_SECONDS, scopedConnectionId)
+        // A 1-day 1s trade walk cannot finish inside the fetch deadline, and
+        // the deadline then cancels the real 1m stage fill. Live funds only
+        // need a short trade seed so that 1m fill runs; Historic pages the
+        // rest of the 3-day window itself.
+        const historySeconds = liveFunds && marketType !== "forex" ? 60 : ONE_DAY_SECONDS
+        const realData = await fetchRealMarketData(symbol, "1s", historySeconds, scopedConnectionId)
 
         let candles: MarketDataCandle[]
         let source: string
