@@ -86,8 +86,9 @@ describe("minimum volume enforcement", () => {
   test("switched off, PositionCost sizing applies as before", async () => {
     mockAppSettings.min_volume_enforcement = false
     const result = await VolumeCalculator.calculateVolumeForConnection("bingx-x02", "ETHUSDT", 2000, { tradeMode: "main" })
-    // 100,000 x 0.1 % x 10 (volume factor) x 0.2 (system factor) = 200 USD = 0.1 ETH.
-    expect(result.finalVolume).toBe(0.1)
+    // 100,000 x 0.1% x 10 (volume factor) x 1 (system factor) = 1,000 USD,
+    // then the 5x live execution ceiling keeps 500 USD = 0.25 ETH.
+    expect(result.finalVolume).toBe(0.25)
   })
 
   test("strategy (pseudo) sizing without a trade mode is not affected", async () => {

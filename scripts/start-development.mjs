@@ -14,10 +14,31 @@ const runtimeStartedAt = process.env.CTS_RUNTIME_STARTED_AT || new Date().toISOS
 const runtimeBootId = process.env.CTS_RUNTIME_BOOT_ID ||
   `dev_${Date.now()}_${process.pid}_${randomUUID().slice(0, 12)}`
 
+// A 4GB host cannot honor the production 4–5GB heap. Uncapped V8 grows until
+// the OOM killer takes the process, and the engine's GC watchdog assumes
+// 5632MB unless CTS_NODE_HEAP_MB matches the real ceiling.
+const DEV_HEAP_MB = "1792"
+const nodeOptions = (() => {
+  let current = String(process.env.NODE_OPTIONS || "")
+  if (!current.includes("max-old-space-size")) {
+    current = `${current} --max-old-space-size=${DEV_HEAP_MB} --max-semi-space-size=32`.trim()
+  }
+  if (!current.includes("expose-gc")) current = `${current} --expose-gc`.trim()
+  if (!current.includes("suppress-next-dev-memory-restart")) {
+    current = `${current} --require=./scripts/suppress-next-dev-memory-restart.cjs`.trim()
+  }
+  return current
+})()
+const heapMatch = nodeOptions.match(/--max-old-space-size=(\d+)/)
+const heapMb = process.env.CTS_NODE_HEAP_MB || heapMatch?.[1] || DEV_HEAP_MB
+
 const child = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), ...nextArgs], {
   cwd: process.cwd(),
   env: {
     ...process.env,
+    NODE_OPTIONS: nodeOptions,
+    CTS_NODE_HEAP_MB: heapMb,
+    CTS_DISABLE_DEV_MEMORY_RESTART: process.env.CTS_DISABLE_DEV_MEMORY_RESTART || "1",
     CTS_RUNTIME_BOOT_ID: runtimeBootId,
     CTS_RUNTIME_STARTED_AT: runtimeStartedAt,
   },

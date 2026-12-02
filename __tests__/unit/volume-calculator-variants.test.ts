@@ -39,21 +39,22 @@ describe("live volume coordination by strategy variant", () => {
     const block = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: 2 })
     const dca = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: 0.5 })
 
-    expect(standard.finalVolume).toBeCloseTo(0.05, 8)
-    expect(standard.calculatedVolume).toBeCloseTo(0.02, 8)
-    expect(block.calculatedVolume).toBeCloseTo(0.04, 8)
+    expect(standard.finalVolume).toBeCloseTo(0.1, 8)
+    expect(standard.calculatedVolume).toBeCloseTo(0.1, 8)
+    expect(block.calculatedVolume).toBeCloseTo(0.2, 8)
     // A sub-minimum order whose variant asks for MORE is lifted to
     // minimum x multiplier, not to the bare minimum — otherwise a Block
     // increase on a small base executes exactly like a plain entry.
-    expect(block.finalVolume).toBeCloseTo(0.1, 8)
-    expect(dca.calculatedVolume).toBeCloseTo(0.01, 8)
+    // At system factor 1 this Block request is already above that floor.
+    expect(block.finalVolume).toBeCloseTo(0.2, 8)
+    expect(dca.calculatedVolume).toBeCloseTo(0.05, 8)
     expect(dca.finalVolume).toBeCloseTo(0.05, 8)
     // Requested ratios remain exact in provenance even when two requests are
     // both lifted to the same smallest executable venue order.
     expect(block.intendedNotionalUsd! / standard.intendedNotionalUsd!).toBeCloseTo(2, 8)
-    expect(standard.intendedNotionalUsd).toBeCloseTo(2, 8)
-    expect(block.intendedNotionalUsd).toBeCloseTo(4, 8)
-    expect(dca.intendedNotionalUsd).toBeCloseTo(1, 8)
+    expect(standard.intendedNotionalUsd).toBeCloseTo(10, 8)
+    expect(block.intendedNotionalUsd).toBeCloseTo(20, 8)
+    expect(dca.intendedNotionalUsd).toBeCloseTo(5, 8)
     expect(standard.exchangeMinNotionalUsd).toBeCloseTo(5, 8)
     expect(standard.systemVolumeFactor).toBe(SYSTEM_VOLUME_FACTOR_MULTIPLIER)
   })
@@ -64,9 +65,9 @@ describe("live volume coordination by strategy variant", () => {
 
     // Bounded at the 15x operator ceiling: a 500x request is clamped, not honoured.
     expect(tooLarge.sizeMultiplier).toBe(15)
-    expect(tooLarge.finalVolume).toBeCloseTo(0.3, 8)
+    expect(tooLarge.finalVolume).toBeCloseTo(1.5, 8)
     expect(invalid.sizeMultiplier).toBe(1)
-    expect(invalid.finalVolume).toBeCloseTo(0.05, 8)
+    expect(invalid.finalVolume).toBeCloseTo(0.1, 8)
   })
 
   test("hard-caps an aggressive live factor before the exchange quantity is returned", () => {
@@ -79,7 +80,7 @@ describe("live volume coordination by strategy variant", () => {
     // sizeMultiplier 5 does not exceed the ordinary 5x allocation, so this
     // position keeps the ordinary ceiling and the cap still engages exactly as
     // before. Only a variant asking for MORE than 5x reaches the 15x limit.
-    expect(result.intendedNotionalUsd).toBeCloseTo(100, 10)
+    expect(result.intendedNotionalUsd).toBeCloseTo(500, 10)
     expect(result.maxExecutionNotionalUsd).toBeCloseTo(50, 10)
     expect(result.finalVolume).toBeCloseTo(0.5, 10)
     expect(result.volumeUsd).toBeCloseTo(50, 10)
@@ -94,7 +95,8 @@ describe("live volume coordination by strategy variant", () => {
     })
 
     expect(combined.sizeMultiplier).toBe(16)
-    expect(combined.finalVolume).toBeCloseTo(0.32, 8)
+    // 16× the $10 budget is $160, which the 15× execution ceiling clamps to $150.
+    expect(combined.finalVolume).toBeCloseTo(1.5, 8)
   })
 
   // Executable size below the venue minimum: a variant asking for MORE than
@@ -102,12 +104,12 @@ describe("live volume coordination by strategy variant", () => {
   // floor; a variant asking for the same or less still clamps to the plain
   // minimum.
   test.each([
-    ["default", 1, 0.02, 0.05],
-    ["trailing", 1, 0.02, 0.05],
-    ["pause-resume", 1, 0.02, 0.05],
-    ["block", 1.8, 0.036, 0.09],
-    ["dca", 0.5, 0.01, 0.05],
-    ["pos-count-part", 0.05, 0.001, 0.05],
+    ["default", 1, 0.1, 0.1],
+    ["trailing", 1, 0.1, 0.1],
+    ["pause-resume", 1, 0.1, 0.1],
+    ["block", 1.8, 0.18, 0.18],
+    ["dca", 0.5, 0.05, 0.05],
+    ["pos-count-part", 0.05, 0.005, 0.05],
   ])("calculates the %s strategy independently", (_variant, multiplier, calculated, executable) => {
     const result = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: multiplier })
     expect(result.calculatedVolume).toBeCloseTo(calculated as number, 10)
@@ -120,9 +122,9 @@ describe("live volume coordination by strategy variant", () => {
     const result = VolumeCalculator.calculatePositionVolume(input)
     expect(result.liveEngineFactor).toBe(1.2)
     expect(result.sizeMultiplier).toBe(1.5)
-    expect(result.calculatedVolume).toBeCloseTo(0.036, 10)
-    // Sub-minimum with a 1.5x variant: lifted to 1.5x the venue minimum.
-    expect(result.finalVolume).toBeCloseTo(0.075, 10)
+    expect(result.calculatedVolume).toBeCloseTo(0.18, 10)
+    // 1.5× is already above the venue minimum once the system factor is 1.
+    expect(result.finalVolume).toBeCloseTo(0.18, 10)
     expect(input.mainVolumeFactor).toBe(1.2)
     expect(input.sizeMultiplier).toBe(1.5)
   })
@@ -153,13 +155,13 @@ describe("live volume coordination by strategy variant", () => {
 
     expect(mainSignal.liveEngineFactor).toBe(3)
     expect(mainSignal.signalVolumeFactor).toBe(1.5)
-    expect(mainSignal.finalVolume).toBeCloseTo(0.06, 10)
+    expect(mainSignal.finalVolume).toBeCloseTo(0.3, 10)
     expect(ordinaryMain.liveEngineFactor).toBe(2)
     expect(ordinaryMain.signalVolumeFactor).toBe(1)
-    expect(ordinaryMain.finalVolume).toBeCloseTo(0.05, 10)
+    expect(ordinaryMain.finalVolume).toBeCloseTo(0.2, 10)
     expect(presetSignal.liveEngineFactor).toBe(2)
     expect(presetSignal.signalVolumeFactor).toBe(1)
-    expect(presetSignal.finalVolume).toBeCloseTo(0.05, 10)
+    expect(presetSignal.finalVolume).toBeCloseTo(0.2, 10)
   })
 
   test("keeps the lowest live channel factor and independent sub-unit strategy ratios", () => {
@@ -187,10 +189,10 @@ describe("live volume coordination by strategy variant", () => {
     expect(clampedChannel.liveEngineFactor).toBeCloseTo(0.02, 10)
     expect(clampedChannel.finalVolume).toBeCloseTo(0.05, 10)
     expect(subUnitPosCount.sizeMultiplier).toBe(0.05)
-    expect(subUnitPosCount.calculatedVolume).toBeCloseTo(0.001, 10)
+    expect(subUnitPosCount.calculatedVolume).toBeCloseTo(0.005, 10)
     expect(pseudo.liveEngineFactor).toBe(1)
     expect(pseudo.signalVolumeFactor).toBe(1)
-    expect(pseudo.calculatedVolume).toBeCloseTo(0.02, 10)
+    expect(pseudo.calculatedVolume).toBeCloseTo(0.1, 10)
   })
 
   test("resolves connection overrides before global identity-based channel factors", () => {
@@ -230,15 +232,15 @@ describe("live volume coordination by strategy variant", () => {
     expect(Object.values(hedge.memberRatios).reduce((sum, ratio) => sum + ratio, 0)).toBeCloseTo(1, 12)
 
     const result = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: hedge.netRatio })
-    expect(result.calculatedVolume).toBeCloseTo(0.02, 12)
-    expect(resolveCombinedPosCountTargetQuantity(result)).toBe(0)
+    expect(result.calculatedVolume).toBeCloseTo(0.1, 12)
+    expect(resolveCombinedPosCountTargetQuantity(result)).toBeCloseTo(0.1, 12)
 
-    const subMinimum = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: 0.95 })
-    expect(subMinimum.calculatedVolume).toBeCloseTo(0.019, 12)
+    const subMinimum = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: 0.4 })
+    expect(subMinimum.calculatedVolume).toBeCloseTo(0.04, 12)
     expect(resolveCombinedPosCountTargetQuantity(subMinimum)).toBe(0)
 
     const executableAggregate = VolumeCalculator.calculatePositionVolume({ ...base, sizeMultiplier: 2.5 })
-    expect(executableAggregate.calculatedVolume).toBeCloseTo(0.05, 12)
-    expect(resolveCombinedPosCountTargetQuantity(executableAggregate)).toBeCloseTo(0.05, 12)
+    expect(executableAggregate.calculatedVolume).toBeCloseTo(0.25, 12)
+    expect(resolveCombinedPosCountTargetQuantity(executableAggregate)).toBeCloseTo(0.25, 12)
   })
 })

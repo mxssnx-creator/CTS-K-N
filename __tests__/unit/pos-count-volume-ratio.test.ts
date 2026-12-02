@@ -14,10 +14,10 @@ describe("Position-Count volume coordination", () => {
     expect(normalizePosCountVolumeRatio(99)).toBe(10)
   })
 
-  test("maps ratio 10 to 0.02 per valid Set and coordinates all valid Sets", () => {
-    expect(posCountVolumeRatioToSetMultiplier(10)).toBe(0.02)
-    expect(posCountVolumeRatioToSetMultiplier(3)).toBe(0.006)
-    expect(calculatePosCountCoordinatedVolume(300, 10)).toBe(6)
-    expect(calculatePosCountCoordinatedVolume(800, 3)).toBe(4.8)
+  test("maps ratio 10 to 0.10 per valid Set and coordinates all valid Sets", () => {
+    expect(posCountVolumeRatioToSetMultiplier(10)).toBe(0.1)
+    expect(posCountVolumeRatioToSetMultiplier(3)).toBe(0.03)
+    expect(calculatePosCountCoordinatedVolume(300, 10)).toBe(30)
+    expect(calculatePosCountCoordinatedVolume(800, 3)).toBe(24)
   })
 })

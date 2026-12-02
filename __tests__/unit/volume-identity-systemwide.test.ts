@@ -87,13 +87,13 @@ describe("system-wide Base identity with explicit execution ratio", () => {
     engine.setBaseVolumeFactor(7)
     expect(engine.calculateVolume(2)).toEqual({
       base: 2,
-      adjusted: 0.4,
-      factor: 0.2,
+      adjusted: 2,
+      factor: 1,
     })
     const composed = engine.calculateVolume(2, 1.5)
     expect(composed.base).toBe(2)
-    expect(composed.adjusted).toBeCloseTo(0.6, 12)
-    expect(composed.factor).toBeCloseTo(0.3, 12)
+    expect(composed.adjusted).toBeCloseTo(3, 12)
+    expect(composed.factor).toBeCloseTo(1.5, 12)
   })
 
   test("demo StrategyEngine keeps normal Base at 1 and starts Block immediately", () => {

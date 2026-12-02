@@ -63,7 +63,7 @@ const getHeapStatistics: (() => { heap_size_limit?: number; heap_total_size?: nu
 
 const _ENGINE_BUILD_VERSION = "11.0.0"
 
-const DEFAULT_PREHISTORIC_RANGE_HOURS = 8
+const DEFAULT_PREHISTORIC_RANGE_HOURS = 16
 const MIN_PREHISTORIC_RANGE_HOURS = 1
 const MAX_PREHISTORIC_RANGE_HOURS = 50
 
@@ -4805,7 +4805,7 @@ export class TradeEngineManager {
    * Continuous, forever, at `prehistoricIntervalMs` (default 1000 ms).
    * Each cycle:
    *   1. Compute the look-back window from `prehistoric_range_hours`
-   *      (default 8 h; bounds 1–50 h).
+   *      (default 16 h; bounds 1–50 h).
    *   2. For the next fair slice of symbols (bounded, rotating worker pool):
    *        runIndStratCycle(symbol, "historical", { window })
    *   3. Record a heartbeat after each productive pass. Completion gates remain

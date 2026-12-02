@@ -134,13 +134,13 @@ describe("Forex volume sizing", () => {
       sizeMultiplier: 1.5,
     })
 
-    expect(base.intendedNotionalUsd).toBeCloseTo(2_000, 10)
-    expect(base.finalVolume).toBeCloseTo(0.19, 10)
+    expect(base.intendedNotionalUsd).toBeCloseTo(10_000, 10)
+    expect(base.finalVolume).toBeCloseTo(0.91, 10)
     expect(base.volumeKind).toBe("lots")
     expect(base.lotSize).toBe(10_000)
     expect(base.positionsAverage).toBe(1)
-    expect(main.intendedNotionalUsd).toBeCloseTo(6_000, 10)
-    expect(main.finalVolume).toBeCloseTo(0.55, 10)
+    expect(main.intendedNotionalUsd).toBeCloseTo(30_000, 10)
+    expect(main.finalVolume).toBeCloseTo(2.73, 10)
     expect(main.liveEngineFactor).toBeCloseTo(2, 10)
     expect(main.sizeMultiplier).toBeCloseTo(1.5, 10)
   })
@@ -171,8 +171,8 @@ describe("Forex volume sizing", () => {
     expect(missing.conversionAvailable).toBe(false)
     expect(missing.finalVolume).toBe(0)
     expect(converted.conversionAvailable).toBe(true)
-    expect(converted.intendedNotionalUsd).toBeCloseTo(2_000, 10)
-    expect(converted.finalVolume).toBeCloseTo(0.31, 10)
+    expect(converted.intendedNotionalUsd).toBeCloseTo(10_000, 10)
+    expect(converted.finalVolume).toBeCloseTo(1.51, 10)
   })
 })
 

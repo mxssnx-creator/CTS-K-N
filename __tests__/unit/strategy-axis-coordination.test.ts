@@ -594,8 +594,8 @@ describe("strategy position-count axis coordination", () => {
       baseSet([]), 1.2, 0, { long: 0, short: 0 }, 0,
     ) as StrategySet[]
     expect(first).toHaveLength(1)
-    expect(first[0].posCountsVolumeRatio).toBeCloseTo(0.006, 8)
-    expect(first[0].entries[0].sizeMultiplier).toBeCloseTo(0.006, 8)
+    expect(first[0].posCountsVolumeRatio).toBeCloseTo(0.03, 8)
+    expect(first[0].entries[0].sizeMultiplier).toBeCloseTo(0.03, 8)
 
     // Same Base/axis identity hits the LRU. The changed operator setting
     // must still produce a new executable ratio rather than stale volume.
@@ -604,8 +604,8 @@ describe("strategy position-count axis coordination", () => {
       baseSet([]), 1.2, 0, { long: 0, short: 0 }, 0,
     ) as StrategySet[]
     expect(refreshed).toHaveLength(1)
-    expect(refreshed[0].posCountsVolumeRatio).toBeCloseTo(0.02, 8)
-    expect(refreshed[0].entries[0].sizeMultiplier).toBeCloseTo(0.02, 8)
+    expect(refreshed[0].posCountsVolumeRatio).toBeCloseTo(0.1, 8)
+    expect(refreshed[0].entries[0].sizeMultiplier).toBeCloseTo(0.1, 8)
   })
 
   test("inherits only the exact parent direction and its independent open count", () => {
