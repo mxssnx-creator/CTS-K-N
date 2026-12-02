@@ -411,7 +411,7 @@ function getDefaultSettings(): Record<string, any> {
     activeAdvancedMinPositions: 3,
     activeAdvancedContinuationRatio: 0.6,
     defaultCoordinationEnabled: true,
-    defaultCoordinationRanges: [2, 5, 10, 20, 30],
+    defaultCoordinationRanges: [4, 5, 10, 20, 30],
     defaultCoordinationRangeSteps: [2, 2.5, 3],
     defaultCoordinationDrawdownRatios: [1, 1.5, 2],
     defaultCoordinationHigherRangeDrawdownScale: 0.5,

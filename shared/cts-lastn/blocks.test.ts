@@ -56,3 +56,7 @@ test('a complete winning calibration window uses the weaker half and cap', () =>
   assert.ok(Math.abs(floor([...winning, ...mixed]) - 1.1333336667) < 1e-8);
   assert.equal(floor([...winning, ...mixed.slice(1)]), 1.000001);
 });
+test('the default prefix keeps a window longer than the old 128 clip', () => {
+  const values = Array.from({ length: 200 }, (_, index) => (index % 2 === 0 ? 1 : -0.4));
+  assert.equal(blockPrefix(values).n, 200);
+});

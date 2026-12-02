@@ -20,7 +20,15 @@ export function* blockPolicies():Generator<Readonly<BlockPolicy>> {
       yield Object.freeze({long,short,minimal,shortPolarity,minimalPolarity});
 }
 export interface BlockPrefix { n:number; gp:Float64Array; gl:Float64Array; unknown:Uint32Array }
-export function blockPrefix(values:ArrayLike<number|null>,limit=128):BlockPrefix {
+export const AUTO_PF_CALIBRATION = 24;
+/**
+ * Hard storage cap for a Last-N outcome ring.
+ * The largest legal policy is Long 500 + Short 200 + Last 5, plus the 24
+ * Auto-PF calibration closes (729). 4096 keeps that window and leaves room
+ * for a longer operator grid without evicting the calibration tail.
+ */
+export const LAST_N_OUTCOME_RING_CAP = 4096;
+export function blockPrefix(values:ArrayLike<number|null>,limit=LAST_N_OUTCOME_RING_CAP):BlockPrefix {
   if(!Number.isSafeInteger(limit)||limit<0)throw new Error('Invalid block retention');
   const n=Math.min(values.length,limit),gp=new Float64Array(n+1),gl=new Float64Array(n+1),unknown=new Uint32Array(n+1);
   for(let i=0;i<n;i++){
@@ -29,8 +37,6 @@ export function blockPrefix(values:ArrayLike<number|null>,limit=128):BlockPrefix
   }
   return {n,gp,gl,unknown};
 }
-export const AUTO_PF_CALIBRATION = 24;
-export const LAST_N_OUTCOME_RING_CAP = 800;
 const MIN_SETTLED_PF = 1.000001;
 
 /** The weaker half of older, disjoint observations can raise the decision floor. */

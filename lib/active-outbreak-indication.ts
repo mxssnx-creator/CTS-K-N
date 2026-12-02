@@ -16,7 +16,7 @@ import {
   type IndependentDirectionEvaluation,
 } from "@/lib/directional-evaluation"
 
-export const DEFAULT_ACTIVE_OUTBREAK_RANGES = [3, 5, 10] as const
+export const DEFAULT_ACTIVE_OUTBREAK_RANGES = [4, 5, 10] as const
 export const DEFAULT_ACTIVE_STOP_LOSS_POSITION_COST_RATIOS = [2, 3, 5] as const
 export const ACTIVE_MARKET_EXIT_SITUATIONS = [
   "momentum",

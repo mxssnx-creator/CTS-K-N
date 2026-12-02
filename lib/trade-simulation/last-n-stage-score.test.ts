@@ -57,3 +57,36 @@ test("a full window that fails the Last sign is not admitted and does not open t
   assert.equal(result.stages[1].bookedEntered, 1)
   assert.equal(result.stages[1].bookedPassed, 1)
 })
+
+test("a sibling rule does not qualify the set, and a later stage does not drop below the ratio already cleared", () => {
+  const positive = policy("positive")
+  const row = (rule: string, entry: number, net: number, booked: boolean) => ({
+    symbol: "BTC-USDT", type: "direction", direction: "long" as const, rule,
+    entryTime: entry, exitTime: entry + 1, netPct: net, booked,
+  })
+  const result = scoreLastNStageWindow({
+    policies: [positive],
+    stages: LAST_N_STAGES,
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades: [
+      row("good", 0, 2, false),
+      row("good", 2, 2, false),
+      row("bad", 4, -1, true),
+      row("good", 6, 0.15, true),
+      row("good", 8, 0.15, true),
+    ],
+  })
+  assert.equal(result.coordinateKey, "symbol|type|direction|rule")
+  assert.equal(result.coordinates, 2)
+  const base = result.stages[0]
+  const main = result.stages[1]
+  // The bad rule has no own history. The good rule's first booked trade clears
+  // on two +2 closes; the next booked trade still clears base but not the
+  // higher ratio main already required.
+  assert.equal(base.bookedPassed, 2)
+  assert.equal(main.bookedPassed, 1)
+  assert.ok((main.bookedProfitFactor.value ?? 0) + 1e-9 >= (base.bookedProfitFactor.value ?? 0)
+    || main.bookedProfitFactor.infinite)
+})

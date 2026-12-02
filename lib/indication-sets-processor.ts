@@ -82,7 +82,7 @@ import {
   DEFAULT_MAIN_INDICATION_PROFILE,
   readStoredIndicationProfile,
 } from "@/lib/active-indication-profile"
-import { MAX_BASE_STEP, MAX_INDICATION_WINDOW, normalizeBaseMinStep } from "@/lib/constants"
+import { DEFAULT_BASE_MIN_STEP, MAX_INDICATION_WINDOW, normalizeBaseMinStep } from "@/lib/constants"
 import {
   getCanonicalConnectionSettingsOverlay,
   overlayNonEmpty,
@@ -199,11 +199,12 @@ const COMMON_INDICATION_CALC_BATCH_SIZE = Math.max(
 // tuple. These are transport batches only: every cooldown, pending outcome,
 // Set row, and index membership is still written independently in Redis.
 /**
- * Ceiling on distinct outcome sets per connection. x02 holds ~22k for 24
- * symbols (~900 per symbol); 60k leaves room for a 50-symbol universe while
- * making a runaway grid impossible. Override with INDICATION_OUTCOME_SETS_MAX.
+ * Ceiling on distinct outcome sets per connection. A full parameter grid is
+ * over a million sets and previously filled ~5 GB of Redis, so this stays
+ * under that. 250k keeps the widened window grid (through 48) for a large
+ * symbol universe without the runaway. Override with INDICATION_OUTCOME_SETS_MAX.
  */
-const INDICATION_OUTCOME_SETS_MAX_DEFAULT = 60_000
+const INDICATION_OUTCOME_SETS_MAX_DEFAULT = 250_000
 export function resolveOutcomeSetsPerConnectionMax(): number {
   const raw = Number(process.env.INDICATION_OUTCOME_SETS_MAX)
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : INDICATION_OUTCOME_SETS_MAX_DEFAULT
@@ -965,7 +966,10 @@ export class IndicationSetsProcessor {
    */
   // Full inclusive grids are the default. Batching/concurrency may bound work
   // in flight, but never the configured calculation space.
-  private directionMoveRanges: number[] = Array.from({ length: 29 }, (_, i) => i + 2)
+  private directionMoveRanges: number[] = Array.from(
+    { length: MAX_INDICATION_WINDOW - DEFAULT_BASE_MIN_STEP + 1 },
+    (_, index) => index + DEFAULT_BASE_MIN_STEP,
+  )
   private optimalRanges: number[] = [...this.directionMoveRanges]
   private drawdownRatios: number[] = [0.5, 1.0, 1.5]
   private lastPartRatios: number[] = [0.25, 0.5]
@@ -1222,8 +1226,9 @@ export class IndicationSetsProcessor {
           activeProfile.optimal.enabled
         this.commonEnabled = activeProfile.common.enabled
 
-        // minStep is only the inclusive lower bound. Every integer through 30
-        // is evaluated; legacy sparse sample arrays cannot drop configurations.
+        // minStep is only the inclusive lower bound. Every integer through
+        // MAX_INDICATION_WINDOW is evaluated; legacy sparse sample arrays
+        // cannot drop configurations.
         const minStep = normalizeBaseMinStep(settings.minStep)
         // Windows run to MAX_INDICATION_WINDOW, not MAX_BASE_STEP: the latter
         // also clamps the trailing step, and the two must move independently.

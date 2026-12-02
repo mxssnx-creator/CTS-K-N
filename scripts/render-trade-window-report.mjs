@@ -146,7 +146,13 @@ lines.push("")
 lines.push(`- Prehistory (not booked): ${stamp(Date.parse(report.window.prehistFromUtc))} → ${stamp(Date.parse(report.window.tradeFromUtc))} UTC`)
 lines.push(`- Trading (booked): ${stamp(Date.parse(report.window.tradeFromUtc))} → ${stamp(Date.parse(report.window.tradeToUtc))} UTC, ${bucketHours}-hour buckets, ${bucketCount} buckets`)
 lines.push(`- Start balance ${report.startBalance} USDT, stake ${report.stakePerBaseEntry} USDT per base entry (1 %), PositionCost ${report.positionCostPct} %`)
-lines.push(`- Base gate: min ${report.gate.minCount} measured closes, window ${report.gate.window}, stage PF ${report.gate.stagePf}; gate explanation: ${report.gateExplanation}`)
+lines.push(`- Base gate: min ${report.gate.minCount} measured closes, window ${report.gate.window}, stage PF ${report.gate.stagePf}, min step ${report.gate.minStep ?? "stored"}; ${report.gateExplanation}`)
+if (report.funnel.stages) {
+  const stageLine = Object.entries(report.funnel.stages)
+    .map(([family, counts]) => `${family} base ${counts.base} / main ${counts.main} / real ${counts.real} / live ${counts.live}`)
+    .join("; ")
+  lines.push(`- Booked stage counts (trade window): ${stageLine}`)
+}
 lines.push(`- Not modelled: ${report.funnel.notModelled.join("; ")}`)
 if (report.lastN) {
   lines.push(`- Last-N paper filter: ${report.lastN.choicesPerStage} choices on each of base, main, real and live. Short ${report.lastN.grid.short.join("/")}, Last ${report.lastN.grid.minimal.join("/")} × ${report.lastN.grid.minimalPolarity.join("+")}. ${report.lastN.model}`)
@@ -294,7 +300,7 @@ ${htmlTable(coordHeaders, coordRows)}
 <p>Enabled types with no admitted entry: ${report.typesWithoutResults.length ? esc(report.typesWithoutResults.join(", ")) : "<span class='ok'>none</span>"}</p>
 <p>Coordinates with no admitted entry: ${report.coordinatesWithoutResults.length} of ${report.coordinates.length}</p>
 <p>Symbols that failed: ${Object.keys(report.symbolErrors).length ? esc(Object.entries(report.symbolErrors).map(([s, e]) => `${s} (${e})`).join("; ")) : "<span class='ok'>none</span>"}</p>
-<p>Gate explanation: ${report.gateExplanation === "matches applyBaseGate" ? "<span class='ok'>matches applyBaseGate</span>" : `<span class='warn'>${esc(report.gateExplanation)}</span>`}</p>
+<p>Gate: ${esc(report.gateExplanation || "")}</p>
 </div>
 
 <h2>What this does and does not show</h2>

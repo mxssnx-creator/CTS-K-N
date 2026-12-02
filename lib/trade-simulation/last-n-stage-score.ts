@@ -2,6 +2,7 @@ import { LAST_N_STAGES, type LastNStage } from "@/lib/disjoint-last-n"
 import { movePctToMainTradePfRatio, promotionProfitFactorFloor } from "@/lib/main-trade-profit-factor"
 import { profitFactor, winRatePct, type ProfitFactorValue } from "@/lib/stats-canonical"
 import {
+  AUTO_PF_CALIBRATION,
   blockPrefix,
   blockRequired,
   evaluateBlocks,
@@ -13,17 +14,18 @@ import {
 /**
  * Paper scoring for the trade-window sim.
  *
- * Each coordinate (symbol|type|direction, the Base gate's bucket) has one causal
- * tape of Base-admitted closes. The indication rule stays on the trade, but it
- * does not split the tape: a per-rule split is shorter than the minimum
- * Long+Short+Last window. A stage is entered only after the previous stage
- * passed. An insufficient own window bootstraps from the Base-admitted ancestor
- * tape. A mature block or stage failure does not. Passing any one policy passes
- * the stage. This is not the engine's private ring per policy path. Closes here
- * have no drawdown minutes, so the drawdown-time gate is not applied. No orders.
+ * Each evaluated set (symbol|type|direction|rule) has one causal tape. A
+ * sibling rule cannot qualify it. A stage is entered only after the previous
+ * stage passed. The PositionCost ratio and the classic ProfitFactor must clear
+ * the stage minimum and must not sit below the best ratio that already
+ * qualified the previous stage, so the required PF never falls. An insufficient
+ * own window bootstraps from that same set's ancestor tape. A mature block or
+ * stage failure does not. Passing any one policy passes the stage. This is not
+ * the engine's private ring per policy path. Closes here have no drawdown
+ * minutes, so the drawdown-time gate is not applied. No orders.
  */
 export const LAST_N_PAPER_MODEL =
-  "Shared causal tape per symbol|type|direction (the Base-gate bucket). Each stage processes every Long, Short and Last choice. Block windows clear the stage minimum; the whole-window classic ProfitFactor and PositionCost ratio clear that stage and do not fall below the same choice's measured parent. An insufficient own window bootstraps from the ancestor tape; a mature failure does not. One passing policy admits the trade. Private rings are not forked. No drawdown-time gate. No orders."
+  "One causal tape per evaluated set (symbol|type|direction|rule). A sibling rule cannot qualify the set. Each stage processes every Long, Short and Last choice. Block windows clear the stage minimum; the whole-window classic ProfitFactor and PositionCost ratio clear that stage and do not fall below the best ratio that already qualified the previous stage. An insufficient own window bootstraps from the same set's ancestor tape; a mature failure does not. One passing policy admits the trade. Private rings are not forked. No drawdown-time gate. No orders."
 
 export interface LastNScoreTrade {
   symbol: string
@@ -56,6 +58,8 @@ export interface LastNStageScore {
   bookedEntered: number
   bookedPassed: number
   bookedNetUsd: number
+  bookedGrossProfitUsd: number
+  bookedGrossLossUsd: number
   bookedWinRatePct: number | null
   bookedProfitFactor: ProfitFactorValue
   policyEvaluations: number
@@ -66,6 +70,8 @@ export interface LastNStageScore {
   insufficientEvaluations: number
   unknownEvaluations: number
   policiesQualifiedAtLeastOnce: number
+  /** 1 when that policy qualified at least once. Present only if requested. */
+  policyEver?: Uint8Array
   policiesQualifiedOnAnyFinalTape: number
   meanQualifyingPoliciesOnFinalTape: number
   meanQualifyingPoliciesWhenEntered: number
@@ -76,7 +82,7 @@ export interface LastNStageScore {
 
 export interface LastNWindowScore {
   model: string
-  coordinateKey: "symbol|type|direction"
+  coordinateKey: "symbol|type|direction|rule"
   coordinates: number
   /** Coordinates whose full tape is at least the shortest / longest policy. */
   coordinatesReachingMinWindow: number
@@ -188,13 +194,6 @@ function scanPolicies(
   return { states, ratio: ratioOut, classic: classicOut }
 }
 
-function toNewest(rows: readonly { netPct: number }[]): number[] {
-  const newestFirst = new Array<number>(rows.length)
-  for (let i = 0; i < rows.length; i++) newestFirst[i] = rows[rows.length - 1 - i].netPct
-  return newestFirst
-}
-
-/** Insufficient own windows may use the ancestor. A mature failure stays failed. */
 function resolveStates(own: readonly PolicyState[], ancestor: readonly PolicyState[] | null): PolicyState[] {
   if (!ancestor) return own.slice()
   return own.map((state, index) => state === "insufficient" ? ancestor[index] : state)
@@ -250,12 +249,15 @@ export function scoreLastNStageWindow(input: {
   stagePf: Readonly<Record<LastNStage, number>>
   positionCostPct: number
   stakeUsd: number
+  /** When set, each stage includes a 0/1 flag per policy that qualified at least once. */
+  includePolicyEver?: boolean
 }): LastNWindowScore {
   const stages = input.stages ?? LAST_N_STAGES
   const policies = input.policies
+  const maxWindow = policies.reduce((max, policy) => Math.max(max, blockRequired(policy)), 0)
   const groups = new Map<string, LastNScoreTrade[]>()
   for (const trade of input.trades) {
-    const key = `${trade.symbol}|${trade.type}|${trade.direction}`
+    const key = `${trade.symbol}|${trade.type}|${trade.direction}|${trade.rule}`
     const list = groups.get(key)
     if (list) list.push(trade)
     else groups.set(key, [trade])
@@ -303,23 +305,65 @@ export function scoreLastNStageWindow(input: {
     const closes: Array<{ exitTime: number; netPct: number; passed: boolean[] }> = []
     const carriedRatio = new Float64Array(policies.length)
     const carriedClassic = new Float64Array(policies.length)
+    const stageHighRatio = stages.map(() => new Float64Array(policies.length))
+    const stageHighClassic = stages.map(() => new Float64Array(policies.length))
+    const cap = maxWindow > 0 ? maxWindow + AUTO_PF_CALIBRATION : Number.POSITIVE_INFINITY
+    // Newest already-closed nets, plus the Auto-PF calibration tail. A later
+    // entry cannot see a close that has not exited, and a sibling set is not
+    // here. Clipping at the decision window alone drops the 24 older samples
+    // the calibrated floor is computed from.
+    const newest = (entryTime: number, passStage: number | null): number[] => {
+      const out: number[] = []
+      for (let index = closes.length - 1; index >= 0 && out.length < cap; index--) {
+        const close = closes[index]
+        if (close.exitTime > entryTime) continue
+        if (passStage !== null && !close.passed[passStage]) continue
+        out.push(close.netPct)
+      }
+      return out
+    }
+    const liftPreviousStage = (stageIndex: number) => {
+      if (stageIndex === 0) return
+      const ratioFloor = stageHighRatio[stageIndex - 1]
+      const classicFloor = stageHighClassic[stageIndex - 1]
+      for (let policyIndex = 0; policyIndex < policies.length; policyIndex++) {
+        if (ratioFloor[policyIndex] > carriedRatio[policyIndex]) carriedRatio[policyIndex] = ratioFloor[policyIndex]
+        if (classicFloor[policyIndex] > carriedClassic[policyIndex]) carriedClassic[policyIndex] = classicFloor[policyIndex]
+      }
+    }
+    const raiseHigh = (stageIndex: number, scan: PolicyScan, indexes: readonly number[]) => {
+      const ratioHigh = stageHighRatio[stageIndex]
+      const classicHigh = stageHighClassic[stageIndex]
+      for (const policyIndex of indexes) {
+        const measuredRatio = scan.ratio[policyIndex]
+        const measuredClassic = scan.classic[policyIndex]
+        if (measuredRatio > ratioHigh[policyIndex]) ratioHigh[policyIndex] = measuredRatio
+        if (Number.isFinite(measuredClassic) && measuredClassic < 99 && measuredClassic > classicHigh[policyIndex]) {
+          classicHigh[policyIndex] = measuredClassic
+        }
+      }
+    }
     for (const trade of list) {
-      const visible: typeof closes = []
-      for (const close of closes) if (close.exitTime <= trade.entryTime) visible.push(close)
       const passed: boolean[] = []
       let open = true
-      carriedRatio.fill(0)
-      carriedClassic.fill(0)
       for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
         decisions[stageIndex]++
         if (!open) { passed[stageIndex] = false; continue }
         entered[stageIndex]++
         if (trade.booked) bookedEntered[stageIndex]++
+        if (stageIndex === 0) {
+          carriedRatio.fill(0)
+          carriedClassic.fill(0)
+        } else {
+          liftPreviousStage(stageIndex)
+        }
         const stagePf = input.stagePf[stages[stageIndex]]
-        const ownRows = stageIndex === 0 ? visible : visible.filter(close => close.passed[stageIndex - 1])
-        const ownScan = scanPolicies(toNewest(ownRows), policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic)
+        const ownScan = scanPolicies(
+          newest(trade.entryTime, stageIndex === 0 ? null : stageIndex - 1),
+          policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic,
+        )
         const ancestorScan = stageIndex === 0 || !ownScan.states.includes("insufficient") ? null
-          : scanPolicies(toNewest(visible), policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic)
+          : scanPolicies(newest(trade.entryTime, null), policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic)
         const states = resolveStates(ownScan.states, ancestorScan?.states ?? null)
         const qualified: number[] = []
         for (let policyIndex = 0; policyIndex < states.length; policyIndex++) {
@@ -335,11 +379,18 @@ export function scoreLastNStageWindow(input: {
         const ok = qualified.length > 0
         passed[stageIndex] = ok
         if (!ok) { open = false; continue }
+        const ownQualified = qualified.filter(index => states[index] === ownScan.states[index])
+        const ancestorQualified = ancestorScan
+          ? qualified.filter(index => states[index] !== ownScan.states[index])
+          : []
         // A bootstrapped policy keeps the ancestor measurement. An own-tape
-        // pass keeps its own. Either way the next stage cannot sit below it.
-        rememberQualified(ownScan, qualified.filter(index => states[index] === ownScan.states[index]), carriedRatio, carriedClassic)
+        // pass keeps its own. The next stage cannot sit below either, and a
+        // later trade cannot sit below the best ratio this stage already cleared.
+        rememberQualified(ownScan, ownQualified, carriedRatio, carriedClassic)
+        raiseHigh(stageIndex, ownScan, ownQualified)
         if (ancestorScan) {
-          rememberQualified(ancestorScan, qualified.filter(index => states[index] !== ownScan.states[index]), carriedRatio, carriedClassic)
+          rememberQualified(ancestorScan, ancestorQualified, carriedRatio, carriedClassic)
+          raiseHigh(stageIndex, ancestorScan, ancestorQualified)
         }
         const seenLast = new Set<number>()
         const seenShort = new Set<number>()
@@ -365,11 +416,19 @@ export function scoreLastNStageWindow(input: {
     carriedRatio.fill(0)
     carriedClassic.fill(0)
     for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
-      const ownRows = stageIndex === 0 ? closes : closes.filter(close => close.passed[stageIndex - 1])
+      if (stageIndex === 0) {
+        carriedRatio.fill(0)
+        carriedClassic.fill(0)
+      } else {
+        liftPreviousStage(stageIndex)
+      }
       const stagePf = input.stagePf[stages[stageIndex]]
-      const ownScan = scanPolicies(toNewest(ownRows), policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic)
+      const ownScan = scanPolicies(
+        newest(Number.POSITIVE_INFINITY, stageIndex === 0 ? null : stageIndex - 1),
+        policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic,
+      )
       const ancestorScan = stageIndex === 0 || !ownScan.states.includes("insufficient") ? null
-        : scanPolicies(toNewest(closes), policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic)
+        : scanPolicies(newest(Number.POSITIVE_INFINITY, null), policies, stagePf, input.positionCostPct, carriedRatio, carriedClassic)
       const states = resolveStates(ownScan.states, ancestorScan?.states ?? null)
       const qualified: number[] = []
       for (let policyIndex = 0; policyIndex < states.length; policyIndex++) {
@@ -386,7 +445,6 @@ export function scoreLastNStageWindow(input: {
   }
 
   const minWindow = policies.reduce((min, policy) => Math.min(min, blockRequired(policy)), Number.POSITIVE_INFINITY)
-  const maxWindow = policies.reduce((max, policy) => Math.max(max, blockRequired(policy)), 0)
   let coordinatesReachingMinWindow = 0
   let coordinatesReachingMaxWindow = 0
   for (const list of groups.values()) {
@@ -396,7 +454,7 @@ export function scoreLastNStageWindow(input: {
   const coordinates = groups.size
   return {
     model: LAST_N_PAPER_MODEL,
-    coordinateKey: "symbol|type|direction",
+    coordinateKey: "symbol|type|direction|rule",
     coordinates,
     coordinatesReachingMinWindow,
     coordinatesReachingMaxWindow,
@@ -429,6 +487,8 @@ export function scoreLastNStageWindow(input: {
         bookedEntered: bookedEntered[stageIndex],
         bookedPassed: acc.passed,
         bookedNetUsd: Math.round((acc.gp - acc.gl) * 10000) / 10000,
+        bookedGrossProfitUsd: acc.gp,
+        bookedGrossLossUsd: acc.gl,
         bookedWinRatePct: winRatePct(acc.wins, acc.losses),
         bookedProfitFactor: profitFactor(acc.gp, acc.gl),
         policyEvaluations: policyEvaluations[stageIndex],
@@ -438,6 +498,7 @@ export function scoreLastNStageWindow(input: {
         insufficientEvaluations: insufficientEvaluations[stageIndex],
         unknownEvaluations: unknownEvaluations[stageIndex],
         policiesQualifiedAtLeastOnce: everCount,
+        ...(input.includePolicyEver ? { policyEver: ever[stageIndex] } : {}),
         policiesQualifiedOnAnyFinalTape: finalAny,
         meanQualifyingPoliciesOnFinalTape: coordinates > 0 ? Math.round((finalCounts[stageIndex] / coordinates) * 100) / 100 : 0,
         meanQualifyingPoliciesWhenEntered: entered[stageIndex] > 0

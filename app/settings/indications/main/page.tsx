@@ -76,7 +76,7 @@ export default function MainIndicationsSettingsPage() {
     },
     coordination: {
       enabled: true,
-      ranges: [2, 5, 10, 20, 30],
+      ranges: [4, 5, 10, 20, 30],
       range_steps: [2, 2.5, 3],
       drawdown_ratios: [1, 1.5, 2],
       higher_range_drawdown_scale: 0.5,
@@ -290,7 +290,7 @@ export default function MainIndicationsSettingsPage() {
               <div className="space-y-1">
                 <Label>Relative sample windows</Label>
                 <Input
-                  value={listValue(settings.coordination?.ranges, [2, 5, 10, 20, 30])}
+                  value={listValue(settings.coordination?.ranges, [4, 5, 10, 20, 30])}
                   onChange={(event) => updateListSetting("coordination", "ranges", event.target.value)}
                 />
               </div>

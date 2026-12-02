@@ -550,8 +550,9 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                   <div className="space-y-2">
                     <h3 className="text-lg font-semibold">Base Step Coverage</h3>
                     <p className="text-xs text-muted-foreground">
-                      Exhaustive pseudo-position windows. Every integer step
-                      from 2 through 30 is generated independently.
+                      Exhaustive pseudo-position windows. The default first step
+                      is 4. Every integer from that step through 30 is generated
+                      independently. The allowed floor stays 2.
                     </p>
                   </div>
                   <div className="space-y-2">
@@ -561,16 +562,16 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                         min={2}
                         max={2}
                         step={1}
-                        value={[2]}
+                        value={[4]}
                         disabled
                         className="flex-1"
                       />
                       <span className="text-sm font-medium w-10 text-right">
-                        2
+                        4
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Steps generated: 2, 3, 4, …, 29, 30 (29 independent windows)
+                      Steps generated: 4, 5, 6, …, 29, 30 (27 independent windows)
                     </p>
                   </div>
 

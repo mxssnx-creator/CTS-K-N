@@ -1,3 +1,11 @@
+## 2026-12-02 — Base minimum step 4 and exact-set stage PF
+
+Canonical `/workspace/CTS-K-N`. Verified pre-edit checkpoint `/workspace/backups/CTS-K-N/20261202T101414Z-before-min-step-4-stage-pf`. The fresh-install base minimum step is 4. Operators can still save 2 or 3. Trailing cannot precede that base, so an empty trailing step is 4. Default coordination ranges are 4, 5, 10, 20 and 30. Default active outbreak ranges are 4, 5 and 10. Stored migration history that wrote 2 or 3 was left as history.
+
+The paper book no longer admits a rule because a sibling rule's bucket cleared 1.10. Normal, block, trailing and DCA each keep their own tape. A set needs 5 closes. The last 25 must reach stage PF 1.10, and a later stage must also reach the best ratio that already qualified the stage before it. Last-N is grouped by symbol, type, direction and rule. Both Last signs are scored. A short own window may bootstrap from that same set. A mature miss does not. Families book only the live pass. Axis remains the Position-Count filter on that normal live stream. No orders were sent.
+
+The rerun is `reports/trade-sim-5d-3d-30sym-step4` (120h trade, 72h prehistory, 30 symbols, end 2026-12-01T00:00:00Z, 796s, exit 0). Normal PF 0.452 (171 trades, −4.12 USD). Axis PF 1.322 (17 trades, +0.12 USD, drawdown 0.02%). Block PF 0.458. Trailing PF 0.537. DCA PF 0.194. Last-N base PF 0.539, then main/real/live PF 0.575, so the required result did not fall and it is still below 1. The mixed bucket would still have admitted 3,428 trades. The stage minimum stayed 1.10. This is not production readiness and was not deployed.
+
 ## 2026-12-01 — Last-N short 4–24, full Long catalog, split stage floors
 
 Canonical `/workspace/CTS-K-N` continues from main `ee9aaa5` on [PR 597](https://github.com/mxssnx-creator/CTS-K-N/pull/597). The verified pre-edit checkpoint is `/workspace/backups/CTS-K-N/20261201T143139Z-before-lastn-short-4-24-pf-floor`. Empty or scalar Last-N settings process base, main, real and live independently. Short is 4, 8, 12, 16, 20 and 24. Long is every catalog count 10–70 step 5. Last is each count 1–5 with both signs. That is 1,560 choices per stage. An explicit grid is not rewritten. The outcome ring cap is 800 and the block prefix default is 128, so the largest legal window (Long 500 + Short 200 + Last 5 + 24 Auto PF samples) is retained.

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Stable vs actual — 24h trade + 24h prehistory</title>
+<style>
+body{font-family:ui-sans-serif,system-ui,sans-serif;margin:2rem;color:#1a1a1a;background:#f7f6f3}
+h1{font-size:1.4rem} table{border-collapse:collapse;margin:1rem 0} td,th{border:1px solid #ccc;padding:.35rem .6rem;text-align:right}
+td:first-child,th:first-child{text-align:left} .note{max-width:52rem;line-height:1.45}
+</style></head><body>
+<h1>Stable set chain vs current book</h1>
+<p class="note">Each indication × symbol × direction × config is its own lane. At most 1 or 2 orders are open on that lane; other lanes are independent. Base books a lane only after its own prehistoric last-50 PositionCost ratio clears 1.10. Main (stable axis 6/2/1/8) and Real (block count 1 and count 2, each direction sized on its own closed orders) keep that floor and do not drop below the parent ratio already cleared. Entry is the next bar open, stop before target, cost once. Prehistoric closes are not booked.</p>
+<p>Window 2026-11-29T00:00:00.000Z prehistory → 2026-11-30T00:00:00.000Z trade → 2026-12-01T00:00:00.000Z. Symbols used 10. Stage floor 1.1 (not lowered). Cost 0.15%.</p>
+<h2>Sets</h2>
+<p>Direction lanes evaluated 16200. Configs with no signals 0. Prehistory shorter than 50: 16200. Rejected by the 1.1 floor: 0. Base-valid lanes: 0. Pooled configs clearing the floor: 0. Configs with a direction under the floor: 0. Fixed-grid base-valid lanes: 0. Ranges 4–48 (45).</p>
+<h2>Independent lanes — max 1 or 2 open orders</h2>
+<table><thead><tr><th>Book</th><th>Trades</th><th>Classic PF</th><th>PositionCost ratio</th><th>Net %</th></tr></thead><tbody>
+<tr><td>Base max 1 open (valid sets)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Main axis max 1 open</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Real block count 1, max 1</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Real block count 2, max 1</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Base max 2 open (valid sets)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Main axis max 2 open</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Real block count 1, max 2</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Real block count 2, max 2</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr>
+<tr><td>Reachable base max 1, last 25 min 5 (36 lanes)</td><td>540</td><td>0.496</td><td>0.739</td><td>-141.04</td></tr><tr><td>Reachable main max 1, last 25 min 5 (0 lanes)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Reachable base max 1, last 25 min 25 (0 lanes)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Reachable main max 1, last 25 min 25 (0 lanes)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Reachable base max 2, last 25 min 5 (54 lanes)</td><td>1206</td><td>0.643</td><td>0.875</td><td>-150.54</td></tr><tr><td>Reachable main max 2, last 25 min 5 (0 lanes)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr><tr><td>Reachable base max 2, last 25 min 25 (54 lanes)</td><td>1206</td><td>0.643</td><td>0.875</td><td>-150.54</td></tr><tr><td>Reachable main max 2, last 25 min 25 (0 lanes)</td><td>0</td><td>—</td><td>—</td><td>0.00</td></tr>
+<tr><td>Actual normal (current sim)</td><td>27</td><td>0.256</td><td>—</td><td>-1.19</td></tr>
+<tr><td>Actual axis 12/4/1/4</td><td>1</td><td>0.000</td><td>—</td><td>-0.08</td></tr>
+<tr><td>Actual block</td><td>38</td><td>0.207</td><td>—</td><td>-1.99</td></tr>
+<tr><td>Actual trailing</td><td>155</td><td>0.487</td><td>—</td><td>-3.06</td></tr>
+<tr><td>Actual dca</td><td>1</td><td>0.000</td><td>—</td><td>-1.78</td></tr>
+</tbody></table>
+<p>Equity of the max-1 Main book. Lanes do not share a slot. Taken 0, rejected 0. Classic PF —. PositionCost ratio —. Balance 10 → 10.0000. Max DD 0.00%.</p>
+<p class="note">Classic PF is gross profit / gross loss of the booked forward trades. The PositionCost ratio is the stage unit (1.10 means +1 × PositionCost after cost). A ratio at or above 1.10 is the gate. It is not the same number as classic PF. Prehistoric closes are not in these books. A later stage does not book a lane whose own last 50 sits below the ratio its parent already cleared.</p>
+<h2>Last-N on the stable set tapes</h2>
+<p class="note">Every catalog policy is evaluated on each direction's own order tape (max 1 open, newest closes plus the Auto-PF tail). A short tape is insufficient, not a pass.</p>
+<table><thead><tr><th>Stage</th><th>Choices</th><th>Policies qualified ≥1</th><th>Booked passed</th><th>Booked PF</th><th>Insufficient evals</th></tr></thead><tbody><tr><td>final-tape</td><td>1560</td><td>330</td><td>0</td><td>—</td><td>21311496</td></tr></tbody></table>
+<p>Long 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70. Short 4, 8, 12, 16, 20, 24. Last 1, 2, 3, 4, 5. Coordinates 16200, reaching shortest 16200, longest 0.</p>
+<h2>Last-N on the current direct-indication tapes</h2>
+<table><thead><tr><th>Stage</th><th>Choices</th><th>Policies qualified ≥1</th><th>Booked passed</th><th>Booked PF</th><th>Insufficient evals</th></tr></thead><tbody><tr><td>base</td><td>1560</td><td>8</td><td>8</td><td>0.111</td><td>12607920</td></tr><tr><td>main</td><td>1560</td><td>8</td><td>8</td><td>0.111</td><td>27776</td></tr><tr><td>real</td><td>1560</td><td>8</td><td>8</td><td>0.111</td><td>27776</td></tr><tr><td>live</td><td>1560</td><td>8</td><td>8</td><td>0.111</td><td>27776</td></tr></tbody></table>
+</body></html>

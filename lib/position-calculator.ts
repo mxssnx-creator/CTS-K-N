@@ -145,10 +145,10 @@ export class PositionCalculator {
       category: "Active Trading",
       subcategory: "Live Positions",
       configurations: 1,
-      positions_per_config: 100, // Maximum concurrent live positions
-      total_positions: 100,
-      limit_applied: 100,
-      description: "Real trading positions opened when strategies validate (mirrored from pseudo positions)",
+      positions_per_config: 2, // Hard ceiling: 2 open orders on one live lane
+      total_positions: 2,
+      limit_applied: 2,
+      description: "At most 2 open orders per indication × symbol × direction × config. Lanes are independent.",
     })
 
     const totalConfigs = categories.reduce((sum, cat) => sum + cat.configurations, 0)

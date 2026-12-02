@@ -72,8 +72,10 @@ export const MIN_VOLUME_STEP_RATIO = 0.2
 export const MAX_VOLUME_STEP_RATIO = 1.8
 
 // Base indication windows are exhaustive from the configured minimum through
-// MAX_BASE_STEP. Two is the operator-requested fresh-install default;
-// changing the lower bound never samples the remaining integer windows.
+// MAX_BASE_STEP. Four is the operator-requested fresh-install default
+// (2026-12-02). The allowed floor stays two: an explicit step of 2 or 3 is
+// still valid, and changing the lower bound never samples the remaining
+// integer windows.
 //
 // The upper bound was 30, which truncated the Direction and Move indications
 // exactly where they were still improving. Measured over 22 symbols on
@@ -101,7 +103,7 @@ export const MAX_BASE_STEP = 30
  * they happened to share a constant. The window grid gets its own bound.
  */
 export const MAX_INDICATION_WINDOW = 48
-export const DEFAULT_BASE_MIN_STEP = 2
+export const DEFAULT_BASE_MIN_STEP = 4
 /**
  * Trailing starts at step three by default, independently of the Base default.
  * Explicit saved values remain configurable; trailing cannot precede the
@@ -165,9 +167,17 @@ export const MAX_DRAWDOWN_TIME_MINUTES = 240
 export const MAX_DRAWDOWN_TIME_MS = MAX_DRAWDOWN_TIME_MINUTES * 60 * 1000
 
 // A zero stage cap is the canonical persisted representation of Unlimited.
-// Base and Main enumerate the complete configured Cartesian space; their only
-// admission bound is one open Base pseudo-position per exact
-// symbol × type/name × config × direction lane.
+// Base and Main enumerate the complete configured Cartesian space. The only
+// admission bound is per exact indication × symbol × config × direction:
+// 1 open order by default, 2 at most. Lanes do not share that cap.
+export const LANE_OPEN_ORDERS_MIN = 1
+export const LANE_OPEN_ORDERS_MAX = 2
+export function clampLaneOpenOrders(value: unknown, fallback = LANE_OPEN_ORDERS_MIN): number {
+  const parsed = Math.floor(Number(value))
+  const chosen = Number.isFinite(parsed) ? parsed : fallback
+  if (!Number.isFinite(chosen)) return LANE_OPEN_ORDERS_MIN
+  return Math.max(LANE_OPEN_ORDERS_MIN, Math.min(LANE_OPEN_ORDERS_MAX, chosen))
+}
 export const STAGE_1_MAX_LONG_POSITIONS = 0
 export const STAGE_1_MAX_SHORT_POSITIONS = 0
 export const STAGE_1_MAX_TOTAL_POSITIONS = 0

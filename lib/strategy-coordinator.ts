@@ -10,7 +10,7 @@ import {
   type LastNStage,
   type StageBlockPolicies,
 } from "@/lib/disjoint-last-n"
-import { blockPolicyKey, type BlockPolicy } from "@/shared/cts-lastn/blocks"
+import { LAST_N_OUTCOME_RING_CAP, blockPolicyKey, type BlockPolicy } from "@/shared/cts-lastn/blocks"
 import {
   prepareStageLastNTape,
   selectStageLastNWindow,
@@ -5006,10 +5006,10 @@ export class StrategyCoordinator {
           this._prevPosMinCountValue = prevPosMinCount
           this._prevPosMinCountAt = Date.now()
           // prevPosWindow: the single cumulative "last N positions" window
-          // feeding BOTH the windowed PF and the windowed DDT. Clamp
-          // [1, 600] to match the pos-history RING_CAP. Default 25.
+          // feeding BOTH the windowed PF and the windowed DDT. Clamp to the
+          // outcome ring so a legal Last-N window is not clipped. Default 25.
           const w = Number(cs?.prevPosWindow || "")
-          if (Number.isFinite(w) && w >= 1) prevPosWindow = Math.min(600, Math.floor(w))
+          if (Number.isFinite(w) && w >= 1) prevPosWindow = Math.min(LAST_N_OUTCOME_RING_CAP, Math.floor(w))
           this._prevPosWindowValue = prevPosWindow
           this._prevPosWindowAt = Date.now()
         }
@@ -6998,7 +6998,7 @@ export class StrategyCoordinator {
       if (directionActive > 0 && exactCount > 1) addCandidate(source, exactCount, "set")
     }
 
-    const resultWindow = Math.max(1, Math.min(600, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25))
+    const resultWindow = Math.max(1, Math.min(LAST_N_OUTCOME_RING_CAP, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25))
     const minimumSampleCount = Math.max(
       1,
       Math.min(resultWindow, this._prevPosMinCountValue > 0 ? this._prevPosMinCountValue : 5),
@@ -7304,7 +7304,7 @@ export class StrategyCoordinator {
     persistStats = true,
   ): Promise<void> {
     if (!persistStats) return
-    const resultWindow = Math.max(1, Math.min(600, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25))
+    const resultWindow = Math.max(1, Math.min(LAST_N_OUTCOME_RING_CAP, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25))
     const minimumSampleCount = Math.max(
       1,
       Math.min(resultWindow, this._prevPosMinCountValue > 0 ? this._prevPosMinCountValue : 5),
@@ -7456,7 +7456,7 @@ export class StrategyCoordinator {
       this._coordinationSettings.blockProfitFactorRatio,
     )
     const pauseRatio = this._coordinationSettings.blockPauseCountRatio
-    const resultWindow = Math.max(1, Math.min(600, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25))
+    const resultWindow = Math.max(1, Math.min(LAST_N_OUTCOME_RING_CAP, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25))
     const minimumSampleCount = Math.max(
       1,
       Math.min(resultWindow, this._prevPosMinCountValue > 0 ? this._prevPosMinCountValue : 5),
@@ -7824,7 +7824,7 @@ export class StrategyCoordinator {
     const pauseRatio = this._coordinationSettings.blockPauseCountRatio
     const resultWindow = Math.max(
       1,
-      Math.min(600, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25),
+      Math.min(LAST_N_OUTCOME_RING_CAP, this._prevPosWindowValue > 0 ? this._prevPosWindowValue : 25),
     )
     const minimumSampleCount = Math.max(
       1,

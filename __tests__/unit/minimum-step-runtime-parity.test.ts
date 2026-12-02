@@ -1,13 +1,20 @@
 import * as redis from "@/lib/redis-db"
 import * as overlay from "@/lib/connection-settings-overlay"
 import { StrategyCoordinator } from "@/lib/strategy-coordinator"
+import { DEFAULT_BASE_MIN_STEP } from "@/lib/constants"
 import { buildTrailingProfiles, PRICE_TRAILING_STOP_RATIOS, trailingProfileTag, trailingVariantKey } from "@/lib/trailing-settings"
+
+function scenarioBase(app: { minStep?: unknown }, connection: { minStep?: unknown; coordination_settings?: { minStep?: unknown } }): number {
+  const raw = connection?.minStep ?? connection?.coordination_settings?.minStep ?? app?.minStep
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_BASE_MIN_STEP
+}
 
 describe("production coordinator and replay minimum-step parity", () => {
   afterEach(() => jest.restoreAllMocks())
 
   test.each([
-    [{}, {}, 3],
+    [{}, {}, 4],
     [{ minStep: 5, trailingMinStep: 8 }, {}, 8],
     [{ minStep: 5, trailingMinStep: 8 }, { minStep: 2, trailingMinStep: 3 }, 3],
     [{ minStep: 5, trailingMinStep: 8 }, { coordination_settings: { minStep: 2, trailingMinStep: 3 } }, 3],
@@ -19,7 +26,7 @@ describe("production coordinator and replay minimum-step parity", () => {
     jest.spyOn(overlay, "getCanonicalConnectionSettingsOverlay").mockResolvedValue(connection as any)
     const coordinator = new StrategyCoordinator("minimum-step-parity")
     const live = await (coordinator as any).getEnabledTrailingVariants()
-    const replay = buildTrailingProfiles(["0.3:0.1"], expected)
+    const replay = buildTrailingProfiles(["0.3:0.1"], expected, scenarioBase(app, connection))
     expect(live).toEqual(replay)
     expect(live[0].minStep).toBe(expected)
   })
@@ -33,7 +40,7 @@ describe("production coordinator and replay minimum-step parity", () => {
     } as any)
     const coordinator = new StrategyCoordinator("price-gap-parity")
     const actual = await (coordinator as any).getEnabledTrailingVariants() as ReturnType<typeof buildTrailingProfiles>
-    expect(actual).toEqual(buildTrailingProfiles(variants, 3, 2, "both"))
+    expect(actual).toEqual(buildTrailingProfiles(variants, DEFAULT_BASE_MIN_STEP, DEFAULT_BASE_MIN_STEP, "both"))
     expect(actual).toHaveLength(50)
     expect(new Set(actual.map(profile => profile.tag)).size).toBe(50)
     expect(new Set(actual.map(profile => profile.stopRatio))).toEqual(new Set(PRICE_TRAILING_STOP_RATIOS))
