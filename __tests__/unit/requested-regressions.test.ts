@@ -1071,12 +1071,14 @@ describe("requested regression guardrails", () => {
 
   test("production web boot enables in-process starts and continuity by default", () => {
     const instrumentation = read("instrumentation.ts")
+    const nodeBoot = read("instrumentation.node.ts")
     const continuityRunner = read("lib/server-continuity-runner.ts")
 
     expect(instrumentation).toContain('process.env.NEXT_RUNTIME === "edge"')
     expect(instrumentation).not.toContain('process.env.NEXT_RUNTIME !== "nodejs"')
-    expect(instrumentation).toContain('DISABLE_TRADE_ENGINE_AUTOSTART !== "1"')
-    expect(instrumentation).toContain('DISABLE_IN_PROCESS_CONTINUITY !== "1"')
+    expect(instrumentation).not.toContain('import "@/lib/error-handler"')
+    expect(nodeBoot).toContain('DISABLE_TRADE_ENGINE_AUTOSTART !== "1"')
+    expect(nodeBoot).toContain('DISABLE_IN_PROCESS_CONTINUITY !== "1"')
     expect(continuityRunner).toContain('DISABLE_IN_PROCESS_CONTINUITY === "1"')
     expect(continuityRunner).toContain("Long-lived Node production/dev processes should keep continuity alive")
   })

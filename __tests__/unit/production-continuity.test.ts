@@ -86,7 +86,7 @@ describe("production continuity invariants", () => {
     const read = (file: string) => readFileSync(join(process.cwd(), file), "utf8")
     const continuity = read("lib/server-continuity-runner.ts")
     const migrations = read("lib/redis-migrations.ts")
-    const instrumentation = read("instrumentation.ts")
+    const instrumentation = read("instrumentation.node.ts")
     const session = read("lib/client-session-persistence.ts")
     const providers = read("components/providers.tsx")
     const synchronizer = read("components/session-synchronizer.tsx")

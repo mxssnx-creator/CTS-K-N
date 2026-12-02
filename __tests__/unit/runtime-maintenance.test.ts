@@ -207,7 +207,7 @@ describe("runtime maintenance stop", () => {
 
   test("wires the host marker through boot and every managed runtime", async () => {
     const [instrumentation, productionStart, scheduler, directSupervisor, installer, serviceControl, soak, operator, packageJson] = await Promise.all([
-      readFile(path.join(process.cwd(), "instrumentation.ts"), "utf8"),
+      readFile(path.join(process.cwd(), "instrumentation.node.ts"), "utf8"),
       readFile(path.join(process.cwd(), "scripts/start-production.mjs"), "utf8"),
       readFile(path.join(process.cwd(), "scripts/run-minute-scheduler.mjs"), "utf8"),
       readFile(path.join(process.cwd(), "scripts/direct-trade-supervisor.mjs"), "utf8"),
