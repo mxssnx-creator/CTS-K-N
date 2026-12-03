@@ -94,7 +94,7 @@ What an order is, from the base up (`lib/volume-calculator.ts`, `lib/live-exposu
 Exposure per symbol = (qualified lanes) x (one order), one order <= 10 x minimum, and one lane's order never depends on
 how many lanes exist (lanes neither split nor inflate each other's volume). That is the most permissive setting: with
 hundreds of qualified lanes per symbol the stack is hundreds of minimum orders, so the account (equity, margin, the
-position-budget guard) is the only brake; on a 52 USDT account (about 5 USDT minimum notional per order) it is
+position-budget guard) is the only brake; on a small account (tens of USDT, about 5 USDT minimum notional per order) it is
 reached after a few dozen orders at any leverage. Qualification itself still needs a measured window and PF >= 1.10 per
 lane, which on the recorded weeks admits only a small share of lanes (`last-n-ongoing-lanes-20261203.md`).
 `__tests__/unit/live-lane-volume-stacking.test.ts` runs 60 lane Sets of one symbol through the caps and the calculator

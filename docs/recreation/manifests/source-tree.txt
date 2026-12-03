@@ -1446,6 +1446,7 @@ docs/verification/strategy-stage-performance-20261126.md
 docs/verification/trailing-continuation-20261126.md
 docs/verification/trailing-walkforward-20261122.md
 docs/verification/ui-quickstart-indications-20261117.md
+docs/verification/x01-80-symbols-axis-only-20261203.md
 docs/verification/x01-volume-factor-20261203.md
 docs/verification/x02-twelve-symbol-interrupted-recovery-20261112.md
 drizzle.config.ts
