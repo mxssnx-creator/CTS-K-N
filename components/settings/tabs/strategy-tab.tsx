@@ -324,7 +324,7 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
         </button>
         {lastNError && <p className="text-sm text-destructive" role="alert">{lastNError}</p>}
       </CardContent></Card>
-      <Card><CardHeader><CardTitle>Live exposure caps</CardTitle><CardDescription>Most Sets that may hold or take a fresh Live entry (No limit = unrestricted). The default is no limit per symbol, direction and indication, and one active position for each exact symbol, direction, indication, type and configuration. Sets that already hold a position are never removed; a cap only defers new entries, best evidence first.</CardDescription></CardHeader><CardContent className="space-y-2">
+      <Card><CardHeader><CardTitle>Live exposure caps</CardTitle><CardDescription>Most Sets that may hold or take a fresh Live entry (No limit = unrestricted). The default is no limit at all: each qualified Set, every Last-N lane included, takes its own one position (one active position per exact symbol, direction, indication, type, configuration and Set). Sets that already hold a position are never removed; a cap only defers new entries, best evidence first.</CardDescription></CardHeader><CardContent className="space-y-2">
         {LIVE_CAP_FIELDS.map(({ key, setting, label }) => (
           <label key={key} className="flex items-center justify-between text-sm">Positions {label}
             <select aria-label={`Live positions ${label}`} className="rounded-md border bg-background p-1"

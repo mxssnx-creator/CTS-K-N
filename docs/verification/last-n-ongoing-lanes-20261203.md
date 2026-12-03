@@ -216,9 +216,10 @@ for processing without limits, caps or ceilings. So:
 
 - **Default stays `full` with all qualified children.** `lean`, `compact` and a per-parent child cap remain opt-in
   settings (`STRATEGY_LASTN_DEFAULT_GRID`, `STRATEGY_LASTN_MAX_CHILDREN`, the Strategy settings tab).
-- **Live exposure caps default to no limit per symbol, direction and indication, and one active position for each
-  exact symbol + direction + indication + type + configuration** (`DEFAULT_LIVE_EXPOSURE_CAPS` 0 / 0 / 0 / 1; 0 means
-  no limit). Previously 2 / 2 / 2 / 1.
+- **Live exposure caps default to no limit at all** (`DEFAULT_LIVE_EXPOSURE_CAPS` 0 / 0 / 0 / 0; previously 2 / 2 / 2 / 1).
+  The one rule is the identity rule: one active position for each exact symbol + direction + indication + type +
+  configuration + Set. Every Last-N lane is its own Set, so every qualified lane opens its own order; the caps remain
+  opt-in ceilings (0..2).
 - Short 0 = none at every stage stays rejected (3.8 times the orders, 4.2 times the loss).
 - Nothing here claims an edge: PF stays below 1 after costs on the recorded weeks.
 
@@ -251,3 +252,11 @@ node scripts/regression/summarize-last-n-lane-configs.mjs --incumbent=ongoing --
 
 The study file lists each window's `begin`, `warmupEnd`, `selectionEnd`, `end` (milliseconds) and one CSV per symbol; the
 four used here are in `windows.json` (without the data).
+
+### 8.1 80 symbols (default build, full grid, no limits)
+
+Offline paper soak, 8 minutes: pass p50 11.9 s (p95 12.8 s), 47 cycles, RSS 2.27 GB flat (peak 2.28 GB), Redis keys flat
+(235 k), event-loop p99 48 ms (max 221 ms), liveness p95 18 ms (max 102 ms, none over 1 s), 0 audit issues, 0 server
+alerts, 0 sample failures. The verifier's exit 1 is the known paper-lifecycle line (the synthetic tape opens no
+positions), not an instability. The symbol list of X01 is stored configuration on the live system; nothing in the code
+or the mainnet gate limits it below the operator's 120.

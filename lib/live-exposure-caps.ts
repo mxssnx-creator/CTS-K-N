@@ -7,19 +7,11 @@
  * last-N lanes and variants of one configuration share it). Each cap is 0 (no
  * limit) or a whole number from 1 to 2.
  *
- * Default since 3 December 2026 (operator): the symbol, direction and indication
- * counts run unrestricted (0) and the one limit is ONE active position for each
- * exact symbol + direction + indication + type + configuration (perConfig 1; the
- * base configuration key carries all of them) and, because a Set that already
- * holds a position is never a fresh entry, one for each strategy Set.
- *
- * The cap only ever REMOVES fresh entries; it never adds exposure and never
- * touches a Set that already holds a position. Held Sets count first, so a
- * symbol that is already at its cap takes no fresh entry. Block and DCA rows
- * adjust a parent position and are not positions of their own: they follow
- * their parent (kept when the parent is kept or held, deferred when it is not).
- *
- * Pure function, no I/O. The coordinator supplies the held Set keys.
+ * Default (operator, 3 December 2026): no cap of any kind here. The one limit is the identity rule itself: ONE active
+ * position for each exact symbol + direction + indication + type + configuration + strategy Set. Every Last-N lane is
+ * its own Set (its key carries the lane suffix), so every lane that qualifies opens its own order, and a Set that
+ * already holds a position is never entered a second time. The four counts below are optional ceilings an operator
+ * may switch on (1..2); 0 = no limit.
  */
 
 export interface LiveExposureCaps {
@@ -36,12 +28,12 @@ export interface LiveExposureCaps {
 /** 0 = no limit. */
 export const LIVE_EXPOSURE_CAP_RANGE = { min: 0, max: 2 } as const
 
-/** No limit per symbol, direction or indication; one active position per exact configuration. */
+/** No ceilings: every qualified Set (every Last-N lane included) takes its own one position. */
 export const DEFAULT_LIVE_EXPOSURE_CAPS: Readonly<LiveExposureCaps> = Object.freeze({
   perSymbol: 0,
   perDirection: 0,
   perIndication: 0,
-  perConfig: 1,
+  perConfig: 0,
 })
 
 export type LiveExposureCapReason = "symbol_cap" | "direction_cap" | "indication_cap" | "config_cap" | "parent_deferred"

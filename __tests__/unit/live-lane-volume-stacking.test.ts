@@ -34,11 +34,11 @@ import { minimumVolumeEnforced, VolumeCalculator } from "@/lib/volume-calculator
 import { applyLiveExposureCaps, DEFAULT_LIVE_EXPOSURE_CAPS, liveExposureConfigKey } from "@/lib/live-exposure-caps"
 
 /**
- * Stacking bound. Many last-N lanes of one symbol and several configurations compete for the same live slot.
- * Operator default (2026-12-03): no limit per symbol, direction or indication, ONE active position for each exact
- * symbol + direction + indication + type + configuration. Lanes of a configuration share that one position, so a
- * symbol holds at most one order per DISTINCT configuration, never one per lane. Every order is the venue minimum
- * for a factor up to 1 (the default 0.1 included) and at most 10 x the minimum above it.
+ * Stacking. Operator default (2026-12-03): no ceilings. Every Last-N lane is its own Set and opens its own order, one
+ * active position per exact symbol + direction + indication + type + configuration + Set. So a symbol's exposure is
+ * (qualified lanes) x (one order), where one order is the venue minimum for a factor up to 1 (the default 0.1
+ * included) and factor x minimum above it, never more than 10 x the minimum. The order of a lane never depends on how
+ * many lanes exist: lanes do not split or inflate each other's volume.
  */
 const ETH_RULES = { quantityStep: "0.01", quantityPrecision: "2", minQuantity: "0.05", minNotionalUsdt: "5" }
 const PRICE = 2000
@@ -66,24 +66,33 @@ describe("live volume stacking across last-N lanes", () => {
     mockRedis.hgetall.mockImplementation(async (key: string) => key.startsWith("settings:trading_pair:") ? { ...ETH_RULES } : {})
   })
 
-  test.each([0.1, 0.5, 1, 2, 5, 10])("factor %s: 60 lanes on one symbol stack to one order per distinct configuration, order within [min, 10 x min]", async (factor) => {
+  test.each([0.1, 0.5, 1, 2, 5, 10])("factor %s: 60 lanes of one symbol each take one position of one order; the total is lanes x order", async (factor) => {
     mockConnection.live_volume_factor = factor
     const lanes = laneSets(60)
-    const configurations = new Set(lanes.map((lane) => liveExposureConfigKey(lane.setKey)))
-    const { kept } = applyLiveExposureCaps(lanes, DEFAULT_LIVE_EXPOSURE_CAPS)
-    expect(kept.length).toBe(configurations.size) // unrestricted per symbol: every configuration takes its one position
-    expect(kept.length).toBeLessThan(lanes.length) // ...and lanes of one configuration never add a second
-    expect(new Set(kept.map((lane) => liveExposureConfigKey(lane.setKey))).size).toBe(kept.length)
+    const { kept, deferred } = applyLiveExposureCaps(lanes, DEFAULT_LIVE_EXPOSURE_CAPS)
+    expect(kept).toHaveLength(60) // every lane processes and opens its own order
+    expect(deferred).toHaveLength(0)
+    expect(new Set(kept.map((lane) => lane.setKey)).size).toBe(60) // one position per Set, no key twice
 
     const order = await VolumeCalculator.calculateVolumeForConnection("bingx-x02", "ETHUSDT", PRICE, { tradeMode: "main" })
     const notional = order.finalVolume * PRICE
     expect(notional).toBeGreaterThanOrEqual(MIN_NOTIONAL - 1e-9)
     expect(notional).toBeLessThanOrEqual(MIN_NOTIONAL * 10 + 1e-9)
-    if (factor <= 1) expect(order.finalVolume).toBe(0.05) // at or below 1: exactly the minimum, whatever the lane count
+    if (factor <= 1) expect(order.finalVolume).toBe(0.05) // at or below 1: exactly the minimum
     else expect(notional).toBeCloseTo(MIN_NOTIONAL * factor, 6)
 
-    // Total exposure of the symbol = configurations x one order; it does not grow with the number of lanes.
-    expect(kept.length * notional).toBeLessThanOrEqual(configurations.size * MIN_NOTIONAL * Math.max(1, factor) + 1e-9)
+    // Stack = sum of the lane orders; bounded by lanes x the per-order ceiling.
+    const stack = kept.length * notional
+    expect(stack).toBeCloseTo(60 * notional, 6)
+    expect(stack).toBeLessThanOrEqual(60 * MIN_NOTIONAL * 10 + 1e-9)
+  })
+
+  test("an operator-set per-configuration cap of 1 makes the lanes of one configuration share a position", () => {
+    const lanes = laneSets(60)
+    const configurations = new Set(lanes.map((lane) => liveExposureConfigKey(lane.setKey)))
+    const { kept } = applyLiveExposureCaps(lanes, { ...DEFAULT_LIVE_EXPOSURE_CAPS, perConfig: 1 })
+    expect(kept.length).toBe(configurations.size)
+    expect(kept.length).toBeLessThan(lanes.length)
   })
 
   test("the order does not depend on how many lanes exist", async () => {

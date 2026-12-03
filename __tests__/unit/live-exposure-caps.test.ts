@@ -10,31 +10,31 @@ const set = (setKey: string, direction: "long" | "short", indicationType: string
   ({ setKey, direction, indicationType, avgProfitFactor, ...extra })
 
 describe("live exposure caps", () => {
-  test("defaults (operator, 2026-12-03): no limit per symbol, direction or indication; one per exact configuration", () => {
-    expect(DEFAULT_LIVE_EXPOSURE_CAPS).toEqual({ perSymbol: 0, perDirection: 0, perIndication: 0, perConfig: 1 })
+  test("defaults (operator, 2026-12-03): no ceilings; every Set, every Last-N lane included, takes its own one position", () => {
+    expect(DEFAULT_LIVE_EXPOSURE_CAPS).toEqual({ perSymbol: 0, perDirection: 0, perIndication: 0, perConfig: 0 })
     for (const value of Object.values(DEFAULT_LIVE_EXPOSURE_CAPS)) {
       expect(value).toBeGreaterThanOrEqual(0)
       expect(value).toBeLessThanOrEqual(2)
     }
   })
 
-  test("by default every distinct configuration of a symbol takes its one position; nothing is deferred for symbol, direction or indication counts", () => {
+  test("by default every qualified Set and every Last-N lane of it is kept; only an explicit per-configuration cap shares a position", () => {
     const rows = [
       set("A:trend:long:cfg:1", "long", "trend", 1.2),
       set("A:trend:long:cfg:2", "long", "trend", 1.3),
       set("A:trend:short:cfg:1", "short", "trend", 1.4),
       set("A:move:long:cfg:1", "long", "move", 1.5),
-      set("A:auto:short:cfg:1", "short", "auto", 1.6),
       set("A:trend:long:cfg:1#lastn-base:l10:s4p:m1p:a0", "long", "trend", 1.7),
       set("A:trend:long:cfg:1#lastn-base:l20:s8p:m1p:a0", "long", "trend", 1.8),
     ]
-    const { kept, deferred } = applyLiveExposureCaps(rows, DEFAULT_LIVE_EXPOSURE_CAPS)
-    // The two lanes of trend:long:cfg:1 share one base configuration with the plain Set: one position for it (the best evidence/PF, the lane).
-    expect(kept.map((s) => s.setKey).sort()).toEqual([
-      "A:auto:short:cfg:1", "A:move:long:cfg:1", "A:trend:long:cfg:1#lastn-base:l20:s8p:m1p:a0", "A:trend:long:cfg:2", "A:trend:short:cfg:1",
-    ])
-    expect(deferred.every((d) => d.reason === "config_cap")).toBe(true)
-    expect(deferred).toHaveLength(2)
+    const all = applyLiveExposureCaps(rows, DEFAULT_LIVE_EXPOSURE_CAPS)
+    expect(all.kept).toHaveLength(rows.length)
+    expect(all.deferred).toHaveLength(0)
+    // Opt-in: one position per base configuration shares it between the Set and its lanes.
+    const shared = applyLiveExposureCaps(rows, { ...DEFAULT_LIVE_EXPOSURE_CAPS, perConfig: 1 })
+    expect(shared.kept.map((s) => s.setKey)).not.toContain("A:trend:long:cfg:1")
+    expect(shared.deferred.every((d) => d.reason === "config_cap")).toBe(true)
+    expect(shared.deferred).toHaveLength(2)
   })
 
   test("a cap of 0 is no limit even among 200 distinct configurations", () => {

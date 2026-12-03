@@ -93,7 +93,7 @@ test("the child limit and the Live exposure caps are editable with their default
     expect(caps).toContain(`aria-label="Live positions ${label}"`)
   }
   expect(caps).toContain("No limit (default)")
-  expect(caps).toContain("1 (default)")
+  expect(caps).not.toContain("1 (default)")
 })
 
 test("stored settings are shown as stored: a custom grid and caps", () => {
@@ -106,7 +106,7 @@ test("stored settings are shown as stored: a custom grid and caps", () => {
   })
   expect(section(html, "base Last-N blocks", "main Last-N blocks")).toContain("2 lanes per Set")
   expect(section(html, 'aria-label="Best lanes a parent passes on"', "</select>")).toContain('<option value="4" selected="">4</option>')
-  // The per-configuration cap was raised from its default of 1 to 2; the others keep their defaults.
+  // The per-configuration cap was switched on (default: no limit) and set to 2; the others keep their defaults.
   expect(section(html, 'aria-label="Live positions per configuration"', "</select>")).toContain('<option value="2" selected="">2</option>')
   expect(section(html, 'aria-label="Live positions per symbol"', "</select>")).toContain('<option value="0" selected="">No limit (default)</option>')
 })
