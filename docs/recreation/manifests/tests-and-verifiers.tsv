@@ -14,6 +14,7 @@ operator-tool	__tests__/fixtures/legacy-technical-indicators.ts
 operator-tool	__tests__/support/esm-jest-transform.cjs
 operator-tool	__tests__/support/per-file-redis-reset.ts
 operator-tool	__tests__/support/per-worker-redis.cjs
+operator-tool	__tests__/support/scrub-ambient-live-env.cjs
 operator-tool	components/test-dashboard.tsx
 operator-tool	components/test-live-orders.tsx
 operator-tool	scripts/autotest-drift.mjs
@@ -53,10 +54,13 @@ performance	scripts/test-direct-trade-dev-soak.mjs
 performance	scripts/verify-prod-soak.mjs
 regression	scripts/regression/auto-pf-catalog-replay.ts
 regression	scripts/regression/direct-trade-cycle-serialization.test.mjs
+regression	scripts/regression/fetch-bingx-klines.mjs
 regression	scripts/regression/last-n-stage-market-replay.ts
 regression	scripts/regression/live-stage-simulated-protection.test.ts
 regression	scripts/regression/price-distance-grid-replay.ts
 regression	scripts/regression/replay-market-input.ts
+regression	scripts/regression/summarize-last-n-lane-configs.mjs
+regression	scripts/regression/summarize-last-n-lane-types.mjs
 regression	scripts/regression/trailing-walkforward.ts
 unit	__tests__/unit/active-outbreak-indication.test.ts
 unit	__tests__/unit/active-outbreak-strategy-protection.test.ts
@@ -149,6 +153,7 @@ unit	__tests__/unit/connection-volume-guard.test.ts
 unit	__tests__/unit/connector-log-retention.test.ts
 unit	__tests__/unit/control-order-capacity.test.ts
 unit	__tests__/unit/cooperative-task-timeout.test.ts
+unit	__tests__/unit/cost-basis-single-source.test.ts
 unit	__tests__/unit/create-checkpoint-script.test.ts
 unit	__tests__/unit/created-indication-counts.test.ts
 unit	__tests__/unit/cron-generate-indications-eligibility.test.ts
@@ -267,6 +272,7 @@ unit	__tests__/unit/historic-test-service.test.ts
 unit	__tests__/unit/historic-test-settings.test.ts
 unit	__tests__/unit/historic-test-stats-surface.test.ts
 unit	__tests__/unit/independent-stage-last-n.test.ts
+unit	__tests__/unit/indication-aggregate-coalescing.test.ts
 unit	__tests__/unit/indication-configuration-counts.test.ts
 unit	__tests__/unit/indication-connection-selection.test.ts
 unit	__tests__/unit/indication-lane-identity.test.ts
@@ -277,6 +283,13 @@ unit	__tests__/unit/indication-window-bound.test.ts
 unit	__tests__/unit/inline-local-redis.test.ts
 unit	__tests__/unit/instaforex-base-connection.test.ts
 unit	__tests__/unit/install-deployment-contract.test.ts
+unit	__tests__/unit/lane-closed-counts.test.ts
+unit	__tests__/unit/last-n-caps-wiring.test.ts
+unit	__tests__/unit/last-n-default-grid-modes.test.ts
+unit	__tests__/unit/last-n-grouped-own-close-reads.test.ts
+unit	__tests__/unit/last-n-lane-configs.test.ts
+unit	__tests__/unit/last-n-lane-expansion-reference.test.ts
+unit	__tests__/unit/last-n-settings-editor.test.ts
 unit	__tests__/unit/leverage-tier-retry.test.ts
 unit	__tests__/unit/leverage-units-and-liquidation-floor.test.ts
 unit	__tests__/unit/lifecycle-count-integrity.test.ts
@@ -292,7 +305,9 @@ unit	__tests__/unit/live-entry-protection-admission.test.ts
 unit	__tests__/unit/live-entry-readiness.test.ts
 unit	__tests__/unit/live-execution-honours-entry-protection-halt.test.ts
 unit	__tests__/unit/live-execution-summary.test.ts
+unit	__tests__/unit/live-exposure-caps.test.ts
 unit	__tests__/unit/live-family-statistics.test.ts
+unit	__tests__/unit/live-lane-volume-stacking.test.ts
 unit	__tests__/unit/live-ledger-read-errors.test.ts
 unit	__tests__/unit/live-order-coordination.test.ts
 unit	__tests__/unit/live-order-metrics-snapshot.test.ts
@@ -612,6 +627,7 @@ unit	__tests__/unit/trend-indication.test.ts
 unit	__tests__/unit/trend-reversal.test.ts
 unit	__tests__/unit/trend-wiring.test.ts
 unit	__tests__/unit/truthful-dispatch-reasons.test.ts
+unit	__tests__/unit/ttl-single-flight-stats-routes.test.ts
 unit	__tests__/unit/type-measurement-rolling.test.ts
 unit	__tests__/unit/ui-browser-review.test.ts
 unit	__tests__/unit/unplaced-rows-not-exposure.test.ts

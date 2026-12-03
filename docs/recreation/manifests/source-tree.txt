@@ -68,6 +68,7 @@ __tests__/integration/progression-api.test.ts
 __tests__/support/esm-jest-transform.cjs
 __tests__/support/per-file-redis-reset.ts
 __tests__/support/per-worker-redis.cjs
+__tests__/support/scrub-ambient-live-env.cjs
 __tests__/unit/active-outbreak-indication.test.ts
 __tests__/unit/active-outbreak-strategy-protection.test.ts
 __tests__/unit/admin-auth.test.ts
@@ -159,6 +160,7 @@ __tests__/unit/connection-volume-guard.test.ts
 __tests__/unit/connector-log-retention.test.ts
 __tests__/unit/control-order-capacity.test.ts
 __tests__/unit/cooperative-task-timeout.test.ts
+__tests__/unit/cost-basis-single-source.test.ts
 __tests__/unit/create-checkpoint-script.test.ts
 __tests__/unit/created-indication-counts.test.ts
 __tests__/unit/cron-generate-indications-eligibility.test.ts
@@ -277,6 +279,7 @@ __tests__/unit/historic-test-service.test.ts
 __tests__/unit/historic-test-settings.test.ts
 __tests__/unit/historic-test-stats-surface.test.ts
 __tests__/unit/independent-stage-last-n.test.ts
+__tests__/unit/indication-aggregate-coalescing.test.ts
 __tests__/unit/indication-configuration-counts.test.ts
 __tests__/unit/indication-connection-selection.test.ts
 __tests__/unit/indication-lane-identity.test.ts
@@ -287,6 +290,13 @@ __tests__/unit/indication-window-bound.test.ts
 __tests__/unit/inline-local-redis.test.ts
 __tests__/unit/instaforex-base-connection.test.ts
 __tests__/unit/install-deployment-contract.test.ts
+__tests__/unit/lane-closed-counts.test.ts
+__tests__/unit/last-n-caps-wiring.test.ts
+__tests__/unit/last-n-default-grid-modes.test.ts
+__tests__/unit/last-n-grouped-own-close-reads.test.ts
+__tests__/unit/last-n-lane-configs.test.ts
+__tests__/unit/last-n-lane-expansion-reference.test.ts
+__tests__/unit/last-n-settings-editor.test.ts
 __tests__/unit/leverage-tier-retry.test.ts
 __tests__/unit/leverage-units-and-liquidation-floor.test.ts
 __tests__/unit/lifecycle-count-integrity.test.ts
@@ -302,7 +312,9 @@ __tests__/unit/live-entry-protection-admission.test.ts
 __tests__/unit/live-entry-readiness.test.ts
 __tests__/unit/live-execution-honours-entry-protection-halt.test.ts
 __tests__/unit/live-execution-summary.test.ts
+__tests__/unit/live-exposure-caps.test.ts
 __tests__/unit/live-family-statistics.test.ts
+__tests__/unit/live-lane-volume-stacking.test.ts
 __tests__/unit/live-ledger-read-errors.test.ts
 __tests__/unit/live-order-coordination.test.ts
 __tests__/unit/live-order-metrics-snapshot.test.ts
@@ -622,6 +634,7 @@ __tests__/unit/trend-indication.test.ts
 __tests__/unit/trend-reversal.test.ts
 __tests__/unit/trend-wiring.test.ts
 __tests__/unit/truthful-dispatch-reasons.test.ts
+__tests__/unit/ttl-single-flight-stats-routes.test.ts
 __tests__/unit/type-measurement-rolling.test.ts
 __tests__/unit/ui-browser-review.test.ts
 __tests__/unit/unplaced-rows-not-exposure.test.ts
@@ -1410,9 +1423,16 @@ docs/stress/trade-window-simulation.md
 docs/system-modules-map.md
 docs/verification/auto-pf-quality-20261127.md
 docs/verification/complete-dca-fixtures-20261114.md
+docs/verification/costs-calcs-sets-vs-cts-c-20261203.md
 docs/verification/disjoint-lastn-volume-20261111.md
 docs/verification/exact-last-n-stage-lineage-20261127.md
 docs/verification/last-n-lanes-3-days-20261127.md
+docs/verification/last-n-ongoing-lanes-20261203.md
+docs/verification/last-n-ongoing-lanes-20261203/pooled-A-B-C-D-child-cap.md
+docs/verification/last-n-ongoing-lanes-20261203/pooled-A-B-C-D-grids.md
+docs/verification/last-n-ongoing-lanes-20261203/pooled-A-C-D-short0.md
+docs/verification/last-n-ongoing-lanes-20261203/window-C-symbol-vs-config-wide.md
+docs/verification/last-n-ongoing-lanes-20261203/windows.json
 docs/verification/last-n-validation-7day-20261127.md
 docs/verification/max-auto-hold-time-20261127.md
 docs/verification/micro-distances-x02-20261112.md
@@ -1426,6 +1446,7 @@ docs/verification/strategy-stage-performance-20261126.md
 docs/verification/trailing-continuation-20261126.md
 docs/verification/trailing-walkforward-20261122.md
 docs/verification/ui-quickstart-indications-20261117.md
+docs/verification/x01-volume-factor-20261203.md
 docs/verification/x02-twelve-symbol-interrupted-recovery-20261112.md
 drizzle.config.ts
 eslint.config.mjs
@@ -1437,6 +1458,7 @@ hooks/use-real-time-prices.ts
 hooks/use-site-logger.ts
 hooks/use-trade-engine-status.ts
 hooks/use-websocket.ts
+instrumentation.node.ts
 instrumentation.ts
 jest.config.ts
 jest.global-setup.js
@@ -1709,6 +1731,8 @@ lib/init-app.ts
 lib/integration-test-suite.ts
 lib/interval-progression-manager.ts
 lib/kilo-database-client.ts
+lib/lane-closed-counts.ts
+lib/last-n-lane-configs.ts
 lib/leverage-policy.ts
 lib/liquidation-safe-leverage.ts
 lib/live-config-loss-policy.ts
@@ -1719,6 +1743,7 @@ lib/live-entry-protection-admission.ts
 lib/live-entry-readiness.ts
 lib/live-execution-rows.ts
 lib/live-execution-summary.ts
+lib/live-exposure-caps.ts
 lib/live-family-statistics.ts
 lib/live-order-coordination.ts
 lib/live-order-counter-keys.ts
@@ -1979,6 +2004,8 @@ lib/trade-execution-orchestrator.ts
 lib/trade-history.ts
 lib/trade-protection-contract.ts
 lib/trade-simulation/gate-explain.ts
+lib/trade-simulation/last-n-stage-score.test.ts
+lib/trade-simulation/last-n-stage-score.ts
 lib/trade-simulation/ledger.ts
 lib/trading-pair-keys.ts
 lib/trading-round-trip-cost.cjs
@@ -1987,6 +2014,7 @@ lib/trading.ts
 lib/trailing-activation.ts
 lib/trailing-settings.ts
 lib/trend-indication.ts
+lib/ttl-single-flight.ts
 lib/types-auto-optimal.ts
 lib/types-preset-coordination.ts
 lib/types.ts
@@ -2141,10 +2169,13 @@ scripts/redis-memory-governor.mjs
 scripts/redis-persistence-cleanup.mjs
 scripts/regression/auto-pf-catalog-replay.ts
 scripts/regression/direct-trade-cycle-serialization.test.mjs
+scripts/regression/fetch-bingx-klines.mjs
 scripts/regression/last-n-stage-market-replay.ts
 scripts/regression/live-stage-simulated-protection.test.ts
 scripts/regression/price-distance-grid-replay.ts
 scripts/regression/replay-market-input.ts
+scripts/regression/summarize-last-n-lane-configs.mjs
+scripts/regression/summarize-last-n-lane-types.mjs
 scripts/regression/trailing-walkforward.ts
 scripts/remove-stray-bun-lock.mjs
 scripts/render-trade-window-report.mjs
@@ -2189,6 +2220,7 @@ scripts/start-production.mjs
 scripts/start.sh
 scripts/stop.sh
 scripts/stress-bingx-public-32.mjs
+scripts/suppress-next-dev-memory-restart.cjs
 scripts/test-4-part.mjs
 scripts/test-direct-trade-block-comparison.cjs
 scripts/test-direct-trade-dev-soak.mjs

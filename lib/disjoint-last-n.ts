@@ -144,6 +144,9 @@ export const DEFAULT_STAGE_LAST_N_LONG = Object.freeze([10, 20, 30, 40, 50])
  *   legacy  the previous default: the full 400-lane grid on every stage
  *   off     no independent lanes: the single scalar lane per stage
  * Explicit operator grids are never changed by this.
+ *
+ * Default: `full` (operator, 3 December 2026: process everything, no limits). `lean` and `compact` are cheaper
+ * opt-ins; the study found them PF-neutral (docs/verification/last-n-ongoing-lanes-20261203.md).
  */
 export type DefaultLastNGridMode = "full" | "lean" | "compact" | "legacy" | "off"
 
@@ -154,9 +157,14 @@ export function resolveDefaultLastNGridMode(value: unknown = process.env.STRATEG
 
 /** Most qualified children one parent may pass to the next stage; 0 means no limit. */
 export const LAST_N_MAX_CHILDREN_LIMIT = 64
+/** Default per-parent child cap: none (0 = every qualified child passes). A cap is an explicit opt-in. */
+export const DEFAULT_LAST_N_MAX_CHILDREN = 0
 export function normalizeLastNMaxChildren(value: unknown = process.env.STRATEGY_LASTN_MAX_CHILDREN): number {
+  // Not set (undefined, null, empty) or not a number: the default, no limit. A negative number or 0 is no limit too.
+  if (value === undefined || value === null || String(value).trim() === "") return DEFAULT_LAST_N_MAX_CHILDREN
   const n = Number(value)
-  if (!Number.isFinite(n) || n <= 0) return 0
+  if (!Number.isFinite(n)) return DEFAULT_LAST_N_MAX_CHILDREN
+  if (n <= 0) return 0
   return Math.min(LAST_N_MAX_CHILDREN_LIMIT, Math.floor(n))
 }
 

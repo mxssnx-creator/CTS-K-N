@@ -10,16 +10,44 @@ const set = (setKey: string, direction: "long" | "short", indicationType: string
   ({ setKey, direction, indicationType, avgProfitFactor, ...extra })
 
 describe("live exposure caps", () => {
-  test("defaults are inside the 1-2 range", () => {
+  test("defaults (operator, 2026-12-03): no limit per symbol, direction or indication; one per exact configuration", () => {
+    expect(DEFAULT_LIVE_EXPOSURE_CAPS).toEqual({ perSymbol: 0, perDirection: 0, perIndication: 0, perConfig: 1 })
     for (const value of Object.values(DEFAULT_LIVE_EXPOSURE_CAPS)) {
-      expect(value).toBeGreaterThanOrEqual(1)
+      expect(value).toBeGreaterThanOrEqual(0)
       expect(value).toBeLessThanOrEqual(2)
     }
   })
 
-  test("settings are clamped into 1..2 and read from camel, snake and nested forms", () => {
+  test("by default every distinct configuration of a symbol takes its one position; nothing is deferred for symbol, direction or indication counts", () => {
+    const rows = [
+      set("A:trend:long:cfg:1", "long", "trend", 1.2),
+      set("A:trend:long:cfg:2", "long", "trend", 1.3),
+      set("A:trend:short:cfg:1", "short", "trend", 1.4),
+      set("A:move:long:cfg:1", "long", "move", 1.5),
+      set("A:auto:short:cfg:1", "short", "auto", 1.6),
+      set("A:trend:long:cfg:1#lastn-base:l10:s4p:m1p:a0", "long", "trend", 1.7),
+      set("A:trend:long:cfg:1#lastn-base:l20:s8p:m1p:a0", "long", "trend", 1.8),
+    ]
+    const { kept, deferred } = applyLiveExposureCaps(rows, DEFAULT_LIVE_EXPOSURE_CAPS)
+    // The two lanes of trend:long:cfg:1 share one base configuration with the plain Set: one position for it (the best evidence/PF, the lane).
+    expect(kept.map((s) => s.setKey).sort()).toEqual([
+      "A:auto:short:cfg:1", "A:move:long:cfg:1", "A:trend:long:cfg:1#lastn-base:l20:s8p:m1p:a0", "A:trend:long:cfg:2", "A:trend:short:cfg:1",
+    ])
+    expect(deferred.every((d) => d.reason === "config_cap")).toBe(true)
+    expect(deferred).toHaveLength(2)
+  })
+
+  test("a cap of 0 is no limit even among 200 distinct configurations", () => {
+    const rows = Array.from({ length: 200 }, (_, i) => set(`S:trend:long:cfg:${i}`, "long", "trend", 1 + i / 1000))
+    expect(applyLiveExposureCaps(rows, { perSymbol: 0, perDirection: 0, perIndication: 0, perConfig: 0 }).kept).toHaveLength(200)
+    expect(applyLiveExposureCaps(rows, DEFAULT_LIVE_EXPOSURE_CAPS).kept).toHaveLength(200)
+    expect(applyLiveExposureCaps(rows, { ...DEFAULT_LIVE_EXPOSURE_CAPS, perSymbol: 2 }).kept).toHaveLength(2)
+  })
+
+  test("settings are clamped into 0..2 (0 = no limit) and read from camel, snake and nested forms", () => {
     expect(normalizeLiveExposureCaps(undefined)).toEqual(DEFAULT_LIVE_EXPOSURE_CAPS)
-    expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: 0, liveMaxPositionsPerDirection: 9 })).toMatchObject({ perSymbol: 1, perDirection: 2 })
+    expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: 0, liveMaxPositionsPerDirection: 9 })).toMatchObject({ perSymbol: 0, perDirection: 2 })
+    expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: -3 })).toMatchObject({ perSymbol: DEFAULT_LIVE_EXPOSURE_CAPS.perSymbol })
     expect(normalizeLiveExposureCaps({ live_max_positions_per_config: "2", live_max_positions_per_indication: "abc" }))
       .toMatchObject({ perConfig: 2, perIndication: DEFAULT_LIVE_EXPOSURE_CAPS.perIndication })
     expect(normalizeLiveExposureCaps({ liveExposureCaps: { perSymbol: 1, perDirection: 1, perIndication: 1, perConfig: 1 } }))
@@ -115,7 +143,7 @@ describe("live exposure caps", () => {
       set("A:trend:short", "short", "trend", 1.7, { _hasLivePositions: true }),
       set("A:auto:long", "long", "auto", 2.5),
     ]
-    const { kept, deferred } = applyLiveExposureCaps(rows, DEFAULT_LIVE_EXPOSURE_CAPS)
+    const { kept, deferred } = applyLiveExposureCaps(rows, { ...DEFAULT_LIVE_EXPOSURE_CAPS, perSymbol: 2 })
     expect(kept.map((s) => s.setKey)).toEqual(["A:move:long", "A:trend:short"])
     expect(deferred).toEqual([{ set: rows[2], reason: "symbol_cap" }])
   })

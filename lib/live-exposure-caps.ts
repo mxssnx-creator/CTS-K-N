@@ -4,8 +4,14 @@
  * A ceiling on how many Sets may hold or take a fresh Live entry on one symbol,
  * counted four ways: per symbol, per symbol+direction, per symbol+direction+
  * indication and per base configuration (the Set key before its first "#", so
- * last-N lanes and variants of one configuration share it). Each cap is a whole
- * number from 1 to 2.
+ * last-N lanes and variants of one configuration share it). Each cap is 0 (no
+ * limit) or a whole number from 1 to 2.
+ *
+ * Default since 3 December 2026 (operator): the symbol, direction and indication
+ * counts run unrestricted (0) and the one limit is ONE active position for each
+ * exact symbol + direction + indication + type + configuration (perConfig 1; the
+ * base configuration key carries all of them) and, because a Set that already
+ * holds a position is never a fresh entry, one for each strategy Set.
  *
  * The cap only ever REMOVES fresh entries; it never adds exposure and never
  * touches a Set that already holds a position. Held Sets count first, so a
@@ -27,13 +33,14 @@ export interface LiveExposureCaps {
   perConfig: number
 }
 
-export const LIVE_EXPOSURE_CAP_RANGE = { min: 1, max: 2 } as const
+/** 0 = no limit. */
+export const LIVE_EXPOSURE_CAP_RANGE = { min: 0, max: 2 } as const
 
-/** Two Sets per symbol, at most two per direction and indication, one per configuration. */
+/** No limit per symbol, direction or indication; one active position per exact configuration. */
 export const DEFAULT_LIVE_EXPOSURE_CAPS: Readonly<LiveExposureCaps> = Object.freeze({
-  perSymbol: 2,
-  perDirection: 2,
-  perIndication: 2,
+  perSymbol: 0,
+  perDirection: 0,
+  perIndication: 0,
   perConfig: 1,
 })
 
@@ -65,10 +72,10 @@ export const LIVE_EXPOSURE_CAP_SETTING_KEYS: Readonly<Record<keyof LiveExposureC
   perConfig: "liveMaxPositionsPerConfig",
 })
 
-/** Clamp one stored cap into 1..2; anything that is not a number falls back to `fallback`. */
+/** Clamp one stored cap into 0..2 (0 = no limit); anything that is not a number, or is negative, falls back to `fallback`. */
 export function clampLiveExposureCap(value: unknown, fallback: number): number {
   const n = Number(value)
-  if (!Number.isFinite(n)) return fallback
+  if (!Number.isFinite(n) || n < 0) return fallback
   return Math.max(LIVE_EXPOSURE_CAP_RANGE.min, Math.min(LIVE_EXPOSURE_CAP_RANGE.max, Math.floor(n)))
 }
 
@@ -83,7 +90,7 @@ function pick(source: Record<string, unknown>, ...keys: string[]): unknown {
 /**
  * Read the caps from a settings document (camelCase, snake_case or a nested
  * `liveExposureCaps` object). Anything missing or out of range falls back to
- * the default or is clamped into 1..2.
+ * the default or is clamped into 0..2 (0 = no limit).
  */
 export function normalizeLiveExposureCaps(raw: unknown): LiveExposureCaps {
   const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
@@ -172,10 +179,11 @@ export function applyLiveExposureCaps<T extends CapCandidate>(
     const indicationKey = `${set.direction}|${String(set.indicationType || "").toLowerCase()}`
     const configKey = liveExposureConfigKey(set.setKey)
     let reason: LiveExposureCapReason | null = null
-    if (used.symbol >= caps.perSymbol) reason = "symbol_cap"
-    else if ((used.direction.get(set.direction) || 0) >= caps.perDirection) reason = "direction_cap"
-    else if ((used.indication.get(indicationKey) || 0) >= caps.perIndication) reason = "indication_cap"
-    else if ((used.config.get(configKey) || 0) >= caps.perConfig) reason = "config_cap"
+    // A cap of 0 is "no limit": that count never defers an entry.
+    if (caps.perSymbol > 0 && used.symbol >= caps.perSymbol) reason = "symbol_cap"
+    else if (caps.perDirection > 0 && (used.direction.get(set.direction) || 0) >= caps.perDirection) reason = "direction_cap"
+    else if (caps.perIndication > 0 && (used.indication.get(indicationKey) || 0) >= caps.perIndication) reason = "indication_cap"
+    else if (caps.perConfig > 0 && (used.config.get(configKey) || 0) >= caps.perConfig) reason = "config_cap"
     if (reason) {
       deferred.push({ set, reason })
       continue

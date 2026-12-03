@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 
 // Renders the real Strategy settings tab with the application's TSX loader, like the other rendering tests.
-function render(settings: Record<string, unknown>): string {
+function render(settings: Record<string, unknown>, extraEnv: Record<string, string> = {}): string {
   const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
     import React from 'react';
     import {renderToStaticMarkup} from 'react-dom/server';
@@ -14,7 +14,7 @@ function render(settings: Record<string, unknown>): string {
       React.createElement(pick(tabModule, 'StrategyTab'), {settings, handleSettingChange: () => {}}))));
   `], {
     cwd: process.cwd(), encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, EDITOR_SETTINGS: JSON.stringify(settings) },
+    env: { ...process.env, ...extraEnv, EDITOR_SETTINGS: JSON.stringify(settings) },
   })
   if (result.status !== 0) throw new Error(result.stderr || String(result.error))
   return result.stdout
@@ -28,11 +28,17 @@ const section = (html: string, from: string, to: string) => {
 }
 
 let empty: string
-beforeAll(() => { empty = render({}) }, 90_000)
+let leanGrid: string
+beforeAll(() => {
+  empty = render({})
+  leanGrid = render({}, { STRATEGY_LASTN_DEFAULT_GRID: "lean" })
+}, 90_000)
 
 test("empty settings show the lanes the engine actually runs, with their counts", () => {
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
+  // Default grid is full (400 lanes per Set, process all); lean (no Last block at Base: 40 lanes) is an opt-in.
   expect(base).toContain("400 lanes per Set")
+  expect(section(leanGrid, "base Last-N blocks", "main Last-N blocks")).toContain("40 lanes per Set")
   for (const stage of ["main", "real"] as const) {
     const next = stage === "main" ? "real Last-N blocks" : "live Last-N blocks"
     expect(section(empty, `${stage} Last-N blocks`, next)).toContain("50 lanes per parent lane")
@@ -57,7 +63,9 @@ test("Short and Last are edited as explicit window choices, and an omitted block
   expect(main).not.toContain("\\u2212")
 })
 
-test("the Base editor offers every Short and Last count on both conditions", () => {
+test("the Base editor offers every Short and Last count on both conditions (full default); the lean opt-in leaves Last out at Base", () => {
+  const leanBase = section(leanGrid, "base Last-N blocks", "main Last-N blocks")
+  expect(leanBase).not.toMatch(/aria-label="base Last 1 negative" checked=""/)
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
   for (const count of [12, 16, 20, 24]) {
     expect(base).toMatch(new RegExp(`aria-label="base Short ${count} positive" checked=""`))
@@ -84,7 +92,7 @@ test("the child limit and the Live exposure caps are editable with their default
   for (const label of ["per symbol", "per symbol and direction", "per symbol, direction and indication", "per configuration"]) {
     expect(caps).toContain(`aria-label="Live positions ${label}"`)
   }
-  expect(caps).toContain("2 (default)")
+  expect(caps).toContain("No limit (default)")
   expect(caps).toContain("1 (default)")
 })
 
@@ -100,5 +108,5 @@ test("stored settings are shown as stored: a custom grid and caps", () => {
   expect(section(html, 'aria-label="Best lanes a parent passes on"', "</select>")).toContain('<option value="4" selected="">4</option>')
   // The per-configuration cap was raised from its default of 1 to 2; the others keep their defaults.
   expect(section(html, 'aria-label="Live positions per configuration"', "</select>")).toContain('<option value="2" selected="">2</option>')
-  expect(section(html, 'aria-label="Live positions per symbol"', "</select>")).toContain('<option value="2" selected="">2 (default)</option>')
+  expect(section(html, 'aria-label="Live positions per symbol"', "</select>")).toContain('<option value="0" selected="">No limit (default)</option>')
 })

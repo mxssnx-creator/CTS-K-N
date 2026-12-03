@@ -316,7 +316,7 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
           </select>
         </label>
         <p className="mt-1 text-xs text-muted-foreground">
-          Each parent lane keeps its best children (highest PositionCost ratio) and drops the rest, so Sets and work stop multiplying at every stage.
+          Each parent lane keeps its best children (highest PositionCost ratio) and drops the rest, so Sets and work stop multiplying at every stage. The default is All qualified (no limit); a number is an opt-in cap.
         </p>
         <button type="button" className="mt-3 rounded-md border px-3 py-1 text-xs"
           onClick={() => { handleSettingChange("lastNBlocks", {}); setLastNError("") }}>
@@ -324,13 +324,13 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
         </button>
         {lastNError && <p className="text-sm text-destructive" role="alert">{lastNError}</p>}
       </CardContent></Card>
-      <Card><CardHeader><CardTitle>Live exposure caps</CardTitle><CardDescription>Most Sets that may hold or take a fresh Live entry. Sets that already hold a position are never removed; a cap only defers new entries, best evidence first.</CardDescription></CardHeader><CardContent className="space-y-2">
+      <Card><CardHeader><CardTitle>Live exposure caps</CardTitle><CardDescription>Most Sets that may hold or take a fresh Live entry (No limit = unrestricted). The default is no limit per symbol, direction and indication, and one active position for each exact symbol, direction, indication, type and configuration. Sets that already hold a position are never removed; a cap only defers new entries, best evidence first.</CardDescription></CardHeader><CardContent className="space-y-2">
         {LIVE_CAP_FIELDS.map(({ key, setting, label }) => (
           <label key={key} className="flex items-center justify-between text-sm">Positions {label}
             <select aria-label={`Live positions ${label}`} className="rounded-md border bg-background p-1"
               value={liveCaps[key]} onChange={event => handleSettingChange(setting, Number(event.target.value))}>
               {Array.from({ length: LIVE_EXPOSURE_CAP_RANGE.max - LIVE_EXPOSURE_CAP_RANGE.min + 1 }, (_, index) => LIVE_EXPOSURE_CAP_RANGE.min + index).map(value => (
-                <option key={value} value={value}>{value}{value === DEFAULT_LIVE_EXPOSURE_CAPS[key] ? " (default)" : ""}</option>
+                <option key={value} value={value}>{value === 0 ? "No limit" : value}{value === DEFAULT_LIVE_EXPOSURE_CAPS[key] ? " (default)" : ""}</option>
               ))}
             </select>
           </label>

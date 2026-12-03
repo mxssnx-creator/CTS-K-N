@@ -93,6 +93,54 @@ describe("scriptedLaneClosedCounts", () => {
     await redis.del(HASH)
   })
 
+  test("a sparse ledger (walk the fields) and a dense one (probe every lane) give the same answer, in (parent, lane) order", async () => {
+    if (!(await hasScripting())) return
+    const redis = await client()
+    const random = mulberry32(77)
+    const parents = [
+      "BTCUSDT:trend:long:cfg:a#lastn-base:l10:s4p:m1p:a0",
+      "BTCUSDT:trend:long:cfg:a#lastn-base:l10:s4p:m1p:a0", // duplicate parent: answered once per occurrence, like probing
+      "ETHUSDT:move:short:cfg:b",
+      "unrelated",
+    ]
+    const suffixes = Array.from({ length: 400 }, (_, index) => `#lastn-main:l${index % 50}:s${index}p:m${index % 7}n:a${index % 11}`)
+    suffixes.push(suffixes[3]) // duplicate suffix
+    const fields: Record<string, string> = {}
+    for (const parent of parents) for (const suffix of suffixes) if (random() < 0.01) fields[parent + suffix] = String(1 + Math.floor(random() * 50))
+    fields[`${parents[0]}#lastn-main:decoy`] = "9"
+    fields["BTCUSDT:trend:long:cfg:a#lastn-base:l10:s4p:m1p:a0#lastn-main:l1:s1p:m1n:a1"] = "5" // nested lane booked under its ancestors too
+    const run = async (padding: number) => {
+      await redis.del(HASH)
+      await redis.hset(HASH, { ...fields })
+      if (padding) await redis.hset(HASH, Object.fromEntries(Array.from({ length: padding }, (_, index) => [`pad-${index}`, "1"])))
+      const hits = await scriptedLaneClosedCounts(redis, HASH, parents, suffixes)
+      return hits && [...hits.entries()].map(([parent, lanes]) => [parent, lanes.map(l => `${l.lane}:${l.closes}`)])
+    }
+    const sparse = await run(0)               // ~30 fields against 4 x 401 probes: walks the fields
+    const dense = await run(parents.length * suffixes.length) // padded beyond the break-even: probes every lane
+    expect(sparse).not.toBeNull()
+    expect(sparse).toEqual(dense)
+    // (parent, lane) order inside every parent
+    for (const [, lanes] of sparse!) {
+      const order = (lanes as string[]).map(entry => Number(entry.split(":")[0]))
+      expect(order).toEqual([...order].sort((a, b) => a - b))
+    }
+    // The nested field is a lane of the nested parent only when that parent is asked about.
+    await redis.del(HASH)
+    await redis.hset(HASH, { "X#lastn-base:a#lastn-main:b": "5" })
+    expect((await scriptedLaneClosedCounts(redis, HASH, ["X#lastn-base:a"], ["#lastn-main:b", "#lastn-main:c", "#lastn-main:d", "#lastn-main:e", "#lastn-main:f"]))?.get(0)).toEqual([{ lane: 0, closes: 5 }])
+    expect((await scriptedLaneClosedCounts(redis, HASH, ["X", "Y", "Z"], ["#lastn-base:a#lastn-main:b", "#lastn-q:1", "#lastn-q:2", "#lastn-q:3", "#lastn-q:4", "#lastn-q:5", "#lastn-q:6", "#lastn-q:7", "#lastn-q:8"]))?.get(0)).toEqual([{ lane: 0, closes: 5 }])
+    await redis.del(HASH)
+  })
+
+  test("an empty ledger answers at once with no lanes", async () => {
+    if (!(await hasScripting())) return
+    const redis = await client()
+    await redis.del(HASH)
+    const hits = await scriptedLaneClosedCounts(redis, HASH, ["p", "q"], ["#lastn-a", "#lastn-b"])
+    expect(hits?.size).toBe(0)
+  })
+
   test("a count that is not a non-negative integer refuses the whole answer", async () => {
     if (!(await hasScripting())) return
     const redis = await client()

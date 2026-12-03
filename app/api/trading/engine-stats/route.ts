@@ -13,11 +13,14 @@ const READ_BATCH_SIZE = 250
 // Fallback only: the strategy Set counts of a connection whose progression hash has none yet (engine just
 // started). It finds the per-symbol `settings:strategies:{id}:{symbol}:{stage}:sets` hashes with a SCAN over the
 // whole keyspace, which at hundreds of thousands of keys is thousands of round trips. Polls share one scan and
-// reuse its result for a few seconds instead of repeating the walk on every request.
+// reuse its result for a few seconds instead of repeating the walk on every request; after that the previous counts
+// are served at once while one background walk refreshes them, so a poll never waits for the walk once it has run.
 const STRATEGY_SET_FALLBACK_TTL_MS = 10_000
+const STRATEGY_SET_FALLBACK_STALE_MS = 60_000
 const strategySetCountFallback = createTtlSingleFlight<{ base: number; main: number; real: number; live: number }>(
   STRATEGY_SET_FALLBACK_TTL_MS,
   32,
+  STRATEGY_SET_FALLBACK_STALE_MS,
 )
 
 async function readStrategySetCountFallback(redis: any, connectionId: string) {

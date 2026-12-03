@@ -610,12 +610,29 @@ export async function loadSignalIndicationSettings(): Promise<SignalIndicationSe
   return settings
 }
 
+// Both helpers run for every indication of every symbol on every cycle over a small, repeating vocabulary (source ids,
+// symbols), so the results are memoised in small bounded maps (cleared whole when full: no unbounded growth).
+const TEXT_MEMO_MAX = 4_096
+const safePartMemo = new Map<string, string>()
+const normalizeSymbolMemo = new Map<string, string>()
+
+function memoised(memo: Map<string, string>, value: string, compute: (text: string) => string): string {
+  if (!value) return compute("") // falsy input (empty, null, 0) behaves exactly as before
+  const key = typeof value === "string" ? value : String(value)
+  const hit = memo.get(key)
+  if (hit !== undefined) return hit
+  const result = compute(key)
+  if (memo.size >= TEXT_MEMO_MAX) memo.clear()
+  memo.set(key, result)
+  return result
+}
+
 function safePart(value: string): string {
-  return String(value || "unknown").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "unknown"
+  return memoised(safePartMemo, value, (text) => String(text || "unknown").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "unknown")
 }
 
 function normalizeSymbol(symbol: string): string {
-  return String(symbol || "unknown").toUpperCase().replace(/[^A-Z0-9]+/g, "")
+  return memoised(normalizeSymbolMemo, symbol, (text) => String(text || "unknown").toUpperCase().replace(/[^A-Z0-9]+/g, ""))
 }
 
 export function signalSourceLaneIdentity(

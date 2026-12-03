@@ -9,9 +9,11 @@ type StageStats = { count: number; winRate: number; drawdown: number; drawdownHo
 type StrategyStats = Record<"base" | "main" | "real" | "live", StageStats>
 
 // The documents live under `strategies:*`, so finding them walks the whole keyspace. Concurrent polls share one
-// walk and reuse its aggregate for a few seconds.
+// walk and reuse its aggregate for a few seconds; after that the previous aggregate is served at once while one
+// background walk refreshes it.
 const STRATEGY_STATS_TTL_MS = 15_000
-const strategyStatsCache = createTtlSingleFlight<StrategyStats>(STRATEGY_STATS_TTL_MS, 2)
+const STRATEGY_STATS_STALE_MS = 60_000
+const strategyStatsCache = createTtlSingleFlight<StrategyStats>(STRATEGY_STATS_TTL_MS, 2, STRATEGY_STATS_STALE_MS)
 
 async function computeStrategyStats(client: any): Promise<StrategyStats> {
   // Get strategies from Redis keys: strategies:{connectionId}:{symbol}

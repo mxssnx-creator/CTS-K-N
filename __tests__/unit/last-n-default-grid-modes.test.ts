@@ -1,4 +1,5 @@
 import {
+  DEFAULT_LAST_N_MAX_CHILDREN,
   LAST_N_MAX_CHILDREN_LIMIT,
   LAST_N_STAGES,
   ensureProcessingStageLastN,
@@ -12,12 +13,14 @@ import {
 import { laneConfigPolicies } from "@/lib/last-n-lane-configs"
 
 describe("default Last-N grid modes", () => {
-  test("the mode is read case-insensitively and unknown values mean the full grid", () => {
+  test("the mode is read case-insensitively and unset or unknown values mean the full grid (operator: process all)", () => {
     expect(resolveDefaultLastNGridMode("compact")).toBe("compact")
     expect(resolveDefaultLastNGridMode("Lean")).toBe("lean")
     expect(resolveDefaultLastNGridMode(" OFF ")).toBe("off")
-    expect(resolveDefaultLastNGridMode("full")).toBe("full")
+    expect(resolveDefaultLastNGridMode(" FULL ")).toBe("full")
+    expect(resolveDefaultLastNGridMode("legacy")).toBe("legacy")
     expect(resolveDefaultLastNGridMode(undefined)).toBe("full")
+    expect(resolveDefaultLastNGridMode("")).toBe("full")
     expect(resolveDefaultLastNGridMode("whatever")).toBe("full")
   })
 
@@ -93,8 +96,9 @@ describe("default Last-N grid modes", () => {
 })
 
 describe("Last-N child cap", () => {
-  test("zero, negative and invalid values mean no limit", () => {
-    for (const value of [0, -3, "abc", undefined, null, NaN]) expect(normalizeLastNMaxChildren(value)).toBe(0)
+  test("zero, negative, unset, empty and invalid values all mean no limit (the default)", () => {
+    for (const value of [0, -3, "0", "-1", "abc", undefined, null, NaN, "", "  "]) expect(normalizeLastNMaxChildren(value)).toBe(0)
+    expect(DEFAULT_LAST_N_MAX_CHILDREN).toBe(0)
   })
 
   test("whole numbers are kept and clamped to the limit", () => {

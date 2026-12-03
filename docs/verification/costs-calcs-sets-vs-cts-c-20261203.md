@@ -69,3 +69,79 @@ Left alone on purpose, and visible here so it is an explicit decision rather tha
 | Per-symbol, direction, indication, config ceilings on Live entries | not in this form | 2 / 2 / 2 / 1 by default; fresh entries only, held Sets never deferred (`lib/live-exposure-caps.ts`) | K-N specific, tested. |
 | Fan-out | one prefix per exact configuration evaluates 1,560 policies | 400 Base lanes, then 50 per parent (150 across a stage); optional per-parent child cap | K-N lane work is the cost driver, see the soak. |
 | Preset Set evaluator (`lib/preset-set-evaluator.ts`) | – | judges each symbol's last N and disables the whole Set on one weak symbol, but reads `preset_configuration_sets:active` and `preset_config_set:<id>`, which nothing writes (the preset Set routes write `preset_configuration_sets` and `preset_configuration_sets:<id>` through the `sql` shim), and it is started only by an API route | Not part of the stage pipeline, so its one-symbol veto is moot. The engine's real per-symbol and per-side windows are the stage lane rings; the config-wide scope was measured on those (replay report). |
+
+## 4. Volumes: stacking, ratios and the live factor
+
+What an order is, from the base up (`lib/volume-calculator.ts`, `lib/live-exposure-caps.ts`):
+
+1. **Base order = the venue minimum.** With Minimum Volume Enforcement on (default) a live order is the smallest executable
+   quantity of the pair.
+2. **Operator factor.** A channel/Signal factor up to 1 (the default 0.1 included) leaves the order exactly the minimum.
+   Above 1 it multiplies the minimum, inside the ordinary ceiling of 10 x. The PositionCost budget alone could not do
+   this: on a small wallet it is below the venue floor for every factor in [0.1, 10], so the factor never reached the
+   venue (this was the "X01 still set minimal" finding).
+3. **Variant ratio.** Block/DCA legs keep their ratio to the base (variant multiplier). When the base is the venue
+   minimum, the scaled floor (factor x variant) is capped at 10 x the minimum; a variant that asks for more may reach
+   its own execution ceiling (`VARIANT_EXECUTION_NOTIONAL_CEILING`) but, being an adjustment of its parent, is not a
+   second position.
+4. **Stacking.** Lanes do not add volume: a lane is a Set, a Set is at most one fresh live entry, and lanes of one base
+   configuration (the Set key before its first `#`, which already carries symbol, type, direction and configuration)
+   share ONE position. Operator rule of 3 December 2026, replacing the earlier "2 per symbol" ceiling: **no limit per
+   symbol, per direction or per indication; one active position for each exact symbol + direction + indication + type +
+   configuration, and one for each strategy Set** (`DEFAULT_LIVE_EXPOSURE_CAPS` = 0 / 0 / 0 / 1, where 0 is "no
+   limit"; every cap stays editable, 0..2). Held Sets are never deferred; Block and DCA rows adjust their parent and are
+   not positions of their own.
+
+Bound per symbol = (distinct configurations that qualify) x (one order <= 10 x minimum), independent of the lane
+count (400 Base lanes before, 40 now; 50 per parent downstream). At the default factor that is one **minimum order per
+configuration**. That is more exposure per symbol than the former 2-Set ceiling (about 35 Set keys per symbol in the
+soaks), by the operator's choice, so the total scales with qualified configurations x symbols; the only other
+ceilings are the account-level ones (position-budget guard, balance, venue limits).
+`__tests__/unit/live-lane-volume-stacking.test.ts` runs 60 lane Sets of one symbol through the caps and the calculator
+for factors 0.1, 0.5, 1, 2, 5 and 10: one kept Set per distinct configuration (fewer than the lanes), order exactly the
+minimum up to a factor of 1, factor x minimum above it, never above 10 x, and the order is the same with 1, 10 or 400
+lanes. `live-exposure-caps.test.ts` covers 200 distinct configurations with no deferral.
+
+Default: the factor default is 0.1 (`MIN_VOLUME_FACTOR`), which is below 1, so no raise was needed and none was made. An
+agent never raises the stored factor; the operator's own setting is the only way up, and a stored factor of 10 means
+10 x minimum orders (per configuration). Check the stored X01 value (volume endpoint) before any deploy.
+
+## 5. Left to the operator
+
+| Decision | Position now | Why it is open |
+| --- | --- | --- |
+| Cost 0.11 % (CTS-C) or 0.15 % (K-N) | 0.15 % kept | Operator choice of October 2026; the replay tape loses under either (section 1). |
+| Order-target ratio (1.10 maps to a 0.20 % gross target, nets +0.05 % = ratio 1.05) | unchanged | Moves every live target by 0.05 percentage points. |
+| Prehistoric depth: K-N cap 72 h, CTS-C 7 days | unchanged | Memory against evidence depth; needs a soak at 7 days. |
+| `PREHISTORIC_CONFIG_LIMIT` 32 | unchanged | Same trade-off. |
+| Live take-profit derivation ratio 1.05 | unchanged | Linked to the order-target ratio above. |
+| Stored X01 volume factor | not touched | Operator setting; verify before deploy. |
+| X02 demo preflight | waiting | Needs a new key through the secure form. |
+
+## 6. X01 live: what was checked here, what is left for the managed channel
+
+This session placed **no order** on any exchange and holds no managed access: X01/Mainnet and every Bybit connection are
+read-only for an agent session, X02 was not tested (it still waits for a new key through the secure form), and a mainnet
+deploy is only a merged, green `main` through the managed channel. Everything below is therefore code, test and
+paper-soak evidence, not exchange evidence.
+
+Checked here (all in the jest suite and the offline paper soaks):
+
+- Size: the live order is the venue minimum for any factor up to 1 (default 0.1); above 1 it is factor x minimum, never
+  more than 10 x (`minimum-volume-enforcement`, `live-lane-volume-stacking`, `live-volume-vst-floor`,
+  `volume-calculator-variants`, `pos-count-volume-ratio`). Lanes never add volume: one position per base configuration.
+- The stored factor cannot be reset to the minimum by an incidental write (`connection-volume-guard`); only the volume
+  endpoint lowers it, and an agent never raises it.
+- Stacking: no limit per symbol, direction or indication, one active position per exact symbol + direction + indication
+  + type + configuration, held Sets never deferred (`live-exposure-caps`).
+- Statistics and stages: the stats routes, ledger counts and lane lookups agree between stages (`lane-closed-counts` on a
+  real Redis, `stats` and `live-position-*` suites, 0 audit issues and 0 consistency issues in every soak).
+
+To do on the managed channel before and after a deploy (the operator, or an agent with the managed channel):
+
+1. Read the stored X01 `live_volume_factor` first. A stored 10 means 10 x minimum orders per configuration.
+2. Watch, per symbol, the number of open Sets against the number of distinct configurations (it must not exceed it), the
+   rejected-order reasons (minimum quantity 101400), TP/SL presence on every open position, partial fills against the
+   venue position size, and the exchange-versus-ledger reconcile after closes.
+3. With no per-symbol limit, total exposure is (qualified configurations) x (symbols) x (minimum order x factor): size the
+   account and the position-budget guard for that before enabling more symbols.

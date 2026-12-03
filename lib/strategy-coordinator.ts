@@ -335,6 +335,19 @@ function projectRuntimeStageRows(sets: readonly StrategySet[]): RuntimeStageSnap
     }))
 }
 
+// Configuration identities repeat on every cycle (hundreds of thousands of Set-key builds per minute with Last-N lanes),
+// so their URI-encoded form is memoised in a bounded map (cleared whole when full).
+const ENCODED_IDENTITY_MEMO_MAX = 8_192
+const encodedIdentityMemo = new Map<string, string>()
+function encodedConfigurationIdentity(identity: string): string {
+  const hit = encodedIdentityMemo.get(identity)
+  if (hit !== undefined) return hit
+  const encoded = encodeURIComponent(identity)
+  if (encodedIdentityMemo.size >= ENCODED_IDENTITY_MEMO_MAX) encodedIdentityMemo.clear()
+  encodedIdentityMemo.set(identity, encoded)
+  return encoded
+}
+
 // A 280 ms Direct-Trade tick must leave time for control, health and recovery
 // requests even when a single set is expensive to materialise. This is a
 // scheduling quantum, not a cap: every candidate is still evaluated. A
@@ -5091,6 +5104,8 @@ export class StrategyCoordinator {
     // type × direction collapsed thousands of valid default/Common tuples into
     // one Base row and made the per-config open-position limit appear global.
     const setMap = new Map<string, { indicationType: string; strategyRange: string; direction: "long" | "short"; indications: any[] }>()
+    // One stamp for every Set of this call (a Date + ISO string per Set was a top line of the strategy pass profile).
+    const baseCreatedAt = new Date().toISOString()
 
     const independentBase = Boolean(this._coordinationSettings.lastNLaneChoices?.base.length)
     const blockRevision = this._coordinationSettings.lastNLaneChoices ? []
@@ -5123,11 +5138,13 @@ export class StrategyCoordinator {
       // already contains it, keeping legacy direct indications unambiguous.
       const key =
         `${symbol}:${indicationType}:${direction}:cfg:` +
-        encodeURIComponent(configurationIdentity || "default") + rangeSuffix + blockSuffix
-      if (!setMap.has(key)) {
-        setMap.set(key, { indicationType, strategyRange, direction, indications: [] })
+        encodedConfigurationIdentity(configurationIdentity || "default") + rangeSuffix + blockSuffix
+      let group = setMap.get(key)
+      if (!group) {
+        group = { indicationType, strategyRange, direction, indications: [] }
+        setMap.set(key, group)
       }
-      setMap.get(key)!.indications.push(ind)
+      group.indications.push(ind)
       groupedIndications++
       if (groupedIndications % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0) {
         await yieldStrategyScheduler(false, shouldContinue)
@@ -5479,12 +5496,14 @@ export class StrategyCoordinator {
         // Without sufficient history we leave it 0 (= "no DDT signal yet",
         // gate stays open — bootstrap path), matching the PF-blend bootstrap.
         const avgDDT = blendActive ? posStats!.avgDDT : 0
-        const signalRisk = group.indicationType === "signal"
-          ? [...group.indications]
-              .reverse()
-              .map((indication) => normalizeSignalRisk(indication?.metadata?.signal))
-              .find((risk): risk is SignalRisk => Boolean(risk))
-          : undefined
+        // Newest indication that carries a usable Signal risk. Walk from the end and stop at the first hit
+        // (the former copy + reverse + map normalised every indication of the group before looking at one).
+        let signalRisk: SignalRisk | undefined
+        if (group.indicationType === "signal") {
+          for (let index = group.indications.length - 1; index >= 0 && !signalRisk; index--) {
+            signalRisk = normalizeSignalRisk(group.indications[index]?.metadata?.signal)
+          }
+        }
         const representativeSpecialPlan = group.indicationType === "special"
           ? entries.reduce(
               (best, entry) => entry.profitFactor > best.profitFactor ? entry : best,
@@ -5511,7 +5530,7 @@ export class StrategyCoordinator {
           avgDrawdownTime: avgDDT,
           entryCount: entries.length,
           entries,
-          createdAt: new Date().toISOString(),
+          createdAt: baseCreatedAt,
           ...(signalRisk && { signalRisk }),
           ...(effectiveVariant && {
             trailingProfile: {
