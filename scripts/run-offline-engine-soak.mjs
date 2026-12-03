@@ -72,6 +72,8 @@ const port = Number(process.env.OFFLINE_PORT || 3132)
 const baseUrl = `http://127.0.0.1:${port}`
 const distDir = process.env.NEXT_DIST_DIR || ".next-offline"
 const normalOff = process.env.OFFLINE_NORMAL === "off"
+// OFFLINE_TRAILING=off with OFFLINE_NORMAL=off is the "Axis only" profile: no standalone Normal or Trailing entries.
+const trailingOff = process.env.OFFLINE_TRAILING === "off"
 const durationMs = Number(process.env.OFFLINE_DURATION_MS || 600_000)
 const heapMb = Number(process.env.OFFLINE_NODE_HEAP_MB || 8192)
 const cycleDiagnosticMs = Math.max(5_000, Number(process.env.OFFLINE_CYCLE_DIAGNOSTIC_MS || 5_000) || 5_000)
@@ -382,7 +384,7 @@ try {
       FORCE_LIVE: "0", ALLOW_LIVE_ORDER_PLACEMENT: "0", BINGX_API_KEY: "", BINGX_API_SECRET: "",
       SOAK_CONNECTION_ID: connectionId, START_SIMULATED_ENGINE: "1",
       SYMBOL_COUNT: String(SYMBOLS.length), SOAK_SYMBOLS: SYMBOLS.join(","),
-      SOAK_QUICKSTART_EXTRA: JSON.stringify(normalOff ? { normalEnabled: false } : {}),
+      SOAK_QUICKSTART_EXTRA: JSON.stringify({ ...(normalOff ? { normalEnabled: false } : {}), ...(trailingOff ? { trailingEnabled: false } : {}) }),
       SOAK_DURATION_MS: String(durationMs), SOAK_PRODUCTIVE_COMPLETION_GRACE_MS: "300000",
       RUNTIME_MODE: "production", CTS_NODE_HEAP_MB: String(heapMb),
       SOAK_RSS_GROWTH_LIMIT_KB: String(3 * 1024 * 1024), SOAK_DB_GROWTH_LIMIT: String(1_200 * SYMBOLS.length),

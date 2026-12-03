@@ -431,6 +431,7 @@ OFFLINE_SERVER_LOGS	test-or-operator-tool	no	no	1	scripts/run-offline-engine-soa
 OFFLINE_SYMBOL_COUNT	test-or-operator-tool	no	no	2	scripts/run-offline-50-engine-soak.mjs,scripts/run-offline-engine-soak.mjs
 OFFLINE_SYMBOLS	test-or-operator-tool	no	no	1	scripts/run-offline-engine-soak.mjs
 OFFLINE_SYNTHETIC_VOLATILITY	test-or-operator-tool	no	no	1	scripts/run-offline-engine-soak.mjs
+OFFLINE_TRAILING	test-or-operator-tool	no	no	1	scripts/run-offline-engine-soak.mjs
 ORANGEX_API_KEY	test-or-operator-tool	yes	yes	1	.env.example
 ORANGEX_API_SECRET	test-or-operator-tool	yes	yes	1	.env.example
 ORPHAN_PROGRESS_SECOND_CONFIRM_MS	application-runtime	no	no	1	lib/startup-coordinator.ts
