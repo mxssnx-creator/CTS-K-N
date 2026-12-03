@@ -224,7 +224,12 @@ export class IndicationConfigManager {
     const client = getRedisClient()
 
     const key = this.getResultsKey(await this.resolveResultsConfigId(configId))
-    const entries = results.map(
+    // The list keeps only the newest MAX_RESULTS entries (LPUSH then LTRIM), so only the last MAX_RESULTS of a
+    // batch can ever remain. Sending more cannot change the stored list, but a long prehistoric range produces
+    // batches of hundreds of thousands of rows, and each one became a call argument ("Maximum call stack size
+    // exceeded"), so whole geometry groups of indications were lost.
+    const kept = results.length > MAX_RESULTS ? results.slice(results.length - MAX_RESULTS) : results
+    const entries = kept.map(
       (r) => `${r.timestamp}|${r.symbol}|${r.value}|${r.signal}`,
     )
     if (dedupeScope) {
@@ -240,14 +245,15 @@ export class IndicationConfigManager {
         MAX_RESULTS,
         90_000,
       )
-      return acceptedIndexes.length
+      // The whole batch is accepted or already complete; report it in the caller's units.
+      return acceptedIndexes.length === 0 ? 0 : results.length
     }
 
     const pipeline = client.multi()
     pipeline.lpush(key, ...entries)
     pipeline.ltrim(key, 0, MAX_RESULTS - 1)
     await pipeline.exec()
-    return entries.length
+    return results.length
   }
 
   async getResults(configId: string, limit = 50): Promise<IndicationResult[]> {

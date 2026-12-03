@@ -93,6 +93,7 @@ import {
   getStrategySetClosedResultKeys,
   getStrategySetLedgerBatch,
   readMeasuredStrategySetOutcomes,
+  strategyOutcomeRecord,
   getStrategyLaneClosedCounts,
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
@@ -818,6 +819,8 @@ export interface StrategySet {
   /** Gross winning net returns / gross losing net returns, on measured closes. */
   rowRealizedProfitFactor?: number
   /** Explicit false retains an owned position for protection without authorizing new risk. */
+  /** Base only: measured closes of the type x direction bucket (newest first), the parent tape of a lane until the Set has closes of its own. */
+  lastNBootstrap?: string[]
   rowEntryQualified?: boolean
   lastNLane?: StageLastNLane
   
@@ -3452,6 +3455,19 @@ export class StrategyCoordinator {
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
     assertStrategyGenerationCurrent(shouldContinue)
+    // Cold start. A Base Set has no result ring of its own until one of its positions has closed, and only Sets
+    // that passed the gate open positions, so lanes judged on Set rings alone could never qualify on a fresh
+    // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
+    // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
+    // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
+    if (stage === "base") {
+      for (const { source } of parents) {
+        const key = source.setKey
+        if (!source.lastNBootstrap?.length) continue
+        if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
+        paperAll.set(key, source.lastNBootstrap)
+      }
+    }
     const requiredOf = new Map<BlockPolicy, number>(choices.map(policy => [policy, blockRequired(policy)]))
     // With Long taken from the Base lane, a parent evaluates only its own Base lane's Long count (and, for
     // "both", no Long). The lane set per Base Long count is built once.
@@ -5160,6 +5176,7 @@ export class StrategyCoordinator {
     // then attach + min-blend below. Fresh boots / new buckets return
     // {count:0, ...} which is treated as "no signal yet" → no blend.
     let posMap: Map<string, import("@/lib/pos-history").PosWindowStats> = new Map()
+    const bootstrapByBucket = new Map<string, string[]>()
     let prevPosMinCount = 5
     let prevPosWindow = 25
     try {
@@ -5227,7 +5244,7 @@ export class StrategyCoordinator {
       // over the SAME `prevPosWindow` sample (single cumulative window). The
       // blend still only activates once the bucket has at least
       // prevPosMinCount samples (checked below via .count).
-      if (!independentBase) posMap = await getPosWindowBatch(
+      posMap = await getPosWindowBatch(
         this.connectionId,
         symbol,
         pairs,
@@ -5479,8 +5496,28 @@ export class StrategyCoordinator {
         // rejects them. When the bucket has insufficient data we leave the
         // raw indication-derived PF untouched (= bootstrap path).
         const exactStats = exactPositionWindows.get(setKey)
-        const legacyStats = effectiveVariant?.exactPriceGap ? undefined : posMap.get(`${group.indicationType}|${group.direction}`)
+        // Independent (Last-N) Base judges lanes, not the bucket blend: the bucket window only seeds a lane's parent tape.
+        const bucketStats = effectiveVariant?.exactPriceGap ? undefined : posMap.get(`${group.indicationType}|${group.direction}`)
+        const legacyStats = independentBase ? undefined : bucketStats
         const posStats = selectBaseHistoryWindow(exactStats, legacyStats, prevPosMinCount)
+        let bootstrapRecords: string[] | undefined
+        if (bucketStats && bucketStats.positionCostRatioCount >= prevPosMinCount && (exactStats?.positionCostRatioCount ?? 0) < prevPosMinCount) {
+          const bucketKey = `${group.indicationType}|${group.direction}`
+          bootstrapRecords = bootstrapByBucket.get(bucketKey)
+          if (!bootstrapRecords) {
+            const records: string[] = []
+            const closes = Math.min(bucketStats.recentPnls.length, bucketStats.recentPnlPcts.length, bucketStats.recentPositionCostPcts.length)
+            for (let index = 0; index < closes; index++) {
+              const record = strategyOutcomeRecord({
+                pnl: bucketStats.recentPnls[index], pnlPct: bucketStats.recentPnlPcts[index],
+                positionCostPct: bucketStats.recentPositionCostPcts[index], drawdownMinutes: Number(bucketStats.avgDDT) || 0,
+              })
+              if (record !== null) records.push(record)
+            }
+            bootstrapRecords = records
+            bootstrapByBucket.set(bucketKey, records)
+          }
+        }
         const blendActive =
           !!posStats &&
           posStats.positionCostRatioCount >= prevPosMinCount
@@ -5554,6 +5591,7 @@ export class StrategyCoordinator {
             },
           }),
           ...(specialTrailingProfile && { trailingProfile: specialTrailingProfile }),
+          ...(bootstrapRecords && bootstrapRecords.length > 0 && { lastNBootstrap: bootstrapRecords }),
           // Attach prev-pos snapshot so Main/Real propagation paths can
           // reach it without re-fetching. Always carry the field even
           // when count==0 — keeps downstream null-checking simple.
