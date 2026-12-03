@@ -1,5 +1,13 @@
 import { getRedisClient, initRedis } from "@/lib/redis-db"
-import { ensureProcessingStageLastN, stageBlockPolicies, stageLastNAncestors, stageLastNChoices } from "@/lib/disjoint-last-n"
+import {
+  ensureProcessingStageLastN,
+  lanePoliciesForParent,
+  stageBlockPolicies,
+  stageLastNAncestors,
+  stageLastNBaseLong,
+  stageLastNChoices,
+  stageLongMode,
+} from "@/lib/disjoint-last-n"
 import { prepareStageLastNTape, selectStageLastNWindow, stageLastNLaneKey } from "@/lib/stage-last-n-lineage"
 import { derivePosWindowStats, getStrategySetLedgerBatch, recordStrategySetCloseOutcome, strategyOutcomeRecord } from "@/lib/pos-history"
 import { StrategyCoordinator } from "@/lib/strategy-coordinator"
@@ -15,25 +23,120 @@ const tape = (moves: number[]) => prepareStageLastNTape(moves.map(move => strate
 afterAll(async () => { await getRedisClient().close?.() })
 
 test("empty and scalar settings process every stage, while an explicit grid stays exact", () => {
-  const filled = ensureProcessingStageLastN({})
-  for (const stage of ["base", "main", "real", "live"] as const) {
+  const filled = ensureProcessingStageLastN({}, 4, "full")
+  // Base (the processing lanes): every Long x Short count and both conditions; Last none, or 1-4 on negative results only.
+  const base = stageLastNChoices(filled, "base")
+  expect(base).toHaveLength(200)
+  expect([...new Set(base.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([12, 16, 20, 24])
+  expect([...new Set(base.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4])
+  expect(new Set(base.filter(choice => choice.minimal > 0).map(choice => choice.minimalPolarity))).toEqual(new Set(["negative"]))
+  expect(new Set(base.map(choice => choice.shortPolarity))).toEqual(new Set(["positive", "negative"]))
+  // Ongoing stages (Main, Real, Exec/Live): the same grid at every one of them, and the stage-wide list
+  // holds each Base Long once plus "no Long". A parent only evaluates its own Long and "no Long".
+  for (const stage of ["main", "real", "live"] as const) {
     const choices = stageLastNChoices(filled, stage)
-    expect(choices).toHaveLength(400)
-    expect([...new Set(choices.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([12, 16, 20, 24])
-    expect([...new Set(choices.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5])
-    expect(new Set(choices.map(choice => choice.minimalPolarity))).toEqual(new Set(["positive", "negative"]))
-    expect(new Set(choices.map(choice => choice.shortPolarity))).toEqual(new Set(["positive", "negative"]))
+    expect(choices).toHaveLength(150)
+    expect(stageLongMode(filled, stage)).toBe("both")
+    expect([...new Set(choices.map(choice => choice.long))].sort((a, b) => a - b)).toEqual([0, 10, 20, 30, 40, 50])
+    expect([...new Set(choices.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([4, 8, 12])
+    expect([...new Set(choices.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4])
+    // Short 4 and 8 on both conditions, 12 on positive results only.
+    const shorts = new Set(choices.map(choice => `${choice.short}${choice.shortPolarity[0]}`))
+    expect(shorts).toEqual(new Set(["4p", "4n", "8p", "8n", "12p"]))
+    // Last: none, or 1-4 on negative results only.
+    const lasts = new Set(choices.map(choice => choice.minimal === 0 ? "0" : `${choice.minimal}${choice.minimalPolarity[0]}`))
+    expect(lasts).toEqual(new Set(["0", "1n", "2n", "3n", "4n"]))
+    for (const baseLong of [10, 20, 30, 40, 50]) {
+      const lanes = lanePoliciesForParent(choices, stageLongMode(filled, stage), baseLong)
+      expect(lanes).toHaveLength(50)
+      expect(new Set(lanes.map(choice => choice.long))).toEqual(new Set([baseLong, 0]))
+    }
   }
-  const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }))
-  expect(stageLastNChoices(scalar, "base")).toHaveLength(400)
-  expect(stageLastNChoices(scalar, "live")).toHaveLength(400)
+  const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }), 4, "full")
+  expect(stageLastNChoices(scalar, "base")).toHaveLength(200)
+  expect(stageLastNChoices(scalar, "live")).toHaveLength(150)
   const explicit = stageBlockPolicies({ base: { ...positive, grid: {
     long: [10, 20], short: [4, 8], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],
   } } })
-  const kept = ensureProcessingStageLastN(explicit)
+  const kept = ensureProcessingStageLastN(explicit, 4, "full")
   expect(stageLastNChoices(kept, "base")).toHaveLength(4)
   expect(stageLastNChoices(kept, "main")).toHaveLength(4)
   expect(kept.base?.grid?.minimalPolarity).toEqual(["positive"])
+})
+
+test("the default modes: compact Base, the previous full grid on every stage, and no lanes", () => {
+  const compact = ensureProcessingStageLastN({}, 4, "compact")
+  expect(stageLastNChoices(compact, "base")).toHaveLength(32)
+  expect(stageLastNChoices(compact, "main")).toHaveLength(2 * 5 * 5 + 5 * 5)
+  const legacy = ensureProcessingStageLastN({}, 4, "legacy")
+  for (const stage of ["base", "main", "real", "live"] as const) expect(stageLastNChoices(legacy, stage)).toHaveLength(400)
+  expect(ensureProcessingStageLastN({}, 4, "off")).toEqual({})
+})
+
+test("ongoing-stage options round-trip through settings storage and reject invalid values", () => {
+  const filled = ensureProcessingStageLastN({}, 4, "full")
+  // Saving and loading settings must not change a policy: the editor writes through stageBlockPolicies.
+  expect(stageBlockPolicies(JSON.parse(JSON.stringify(filled)))).toEqual(filled)
+  expect(stageBlockPolicies(JSON.stringify(filled))).toEqual(filled)
+  const main = filled.main!
+  expect(main.grid?.shortOptions).toHaveLength(5)
+  expect(main.grid?.minimalOptions).toHaveLength(5)
+  expect(main.grid?.short).toEqual([4, 8, 12])
+  expect(main.grid?.minimal).toEqual([0, 1, 2, 3, 4])
+  expect(main.grid?.shortPolarity).toEqual(["positive", "negative"])
+  expect(main.grid?.minimalPolarity).toEqual(["negative"])
+  const withMain = (grid: Record<string, unknown>) => ({ base: filled.base, main: { ...main, grid: { ...main.grid, ...grid } } })
+  expect(() => stageBlockPolicies(withMain({ shortOptions: [] }))).toThrow("Invalid Last-N Short options")
+  expect(() => stageBlockPolicies(withMain({ shortOptions: [{ count: 4, polarity: "up" }] }))).toThrow("Invalid Last-N Short options")
+  expect(() => stageBlockPolicies(withMain({ shortOptions: [{ count: 201, polarity: "positive" }] }))).toThrow("Invalid Last-N Short options")
+  expect(() => stageBlockPolicies(withMain({ minimalOptions: [{ count: 6, polarity: "negative" }] }))).toThrow("Invalid Last-N Last options")
+  expect(() => stageBlockPolicies(withMain({ minimalOptions: [{ count: -1, polarity: "negative" }] }))).toThrow("Invalid Last-N Last options")
+  // Duplicates collapse, and an omitted block has no condition.
+  const deduped = stageBlockPolicies(withMain({
+    shortOptions: [{ count: 4, polarity: "positive" }, { count: 4, polarity: "positive" }],
+    minimalOptions: [{ count: 0, polarity: "negative" }, { count: 2, polarity: "negative" }],
+  }))
+  expect(deduped.main?.grid?.shortOptions).toEqual([{ count: 4, polarity: "positive" }])
+  expect(deduped.main?.grid?.minimalOptions).toEqual([{ count: 0, polarity: "positive" }, { count: 2, polarity: "negative" }])
+})
+
+test("each lane path carries its Base Long, and a parent evaluates only its own Long or none", () => {
+  expect(stageLastNBaseLong("BTCUSDT:trend:long#lastn-base:l30:s12p:m2n:a4")).toBe(30)
+  expect(stageLastNBaseLong("BTCUSDT:trend:long#lastn-base:l30:s12p:m2n:a4#default#lastn-main:l0:s4n:m0p:a4")).toBe(30)
+  expect(stageLastNBaseLong("BTCUSDT:trend:long#lastn-base:l10:s12p:m2n:a4#axis:p0_l0#lastn-main:l10:s4p:m1n:a4#lastn-real:l0:s8n:m0p:a4")).toBe(10)
+  expect(stageLastNBaseLong("BTCUSDT:trend:long")).toBeNull()
+  expect(stageLastNBaseLong("BTCUSDT:trend:long#lastn-main:l10:s4p:m0p:a4")).toBeNull()
+
+  const choices = stageLastNChoices(ensureProcessingStageLastN({}, 4, "full"), "main")
+  expect(lanePoliciesForParent(choices, "both", 20).every(choice => choice.long === 20 || choice.long === 0)).toBe(true)
+  expect(lanePoliciesForParent(choices, "both", 20)).toHaveLength(50)
+  const inherit = stageLastNChoices(stageBlockPolicies({
+    base: { ...positive, grid: { long: [10, 20], short: [4], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] } },
+    main: { ...positive, longMode: "inherit", grid: { long: [10], short: [4], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] } },
+  }), "main")
+  expect(inherit.map(choice => choice.long).sort()).toEqual([10, 20])
+  expect(lanePoliciesForParent(inherit, "inherit", 20).map(choice => choice.long)).toEqual([20])
+  // Any other Long mode, or a parent without a Base lane, keeps every choice.
+  expect(lanePoliciesForParent(choices, "configured", 20)).toBe(choices)
+  expect(lanePoliciesForParent(choices, undefined, 20)).toBe(choices)
+  expect(lanePoliciesForParent(choices, "none", 20)).toBe(choices)
+  expect(lanePoliciesForParent(choices, "both", null)).toBe(choices)
+  // A Base Long that is no longer configured has no lanes (it only could have a "no Long" lane in "both" mode).
+  expect(lanePoliciesForParent(inherit, "inherit", 99)).toEqual([])
+})
+
+test("lane keys record the exact window sizes and conditions of the ongoing grid", () => {
+  const choices = lanePoliciesForParent(stageLastNChoices(ensureProcessingStageLastN({}, 4, "full"), "main"), "both", 20)
+  const keys = choices.map(choice => stageLastNLaneKey("BTCUSDT:trend:long#lastn-base:l20:s12p:m2n:a4", "main", choice))
+  expect(new Set(keys).size).toBe(50)
+  for (const key of keys) {
+    // Last windows are judged on negative results only; Short 12 on positive results only.
+    expect(key).not.toMatch(/:m[1-4]p:/)
+    expect(key).not.toMatch(/:s12n:/)
+    expect(key).toMatch(/#lastn-main:l(20|0):s(4|8|12)[pn]:m[0-4][pn]:a4$/)
+  }
+  expect(keys.some(key => key.endsWith("#lastn-main:l0:s4n:m0p:a4"))).toBe(true)
+  expect(keys.some(key => key.endsWith("#lastn-main:l20:s12p:m4n:a4"))).toBe(true)
 })
 
 test("normalizes the whole signed Cartesian grid and inherits each configured Base Long count", () => {
@@ -156,4 +259,77 @@ test("native progression creates a new child for every eligible policy at each s
   expect(reevaluated.sets.some(row => row.setKey === rejectedPath.setKey)).toBe(false)
   const sibling = live.sets.find(row => row.lastNLane?.parentSetKey !== rejectedPath.lastNLane?.parentSetKey)!
   expect(reevaluated.sets.some(row => row.setKey === sibling.setKey)).toBe(true)
+})
+
+async function runNativeFlow(id: string, extraSettings: Record<string, string>) {
+  await initRedis()
+  const coordinator = new StrategyCoordinator(id) as any
+  const symbol = "BTCUSDT"
+  const root = `${symbol}:direction:long:cfg:${encodeURIComponent("the-exact-configuration")}`
+  const indication = [{ setKey: "the-exact-configuration", type: "direction", direction: "long", confidence: 0.9, profitFactor: 2, validated: true }]
+  const policy = (long: number[]) => ({ ...positive, grid: {
+    long, short: [2], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],
+  } })
+  await getRedisClient().hset(`connection_settings:${id}`, {
+    lastNBlocks: JSON.stringify({ base: policy([4, 5, 80]), main: policy([4, 5]), real: policy([4, 5]), live: policy([4, 5]) }),
+    axisEnabled: "false", variantBlockEnabled: "false", variantDcaEnabled: "false", blockRowLiveEnabled: "false",
+    ...extraSettings,
+  })
+  jest.spyOn(coordinator, "isLiveTradingEnabledForConnection").mockResolvedValue(false)
+  jest.spyOn(coordinator, "getEnabledTrailingVariants").mockResolvedValue([])
+  const mainSpy = jest.spyOn(coordinator, "createMainSets")
+  const realSpy = jest.spyOn(coordinator, "evaluateRealSets")
+  const liveSpy = jest.spyOn(coordinator, "createLiveSets")
+  for (let i = 0; i < 14; i++) {
+    await recordStrategySetCloseOutcome(id, `prehistory-${i}`, [root], outcome(0.6 + i * 0.01))
+  }
+  const results = await coordinator.executeStrategyFlow(symbol, indication, false, coordinator.neutralPositionContext(), true)
+  type Stage = { sets: import("@/lib/strategy-coordinator").StrategySet[] }
+  return {
+    results,
+    main: await mainSpy.mock.results[0].value as Stage,
+    real: await realSpy.mock.results[0].value as Stage,
+    live: await liveSpy.mock.results[0].value as Stage,
+  }
+}
+
+test("a parent passes at most the configured number of best children to the next stage", async () => {
+  const uncapped = await runNativeFlow("last-n-native-child-cap-reference", {})
+  const capped = await runNativeFlow("last-n-native-child-cap", { lastNMaxChildrenPerParent: "1" })
+  expect(capped.results.map(row => row.type)).toEqual(["base", "main", "real", "live"])
+  // Every lane is still evaluated; only the qualified children passed on are bounded.
+  expect(capped.results[0].rawEvaluated).toBe(uncapped.results[0].rawEvaluated)
+  expect(uncapped.results[0].passedEvaluation).toBe(2)
+  expect(capped.results[0].passedEvaluation).toBe(1)
+
+  const strip = (key: string, id: string) => key.split(id).join("ID")
+  // A child's source is its key before its own trailing lane segment. Axis and other variants of one
+  // lane are distinct source Sets, so the bound applies to each of them separately.
+  const sourceOf = (row: import("@/lib/strategy-coordinator").StrategySet) =>
+    row.setKey.slice(0, row.setKey.lastIndexOf(`#lastn-${row.lastNLane!.stage}:`))
+  const childrenBySource = (stage: { sets: import("@/lib/strategy-coordinator").StrategySet[] }) => {
+    const map = new Map<string, import("@/lib/strategy-coordinator").StrategySet[]>()
+    for (const row of stage.sets) map.set(sourceOf(row), [...(map.get(sourceOf(row)) ?? []), row])
+    return map
+  }
+  for (const [stage, label] of [[capped.main, "main"], [capped.real, "real"], [capped.live, "live"]] as const) {
+    const bounded = childrenBySource(stage)
+    expect(bounded.size).toBeGreaterThan(0)
+    expect([...bounded.values()].every(rows => rows.length === 1)).toBe(true)
+    // The kept child is the best one the uncapped run produced for the same source.
+    const reference = childrenBySource({ main: uncapped.main, real: uncapped.real, live: uncapped.live }[label])
+    let compared = 0
+    for (const [source, rows] of bounded) {
+      const candidates = reference.get(source.split("last-n-native-child-cap").join("last-n-native-child-cap-reference")) ?? []
+      if (candidates.length === 0) continue
+      const best = [...candidates].sort((a, b) => b.avgProfitFactor - a.avgProfitFactor || (a.setKey < b.setKey ? -1 : 1))[0]
+      expect(strip(rows[0].setKey, "last-n-native-child-cap")).toBe(strip(best.setKey, "last-n-native-child-cap-reference"))
+      compared++
+    }
+    expect(compared).toBeGreaterThan(0)
+  }
+  // Fewer children, never more: the capped run has at most as many Sets at every stage.
+  expect(capped.main.sets.length).toBeLessThanOrEqual(uncapped.main.sets.length)
+  expect(capped.real.sets.length).toBeLessThanOrEqual(uncapped.real.sets.length)
+  expect(capped.live.sets.length).toBeLessThanOrEqual(uncapped.live.sets.length)
 })

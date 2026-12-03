@@ -116,7 +116,7 @@ import {
 } from "@/lib/special-strategy"
 import { INDICATION_SET_RETENTION_SECONDS } from "@/lib/redis-retention"
 import { scanRedisKeys, scanRedisSetMembers } from "@/lib/redis-scan"
-import { roundTripCostFraction } from "@/lib/trading-round-trip-cost"
+import { roundTripCostFraction, simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 
 // Default limits per indication type (independently configurable)
 const DEFAULT_LIMITS = {
@@ -436,6 +436,8 @@ local positionCostPct = tonumber(ARGV[2]) or 0
 local itemCount = tonumber(ARGV[3]) or 0
 local basis = ARGV[4] or ""
 local minimumPfRatio = tonumber(ARGV[5 + itemCount * 6]) or math.huge
+-- What a close pays (the real round trip); positionCostPct stays the ratio unit.
+local closeCostPct = tonumber(ARGV[6 + itemCount * 6]) or positionCostPct
 
 if redis.call("HGET", statsKey, "basis") ~= basis then
   redis.call("DEL", sampleKey)
@@ -523,10 +525,11 @@ redis.call("EXPIRE", sampleKey, 7 * 24 * 60 * 60)
 redis.call("EXPIRE", statsKey, 7 * 24 * 60 * 60)
 
 local averageMovePct = count > 0 and ((grossProfit - grossLoss) / count) * 100 or 0
--- Keep the atomic Redis path on the exact same net PositionCost basis as
--- outcomePerformanceFromStats / movePctToMainTradePfRatio: one gross cost is
--- neutral (1.00), and each additional gross cost adds 0.10 to the ratio.
-local netMovePct = averageMovePct - positionCostPct
+-- Keep the atomic Redis path on the exact same net basis as
+-- outcomePerformanceFromStats / movePctToMainTradePfRatio: a gross move equal
+-- to the close cost (the real round trip) is neutral (1.00), and each
+-- additional PositionCost of net move adds 0.10 to the ratio.
+local netMovePct = averageMovePct - closeCostPct
 local positionCostRatio = positionCostPct > 0
   and (1 + (netMovePct / positionCostPct) * 0.1)
   or 1
@@ -3802,10 +3805,11 @@ export class IndicationSetsProcessor {
   }
 
   /**
-   * Stage qualification consumes the raw market move and subtracts the
-   * configured PositionCost exactly once.  Execution PnL is retained in the
-   * sample separately so a fee/slippage estimate never gets mistaken for a
-   * second PositionCost deduction.
+   * Stage qualification consumes the raw market move and subtracts the real
+   * round trip (`simulatedCloseCostPercent`, the cost every simulated close
+   * pays) exactly once; PositionCost is the unit of the ratio.  Execution PnL
+   * is retained in the sample separately so a fee/slippage estimate never
+   * gets mistaken for a second deduction.
    */
   private createOutcomeSample(outcome: any, closedAt = new Date().toISOString()): any {
     const grossMoveFraction = Number(
@@ -3913,8 +3917,9 @@ export class IndicationSetsProcessor {
     return {
       classicProfitFactor: this.profitFactorFromOutcomeStats(grossProfit, grossLoss),
       averageMovePct,
+      // The gross move pays the real round trip once; PositionCost is the unit.
       positionCostRatio: movePctToMainTradePfRatio(
-        netMovePctAfterPositionCost(averageMovePct, this.trendPositionCostPct),
+        netMovePctAfterPositionCost(averageMovePct, simulatedCloseCostPercent(this.trendPositionCostPct)),
         this.trendPositionCostPct,
       ),
       count: safeCount,
@@ -4132,6 +4137,7 @@ export class IndicationSetsProcessor {
               ]
             }),
             String(this.baseMinimumPfRatio),
+            String(simulatedCloseCostPercent(this.trendPositionCostPct)),
           ],
         }
       }

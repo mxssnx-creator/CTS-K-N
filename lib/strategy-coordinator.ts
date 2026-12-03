@@ -1,4 +1,5 @@
 import { holdLimitsSignature } from "@/lib/position-hold-time"
+import { applyLiveExposureCaps, normalizeLiveExposureCaps, type LiveExposureCaps } from "@/lib/live-exposure-caps"
 import {
   LAST_N_STAGES,
   normalizeStageAutoPfRatio,
@@ -6,11 +7,15 @@ import {
   stageLastNAncestors,
   stageLastNChoices,
   ensureProcessingStageLastN,
+  lanePoliciesForParent,
+  normalizeLastNMaxChildren,
+  stageLastNBaseLong,
+  stageLongMode,
   usesIndependentLastNLanes,
   type LastNStage,
   type StageBlockPolicies,
 } from "@/lib/disjoint-last-n"
-import { blockPolicyKey, type BlockPolicy } from "@/shared/cts-lastn/blocks"
+import { blockPolicyKey, blockRequired, type BlockPolicy } from "@/shared/cts-lastn/blocks"
 import {
   prepareStageLastNTape,
   selectStageLastNWindow,
@@ -88,6 +93,7 @@ import {
   getStrategySetClosedResultKeys,
   getStrategySetLedgerBatch,
   readMeasuredStrategySetOutcomes,
+  getStrategyLaneClosedCounts,
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
   baseMeasuredHistoryRejection,
@@ -97,7 +103,7 @@ import {
 } from "@/lib/pos-history"
 import { findDeactivatedLiveSetKeys } from "@/lib/live-config-performance"
 import { liveConfigLossPolicy } from "@/lib/live-config-loss-policy"
-import { getLiveSetClosedCounts, getLiveSetWindowBatch, liveSetCloseIdsKey, readMeasuredLiveSetOutcomes } from "@/lib/live-set-outcomes"
+import { getLiveLaneClosedCounts, getLiveSetClosedCounts, getLiveSetWindowBatch, liveSetCloseIdsKey, readMeasuredLiveSetOutcomes } from "@/lib/live-set-outcomes"
 import { DEFAULT_LIVE_OUTCOME_MIN_CLOSES, normalizeLiveOutcomeMinCloses } from "@/lib/live-outcome-settings"
 import { normalizeStrategyAxes } from "@/lib/strategy-axis-settings"
 import { buildProgressionScope } from "@/lib/progression-scope"
@@ -327,6 +333,19 @@ function projectRuntimeStageRows(sets: readonly StrategySet[]): RuntimeStageSnap
         },
       } : {}),
     }))
+}
+
+// Configuration identities repeat on every cycle (hundreds of thousands of Set-key builds per minute with Last-N lanes),
+// so their URI-encoded form is memoised in a bounded map (cleared whole when full).
+const ENCODED_IDENTITY_MEMO_MAX = 8_192
+const encodedIdentityMemo = new Map<string, string>()
+function encodedConfigurationIdentity(identity: string): string {
+  const hit = encodedIdentityMemo.get(identity)
+  if (hit !== undefined) return hit
+  const encoded = encodeURIComponent(identity)
+  if (encodedIdentityMemo.size >= ENCODED_IDENTITY_MEMO_MAX) encodedIdentityMemo.clear()
+  encodedIdentityMemo.set(identity, encoded)
+  return encoded
 }
 
 // A 280 ms Direct-Trade tick must leave time for control, health and recovery
@@ -3186,6 +3205,8 @@ export class StrategyCoordinator {
     liveOutcomeMinCloses: number
     lastNBlocks?: StageBlockPolicies
     lastNLaneChoices?: Record<LastNStage, BlockPolicy[]>
+    /** Most qualified Last-N children a parent passes to the next stage (0 = all). */
+    lastNMaxChildren?: number
   } = {
     axes: {
       prev:  { enabled: true,  maxWindow: 12 },
@@ -3266,6 +3287,20 @@ export class StrategyCoordinator {
    * connection loads the index once, not ten times.
    */
   private _liveSetKeysCache: { keys: Set<string>; at: number } | null = null
+  private _liveExposureCapsCache: { caps: LiveExposureCaps; at: number } | null = null
+
+  /** The Live exposure caps from the canonical settings overlay, re-read at most every 5 s. */
+  private async readLiveExposureCaps(): Promise<LiveExposureCaps> {
+    const now = Date.now()
+    if (this._liveExposureCapsCache && now - this._liveExposureCapsCache.at < 5_000) return this._liveExposureCapsCache.caps
+    // Connection settings win over the global ones, like every other coordination setting.
+    const { getAppSettings } = await import("@/lib/redis-db")
+    const globalSettings = (await getAppSettings().catch(() => ({}))) || {}
+    const connectionSettings = await getCanonicalConnectionSettingsOverlay(this.connectionId).catch(() => ({} as Record<string, string>))
+    const caps = normalizeLiveExposureCaps(overlayNonEmpty({ ...(globalSettings as Record<string, unknown>) }, connectionSettings))
+    this._liveExposureCapsCache = { caps, at: now }
+    return caps
+  }
   private _liveTradingModeCache: { enabled: boolean; at: number } | null = null
   private _liveConfigLossGateEnabled = true
   private _outcomeSourceNotes = new Map<OutcomeSourceStage, { startedAt: number; exchangeJudged: Set<string>; exchangePending: Set<string> }>()
@@ -3300,18 +3335,40 @@ export class StrategyCoordinator {
     let evaluated = 0
     let blockEvaluated = 0
 
+    // Each key's outcome ring is read once per expansion, however many lanes or batches reuse it.
+    const countsAll = new Map<string, number>()
+    const paperAll = new Map<string, string[]>()
+    const exchangeAll = new Map<string, string[]>()
+    const loadedKeys = new Set<string>()
+    const ensureLoaded = async (wanted: string[]) => {
+      const missing = [...new Set(wanted)].filter(key => !loadedKeys.has(key))
+      if (missing.length === 0) return
+      const counts = venue ? await getLiveSetClosedCounts(this.connectionId, missing, true) : new Map<string, number>()
+      const [paper, exchange] = await Promise.all([
+        readMeasuredStrategySetOutcomes(this.connectionId, missing.filter(key => (counts.get(key) ?? 0) < venueMinimum), retention),
+        readMeasuredLiveSetOutcomes(this.connectionId, counts, retention, venueMinimum),
+      ])
+      for (const [key, count] of counts) countsAll.set(key, count)
+      for (const [key, rows] of paper) paperAll.set(key, rows)
+      for (const [key, rows] of exchange) exchangeAll.set(key, rows)
+      for (const key of missing) loadedKeys.add(key)
+    }
+
     const evaluateBatch = async () => {
       assertStrategyGenerationCurrent(shouldContinue)
       const keys = [...new Set(candidates.flatMap(candidate => candidate.historyKeys))]
-      const counts = venue ? await getLiveSetClosedCounts(this.connectionId, keys, true) : new Map<string, number>()
-      const [paper, exchange] = await Promise.all([
-        readMeasuredStrategySetOutcomes(this.connectionId, keys.filter(key => (counts.get(key) ?? 0) < venueMinimum), retention),
-        readMeasuredLiveSetOutcomes(this.connectionId, counts, retention, venueMinimum),
-      ])
+      await ensureLoaded(keys)
       assertStrategyGenerationCurrent(shouldContinue)
       const tapes = new Map<string, StageLastNTape>()
-      for (const [key, rows] of paper) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows) : () => ({ state: "unknown" }))
-      for (const [key, rows] of exchange) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows) : () => ({ state: "unknown" }))
+      for (const key of keys) {
+        const rows = paperAll.get(key)
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows) : () => ({ state: "unknown" }))
+      }
+      for (const key of keys) {
+        const rows = exchangeAll.get(key)
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows) : () => ({ state: "unknown" }))
+      }
+      const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
         const selection = selectStageLastNWindow(historyKeys, tapes, policy, {
           ...metrics,
@@ -3338,26 +3395,48 @@ export class StrategyCoordinator {
           row.rowEvaluationWindow = stats.count
           row.rowRealizedProfitFactor = stats.profitFactor
         }
-        const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
-          source.rowSourceSetKey ? coordIndex?.byCoordKey.get(source.rowSourceSetKey) : undefined
-        )
-        if (coordIndex && record) {
-          registerCoordRecord(coordIndex, {
-            ...record,
-            coordKey: setKey,
-            status: stage === "main" ? "valid_main" : "valid_real",
-            avgProfitFactor: row.avgProfitFactor,
-            avgDrawdownTime: row.avgDrawdownTime,
-            prevPos: row.prevPos,
-            _setView: undefined,
-          })
+        qualified.push({ row, source })
+      }
+      // Bounded fan-out: a parent passes at most `lastNMaxChildren` of its best children on
+      // (highest PositionCost ratio, ties by key), so work and Set counts stop multiplying at
+      // every stage. 0 keeps every qualified child. Batches hold whole parents, so the ranking
+      // always sees all of a parent's lanes.
+      const childLimit = this._coordinationSettings.lastNMaxChildren || 0
+      const byParent = new Map<string, Array<{ row: StrategySet; source: StrategySet }>>()
+      for (const item of qualified) {
+        const group = byParent.get(item.source.setKey)
+        if (group) group.push(item)
+        else byParent.set(item.source.setKey, [item])
+      }
+      for (const group of byParent.values()) {
+        const kept = childLimit > 0 && group.length > childLimit
+          ? [...group]
+              .sort((a, b) => (b.row.avgProfitFactor - a.row.avgProfitFactor) || (a.row.setKey < b.row.setKey ? -1 : a.row.setKey > b.row.setKey ? 1 : 0))
+              .slice(0, childLimit)
+          : group
+        for (const { row, source } of kept) {
+          const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
+            source.rowSourceSetKey ? coordIndex?.byCoordKey.get(source.rowSourceSetKey) : undefined
+          )
+          if (coordIndex && record) {
+            registerCoordRecord(coordIndex, {
+              ...record,
+              coordKey: row.setKey,
+              status: stage === "main" ? "valid_main" : "valid_real",
+              avgProfitFactor: row.avgProfitFactor,
+              avgDrawdownTime: row.avgDrawdownTime,
+              prevPos: row.prevPos,
+              _setView: undefined,
+            })
+          }
+          sets.push(row)
         }
-        sets.push(row)
       }
       candidates.length = 0
       await yieldStrategyScheduler(false, shouldContinue)
     }
 
+    const parents: Array<{ source: StrategySet; parentSetKey: string; predecessorHistory: string[] }> = []
     for (const source of sources) {
       if (!source.setKey || source.rowEntryQualified === false || seenSources.has(source.setKey)) continue
       seenSources.add(source.setKey)
@@ -3367,16 +3446,149 @@ export class StrategyCoordinator {
       const root = source.setKey.split("#", 1)[0]
       const predecessorHistory = [source.setKey, parentSetKey, source.lastNLane?.historySetKey, root]
         .filter((key): key is string => Boolean(key))
-      for (const policy of choices) {
-        const setKey = stageLastNLaneKey(source.setKey, stage, policy)
-        evaluated++
-        if (source.variant === "block") blockEvaluated++
-        candidates.push({ source, setKey, parentSetKey, policy, historyKeys: [setKey, ...predecessorHistory] })
+      parents.push({ source, parentSetKey, predecessorHistory })
+    }
+    // Load every predecessor ring once. A lane's own closes are a subset of its parent's, so the
+    // most closes any predecessor holds bounds what any lane can use.
+    await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
+    assertStrategyGenerationCurrent(shouldContinue)
+    const requiredOf = new Map<BlockPolicy, number>(choices.map(policy => [policy, blockRequired(policy)]))
+    // With Long taken from the Base lane, a parent evaluates only its own Base lane's Long count (and, for
+    // "both", no Long). The lane set per Base Long count is built once.
+    const longMode = stageLongMode(this._coordinationSettings.lastNBlocks ?? {}, stage)
+    // Per Base Long count: the lanes, the closes each one needs, and the policy-only key suffix of each lane
+    // (`${parent}${suffix}` is the lane key), so lane keys are built only for lanes that can qualify.
+    type LaneList = { policies: readonly BlockPolicy[]; mostRequired: number; required: number[]; suffixes: string[] }
+    const lanesByBaseLong = new Map<number | null, LaneList>()
+    const lanesFor = (baseLong: number | null): LaneList => {
+      let lanes = lanesByBaseLong.get(baseLong)
+      if (!lanes) {
+        const policies = lanePoliciesForParent(choices, longMode, baseLong)
+        const required = policies.map(policy => requiredOf.get(policy) ?? 0)
+        lanes = {
+          policies,
+          mostRequired: Math.max(0, ...required),
+          required,
+          suffixes: policies.map(policy => stageLastNLaneKey("", stage, policy)),
+        }
+        lanesByBaseLong.set(baseLong, lanes)
+      }
+      return lanes
+    }
+    // Parents are planned in groups and the own closes of a whole group are read together, not one transaction per
+    // parent (about 1.3 ms each, in series, the larger part of a strategy pass at 60 symbols). With scripting the
+    // server builds the lane fields itself and answers only the lanes that hold closes, so a group is large; without it
+    // the built keys are read in one packed lookup of about 2000 keys.
+    const scripted = typeof getRedisClient()?.eval === "function"
+    const OWN_CLOSE_GROUP_LANES = scripted ? 40_000 : 2_000
+    type ParentPlan = {
+      source: StrategySet
+      parentSetKey: string
+      predecessorHistory: string[]
+      available: number
+      lanes: LaneList
+      needsOwnCloses: boolean
+    }
+    for (let next = 0; next < parents.length;) {
+      const group: ParentPlan[] = []
+      let wanted = 0
+      while (next < parents.length && (group.length === 0 || wanted < OWN_CLOSE_GROUP_LANES)) {
+        const { source, parentSetKey, predecessorHistory } = parents[next++]
+        const available = predecessorHistory.reduce((most, key) => Math.max(
+          most, paperAll.get(key)?.length ?? 0, exchangeAll.get(key)?.length ?? 0, countsAll.get(key) ?? 0,
+        ), 0)
+        const lanes = lanesFor(stageLastNBaseLong(source.setKey))
+        // A parent whose predecessors already hold every close any of its lanes needs is not asked.
+        const needsOwnCloses = lanes.mostRequired > available
+        if (needsOwnCloses) wanted += lanes.policies.length
+        group.push({ source, parentSetKey, predecessorHistory, available, lanes, needsOwnCloses })
+      }
+      // A lane's own closes can exceed its parent's (they are booked under the lane's own keys), so its own closed
+      // count (paper ledger and venue) also decides.
+      const own = await this.readOwnLaneCloses(group.filter(plan => plan.needsOwnCloses), venue)
+      assertStrategyGenerationCurrent(shouldContinue)
+      for (const plan of group) {
+        const { source, parentSetKey, predecessorHistory, available, lanes } = plan
+        const ownLanes = own.get(plan)
+        evaluated += lanes.policies.length
+        if (source.variant === "block") blockEvaluated += lanes.policies.length
+        for (let index = 0; index < lanes.policies.length; index++) {
+          // Exact: a window needing more closes than the parent's history and the lane's own closes hold is
+          // "insufficient" on every tape, so the lane cannot qualify. Skip it before its key is built or any ring is read.
+          const required = lanes.required[index]
+          if (required > available && (ownLanes?.get(index) ?? 0) < required) continue
+          const setKey = source.setKey + lanes.suffixes[index]
+          candidates.push({ source, setKey, parentSetKey, policy: lanes.policies[index], historyKeys: [setKey, ...predecessorHistory] })
+        }
+        // Flush only between parents, so one parent's lanes are never split across batches.
         if (candidates.length >= 250) await evaluateBatch()
       }
     }
     if (candidates.length > 0) await evaluateBatch()
     return { sets, evaluated, blockEvaluated }
+  }
+
+  /**
+   * Own closes of every lane of the given parents: for each parent plan, lane index -> the larger of the paper-ledger
+   * count and, on an exchange-judged connection, the settled real count. Only lanes with a close appear.
+   *
+   * Plans that share a lane list share one scripted lookup (the parent keys go out once, the server builds the lane
+   * fields). A lookup the server cannot answer exactly (no scripting, an error) is read from the built keys instead,
+   * packed into one ledger read for the whole group, which is also how adapters without scripting always work.
+   */
+  private async readOwnLaneCloses<P extends { source: StrategySet; lanes: { suffixes: string[] } }>(
+    plans: P[],
+    venue: boolean,
+  ): Promise<Map<P, Map<number, number>>> {
+    const result = new Map<P, Map<number, number>>()
+    if (plans.length === 0) return result
+    const merge = (plan: P, lane: number, closes: number) => {
+      let lanes = result.get(plan)
+      if (!lanes) { lanes = new Map(); result.set(plan, lanes) }
+      if (closes > (lanes.get(lane) ?? 0)) lanes.set(lane, closes)
+    }
+    const classes = new Map<object, P[]>()
+    for (const plan of plans) {
+      const members = classes.get(plan.lanes)
+      if (members) members.push(plan)
+      else classes.set(plan.lanes, [plan])
+    }
+    const byKeyPaper: P[] = []
+    const byKeyVenue: P[] = []
+    for (const members of classes.values()) {
+      const parents = members.map(plan => plan.source.setKey)
+      const { suffixes } = members[0].lanes
+      const paper = await getStrategyLaneClosedCounts(this.connectionId, parents, suffixes)
+      if (paper) for (const [parent, hits] of paper) for (const hit of hits) merge(members[parent], hit.lane, hit.closes)
+      else byKeyPaper.push(...members)
+      if (!venue) continue
+      const live = await getLiveLaneClosedCounts(this.connectionId, parents, suffixes)
+      if (live) for (const [parent, hits] of live) for (const hit of hits) merge(members[parent], hit.lane, hit.closes)
+      else byKeyVenue.push(...members)
+    }
+    const read = async (members: P[], source: "paper" | "venue") => {
+      if (members.length === 0) return
+      const keys: string[] = []
+      for (const plan of members) for (const suffix of plan.lanes.suffixes) keys.push(plan.source.setKey + suffix)
+      let closesOf: (key: string) => number
+      if (source === "paper") {
+        const closed = (await getStrategySetLedgerBatch(this.connectionId, keys, ["closed"])).closed
+        closesOf = key => Number(closed[key]) || 0
+      } else {
+        const closed = await getLiveSetClosedCounts(this.connectionId, keys, true)
+        closesOf = key => closed.get(key) ?? 0
+      }
+      let offset = 0
+      for (const plan of members) {
+        for (let lane = 0; lane < plan.lanes.suffixes.length; lane++, offset++) {
+          const closes = closesOf(keys[offset])
+          if (closes > 0) merge(plan, lane, closes)
+        }
+      }
+    }
+    await read(byKeyPaper, "paper")
+    await read(byKeyVenue, "venue")
+    return result
   }
 
   /**
@@ -3937,6 +4149,9 @@ export class StrategyCoordinator {
       const lastNBlocks = ensureProcessingStageLastN(stageBlockPolicies((s as any).lastNBlocks), autoPfRatio)
       for (const policy of Object.values(lastNBlocks)) policy.autoPfRatio = autoPfRatio
       this._coordinationSettings.lastNBlocks = lastNBlocks
+      this._coordinationSettings.lastNMaxChildren = normalizeLastNMaxChildren(
+        (s as any).lastNMaxChildrenPerParent ?? (s as any).last_n_max_children_per_parent ?? process.env.STRATEGY_LASTN_MAX_CHILDREN,
+      )
       this._coordinationSettings.lastNLaneChoices = usesIndependentLastNLanes(lastNBlocks)
         ? {
             base: stageLastNChoices(lastNBlocks, "base"),
@@ -4889,6 +5104,8 @@ export class StrategyCoordinator {
     // type × direction collapsed thousands of valid default/Common tuples into
     // one Base row and made the per-config open-position limit appear global.
     const setMap = new Map<string, { indicationType: string; strategyRange: string; direction: "long" | "short"; indications: any[] }>()
+    // One stamp for every Set of this call (a Date + ISO string per Set was a top line of the strategy pass profile).
+    const baseCreatedAt = new Date().toISOString()
 
     const independentBase = Boolean(this._coordinationSettings.lastNLaneChoices?.base.length)
     const blockRevision = this._coordinationSettings.lastNLaneChoices ? []
@@ -4921,11 +5138,13 @@ export class StrategyCoordinator {
       // already contains it, keeping legacy direct indications unambiguous.
       const key =
         `${symbol}:${indicationType}:${direction}:cfg:` +
-        encodeURIComponent(configurationIdentity || "default") + rangeSuffix + blockSuffix
-      if (!setMap.has(key)) {
-        setMap.set(key, { indicationType, strategyRange, direction, indications: [] })
+        encodedConfigurationIdentity(configurationIdentity || "default") + rangeSuffix + blockSuffix
+      let group = setMap.get(key)
+      if (!group) {
+        group = { indicationType, strategyRange, direction, indications: [] }
+        setMap.set(key, group)
       }
-      setMap.get(key)!.indications.push(ind)
+      group.indications.push(ind)
       groupedIndications++
       if (groupedIndications % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0) {
         await yieldStrategyScheduler(false, shouldContinue)
@@ -5277,12 +5496,14 @@ export class StrategyCoordinator {
         // Without sufficient history we leave it 0 (= "no DDT signal yet",
         // gate stays open — bootstrap path), matching the PF-blend bootstrap.
         const avgDDT = blendActive ? posStats!.avgDDT : 0
-        const signalRisk = group.indicationType === "signal"
-          ? [...group.indications]
-              .reverse()
-              .map((indication) => normalizeSignalRisk(indication?.metadata?.signal))
-              .find((risk): risk is SignalRisk => Boolean(risk))
-          : undefined
+        // Newest indication that carries a usable Signal risk. Walk from the end and stop at the first hit
+        // (the former copy + reverse + map normalised every indication of the group before looking at one).
+        let signalRisk: SignalRisk | undefined
+        if (group.indicationType === "signal") {
+          for (let index = group.indications.length - 1; index >= 0 && !signalRisk; index--) {
+            signalRisk = normalizeSignalRisk(group.indications[index]?.metadata?.signal)
+          }
+        }
         const representativeSpecialPlan = group.indicationType === "special"
           ? entries.reduce(
               (best, entry) => entry.profitFactor > best.profitFactor ? entry : best,
@@ -5309,7 +5530,7 @@ export class StrategyCoordinator {
           avgDrawdownTime: avgDDT,
           entryCount: entries.length,
           entries,
-          createdAt: new Date().toISOString(),
+          createdAt: baseCreatedAt,
           ...(signalRisk && { signalRisk }),
           ...(effectiveVariant && {
             trailingProfile: {
@@ -9907,6 +10128,8 @@ export class StrategyCoordinator {
     const historicTestSettings = normalizeHistoricTestSettings(
       (await getCanonicalConnectionSettingsOverlay(this.connectionId).catch(() => ({}))) as Record<string, unknown>,
     )
+    // Per-symbol ceilings on Live entries (1-2 each). They only remove fresh entries.
+    const liveExposureCaps = await this.readLiveExposureCaps()
     let historicValidatedKeys = new Set<string>()
     if (historicTestSettings.enabled) {
       const { getEngineTimings } = await import("@/lib/engine-timings")
@@ -9921,8 +10144,10 @@ export class StrategyCoordinator {
         const pseudoKeys = await this.getOpenPseudoSetKeys()
         for (const key of pseudoKeys) activeStrategyKeys.add(key)
     }
+    const heldLiveSetKeys = new Set<string>()
     for (const key of await this.getOpenLiveSetKeys().catch(() => new Set<string>())) {
       activeStrategyKeys.add(key)
+      heldLiveSetKeys.add(key)
     }
     // ── Row-Live: final, explicit continuous live evaluation ─────────────
     // The source is Row-Real whenever the normal pipeline is active. The
@@ -10491,7 +10716,10 @@ export class StrategyCoordinator {
             // no hidden per-symbol budget may defer otherwise eligible Sets.
             const dispatchCandidates = qualifying
             const dispatchPartition = partitionLiveDispatch(dispatchCandidates, executionPolicy, anyExecutionFamilyEnabled, historicTestSettings, historicValidatedKeys)
-            const policyEligibleDispatchSets = dispatchPartition.eligible
+            // Exposure caps: fail-closed. They only defer fresh entries; held Sets are kept.
+            const exposureCapResult = applyLiveExposureCaps(dispatchPartition.eligible, liveExposureCaps, heldLiveSetKeys)
+            const policyEligibleDispatchSets = exposureCapResult.kept
+            const exposureCappedSets = exposureCapResult.deferred
             const policyEligibleKeys = new Set(
               policyEligibleDispatchSets.map((set) => set.setKey),
             )
@@ -10521,7 +10749,11 @@ export class StrategyCoordinator {
               const selectedSummary = summarizeLiveDispatchRows(dispatchSets, "qualified_policy_enabled")
               const deferredSummary = summarizeLiveDispatchRows(dispatchPlan.deferred, "physical_budget_deferred")
               const suppressedSummary = summarizeSuppressedDispatch(dispatchPartition)
+              const cappedSummary = summarizeLiveDispatchRows(exposureCappedSets.map((item) => item.set), "exposure_cap")
               await dispatchClient.hset(dispatchDetailKey, {
+                dispatch_capped_count: String(exposureCappedSets.length),
+                dispatch_capped: JSON.stringify(cappedSummary),
+                [`s:${symbol}:dispatch_capped_count`]: String(exposureCappedSets.length),
                 dispatch_candidates: String(dispatchCandidates.length),
                 dispatch_eligible_count: String(policyEligibleDispatchSets.length),
                 dispatch_selected_count: String(dispatchSets.length),

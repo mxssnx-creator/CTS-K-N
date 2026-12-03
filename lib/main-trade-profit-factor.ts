@@ -7,12 +7,23 @@
  *
  *   required net move % = PositionCost % × ((ratio - 1.00) / 0.10)
  *
- * Inputs are cost-adjusted first: one PositionCost is subtracted from a gross
- * price move. The neutral value is therefore 1.00: gross move = one
- * PositionCost, net result = 0. Each 0.10 adds one further PositionCost, so
- * 1.10 means gross = 2× cost and net = 1× PositionCost. Operator selections
- * use a finer 0.02 grid from 1.02 through 2.30; measured coordinates remain
- * continuous and are never rounded into a gate.
+ * Inputs are cost-adjusted first: the CHARGED close cost is subtracted from a
+ * gross price move. A simulated close is charged the real round trip once
+ * (`simulatedCloseCostPercent`: 0.15 % systemwide, never below PositionCost);
+ * a real close arrives venue-net. PositionCost is the UNIT, not the fee: the
+ * neutral value is 1.00 (net result 0), and each 0.10 adds one PositionCost of
+ * net result, so 1.10 means net = 1× PositionCost (gross 0.25 % at the default
+ * 0.10 % PositionCost and 0.15 % round trip). Measurement, pseudo closes,
+ * Signal quality, the indication pre-screen, backtests and the preset
+ * optimizer all use this one basis (pinned by cost-basis-single-source.test).
+ * Operator selections use a finer 0.02 grid from 1.02 through 2.30; measured
+ * coordinates remain continuous and are never rounded into a gate.
+ *
+ * Order TARGETS are the other direction of the conversion: the operator's
+ * cost-step contract maps ratio 1.10 to a 0.20 % gross target
+ * (`mainTradePfRatioToGrossMovePct`, PositionCost-relative, no venue buffer).
+ * That target books net +0.05 % after the real round trip, i.e. ratio 1.05;
+ * it is a documented operator contract, not a measurement, and is left as is.
  * Realised Profit Factor remains available separately from `lib/profit-factor.ts`.
  *
  * This coordinate is deliberately not an accounting sign.  Code which needs

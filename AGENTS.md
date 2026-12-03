@@ -48,6 +48,18 @@ precedence over stale workspace paths in older notes.
   protection gates still apply. Other mainnet identities and Bybit stay
   read-only. This supersedes the preceding X01-only restriction, not the
   managed-access or merged-green-main deployment requirements.
+- Operator instruction 2026-12-03: the current user instructed that X01 live
+  order size follows the live volume factor ("update x01 live to affect vol
+  factor.. it still set minimal"). This changes the volume LEVEL of the
+  exception above and nothing else. The default factor stays 0.1 (the minimum
+  supported volume); a factor above 1 scales the venue-minimum base order up to
+  10x (`lib/volume-calculator.ts`,
+  `docs/verification/x01-volume-factor-20261203.md`). The factor is the
+  operator's setting (volume endpoint); an agent never raises it. The symbol
+  limit, the exact connection allow-list, the account stop-loss risk budget
+  (30 % of the balance), the exposure ceilings and every qualification,
+  ownership, accounting and protection gate stay. An agent session without the
+  managed channel still places no mainnet order.
 - Never print, commit, bundle, or copy into chat: SSH/Chisel secrets, private
   keys, exchange credentials, `.env` contents, raw account reports, or Redis
   snapshots. Load existing owner-only credentials only at the execution edge.

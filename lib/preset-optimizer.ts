@@ -1,4 +1,5 @@
 import { REALIZED_PROFIT_FACTOR_MIN_DEFAULT } from "@/lib/profit-factor-defaults"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import {
   normalizeMainTradePfRatio,
   signedResultRToMainTradePfRatio,
@@ -243,10 +244,18 @@ function round(value: number, decimals = 6): number {
 export function netPositionCostMultiple(
   grossMovePct: unknown,
   positionCostPct: unknown,
+  /**
+   * What the close pays (percent of notional). Defaults to PositionCost, the
+   * legacy single-number contract. Ranking presets must charge the real
+   * round trip (`simulatedCloseCostPercent`) or the optimizer prefers
+   * configurations whose edge is smaller than the fee.
+   */
+  chargedCostPct: unknown = positionCostPct,
 ): number {
   const gross = finite(grossMovePct, 0)
   const cost = Math.max(0, finite(positionCostPct, 0))
-  return cost > 0 ? (gross - cost) / cost : 0
+  const charged = Math.max(0, finite(chargedCostPct, cost))
+  return cost > 0 ? (gross - charged) / cost : 0
 }
 
 function snap(value: unknown, min: number, max: number, step: number, fallback: number): number {
@@ -1046,6 +1055,9 @@ function metricsForCandidate(
   scratch.dailyPositiveR.fill(0)
   scratch.dailyNegativeR.fill(0)
   scratch.dailyNetR.fill(0)
+  // Every candidate result pays the real round trip once; PositionCost is the
+  // unit the net result is expressed in.
+  const chargedCostPct = simulatedCloseCostPercent(positionCostPct)
   const roundedTakeProfit = round(takeProfitPct, 6)
   const roundedStopLoss = round(stopLossPct, 6)
   const trailingHitKey = trailing.enabled
@@ -1074,7 +1086,7 @@ function metricsForCandidate(
     const rawMovePct = path.entry.direction === "long"
       ? ((exit.price - path.entryPrice) / path.entryPrice) * 100
       : ((path.entryPrice - exit.price) / path.entryPrice) * 100
-    const value = netPositionCostMultiple(rawMovePct, positionCostPct)
+    const value = netPositionCostMultiple(rawMovePct, positionCostPct, chargedCostPct)
     const exitTime = candles[exit.index]?.timestamp ?? path.entryTime
     // Match the engine's one-active-position-per-symbol/direction constraint.
     // Signals occurring while their direction already has an open historical

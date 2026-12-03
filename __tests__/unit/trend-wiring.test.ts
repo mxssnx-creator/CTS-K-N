@@ -47,7 +47,9 @@ describe("Trend indication project wiring", () => {
     // The complete persisted indication configuration is the Strategy identity;
     // this is stronger than reassembling a parallel Trend-only suffix.
     expect(strategy).toContain("configurationIdentity")
-    expect(strategy).toContain('encodeURIComponent(configurationIdentity || "default")')
+    // The Set key encodes the configuration identity through a memoised encodeURIComponent.
+    expect(strategy).toContain('encodedConfigurationIdentity(configurationIdentity || "default")')
+    expect(strategy).toContain("const encoded = encodeURIComponent(identity)")
     expect(strategy).toContain("ind.config?.tpFactors")
     expect(strategy).toContain("adaptiveTpFactors")
     expect(strategy).toContain("const adaptiveTrendTp")

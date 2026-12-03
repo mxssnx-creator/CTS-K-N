@@ -294,8 +294,11 @@ export interface VolumeCalculationResult {
 
 /**
  * Settings → "Minimum Volume Enforcement" (`min_volume_enforcement`,
- * connection overlay over app settings): on by default, every live order is
- * sized at the venue's smallest executable quantity.
+ * connection overlay over app settings): on by default, the venue's smallest
+ * executable quantity is the live order (the base order). The operator's live
+ * volume factor scales that order above 1 (0.1, the default, up to 1 leave it
+ * exactly the minimum), inside the 10x ordinary ceiling. Off sizes from
+ * PositionCost and the factors, never below the minimum.
  */
 export function minimumVolumeEnforced(settings: Record<string, unknown> | null | undefined): boolean {
   const raw = settings?.min_volume_enforcement ?? settings?.minVolumeEnforcement
@@ -574,6 +577,21 @@ export class VolumeCalculator {
     // independent, explicit ratios applied once at the Live boundary.
     const liveEngineFactor = channelVolumeFactor * effectiveSignalVolumeFactor * (Number.isFinite(relationalVolumeMultiplier)&&relationalVolumeMultiplier>0?Math.min(25,relationalVolumeMultiplier):1)
 
+    // The operator's own volume knobs as a multiple of the base order: the
+    // Main/Preset channel factor and, for Signal orders, the Signal factor.
+    // Up to 1 they ARE the base order (0.1 is the default and the minimum, the
+    // authorised size); above 1 they scale it, at most MAX_LIVE_POSITION_COST_MULTIPLIER.
+    // Strategy ratios (relational, Block/DCA variants) are not part of it.
+    //
+    // Why a multiple of the base order: the PositionCost budget (balance x
+    // PositionCost % / positionsAverage) is below the venue minimum on a small
+    // wallet for EVERY factor in [0.1, 10] (32 USDT x 1 % x 10 / 1 = 3.2 USDT
+    // against a 5 USDT floor), so a factor applied to the budget alone never
+    // reached the venue and every order was the minimum whatever was set.
+    const operatorFactorMultiple = tradeMode === "main" || tradeMode === "preset"
+      ? Math.min(MAX_LIVE_POSITION_COST_MULTIPLIER, Math.max(1, channelVolumeFactor * effectiveSignalVolumeFactor))
+      : 1
+
     // ── Resolve the effective minimum that MUST be honored ──────────
     // Take the larger of the per-pair minimum and the universal $5
     // notional floor. Guarantees we always have a positive lower bound
@@ -751,14 +769,17 @@ export class VolumeCalculator {
       return { final: safeRaw, adjusted: false }
     }
 
-    // Minimum volume enforcement: the smallest executable order, scaled by
-    // the variant multiplier so a Block/DCA leg keeps its ratio to the base.
-    const minimumVolumeTarget = (variantScale = 1): { final: number; adjusted: boolean; reason?: string } => {
-      const scale = Number.isFinite(variantScale) && variantScale > 0 ? variantScale : 1
+    // Minimum volume enforcement: the smallest executable order is the BASE
+    // order. A Block/DCA leg keeps its ratio to it (variant multiplier) and the
+    // operator's volume factor above 1 scales it (`factorMultiple`); a factor
+    // up to 1, the 0.1 default included, leaves it exactly the minimum.
+    const minimumVolumeTarget = (variantScale = 1, factorMultiple = 1): { final: number; adjusted: boolean; reason?: string } => {
+      const variant = Number.isFinite(variantScale) && variantScale > 0 ? variantScale : 1
+      const factor = Number.isFinite(factorMultiple) && factorMultiple > 1 ? factorMultiple : 1
       return {
-        final: effectiveMin * scale,
+        final: effectiveMin * variant * factor,
         adjusted: true,
-        reason: `minimum volume enforcement: smallest executable order${scale !== 1 ? ` x${scale.toFixed(2)} variant` : ""}`,
+        reason: `minimum volume enforcement: smallest executable order${variant !== 1 ? ` x${variant.toFixed(2)} variant` : ""}${factor !== 1 ? ` x${factor.toFixed(2)} volume factor` : ""}`,
       }
     }
 
@@ -810,11 +831,24 @@ export class VolumeCalculator {
 
       const posAvg = positionsAverage && positionsAverage > 0 ? positionsAverage : 1
       const positionCostNotionalUsd = (accountBalance * resolvedPositionCostFraction) / posAvg
+      const plainMinNotionalUsd = effectiveMin > 0 ? volumeNotional(effectiveMin) : 0
       // The ratio-derived notional is authoritative in every mode. Exchange
-      // minimums are floors only; they must never replace the requested base
-      // notional, otherwise Main/Preset ratios become indistinguishable from
-      // a minimum order and Block/DCA scaling is lost.
+      // minimums are floors only: they never replace a base notional that
+      // reaches them. A LIVE order whose PositionCost allocation sits below
+      // the venue minimum has no executable base of its own, so its base is the
+      // minimum itself; otherwise the factor multiplied a number below the
+      // floor, the floor won for every factor and Main/Preset ratios, Block/DCA
+      // scaling and the volume slider were indistinguishable from a minimum order.
+      const liveOrder = tradeMode === "main" || tradeMode === "preset"
+      const allocationUsd = liveOrder
+        ? Math.max(positionCostNotionalUsd, plainMinNotionalUsd)
+        : positionCostNotionalUsd
       const positionSizeUsd = applySystemVolumeFactor(
+        allocationUsd * liveEngineFactor * variantMult,
+      )
+      // What the PositionCost budget alone asks for. Diagnostics keep reporting
+      // this (the live row's intended notional) next to the size that is executed.
+      const budgetIntentUsd = applySystemVolumeFactor(
         positionCostNotionalUsd * liveEngineFactor * variantMult,
       )
       const maxExecutionNotionalUsd = (tradeMode === "main" || tradeMode === "preset")
@@ -846,8 +880,10 @@ export class VolumeCalculator {
             //    scaling the floor there would execute an order the book has no
             //    room for, which is exactly what the 300-position budget guard
             //    exists to prevent.
-            const plainMinNotional = effectiveMin > 0 ? volumeNotional(effectiveMin) : 0
-            const floorScale = Math.min(variantMult, MAX_LIVE_POSITION_COST_MULTIPLIER)
+            const plainMinNotional = plainMinNotionalUsd
+            // The operator's factor scales the floor like a variant does (see
+            // operatorFactorMultiple), inside the same ordinary ceiling.
+            const floorScale = Math.min(variantMult * operatorFactorMultiple, MAX_LIVE_POSITION_COST_MULTIPLIER)
             const scaledFloorNotional = plainMinNotional > 0
               && floorScale > 1
               && base + Number.EPSILON >= plainMinNotional
@@ -856,8 +892,10 @@ export class VolumeCalculator {
             return scaledFloorNotional > base ? scaledFloorNotional : base
           })()
         : undefined
+      // The requested quantity stays the PositionCost-derived one (the venue
+      // minimum and the factor anchor are exposed through finalVolume).
       const calculatedVolume = currentPrice > 0 && forexConversionAvailable
-        ? positionSizeUsd / (isForex ? forexNotionalPerLot : currentPrice)
+        ? budgetIntentUsd / (isForex ? forexNotionalPerLot : currentPrice)
         : 0
       const executionNotional = maxExecutionNotionalUsd
         ? Math.min(positionSizeUsd, maxExecutionNotionalUsd)
@@ -867,7 +905,7 @@ export class VolumeCalculator {
         : 0
       const minimumOnly = minimumVolumeOnly && effectiveMin > 0
       const { final: clampedFinal, adjusted: clampedAdjusted, reason: clampReason } = minimumOnly
-        ? minimumVolumeTarget(variantMult)
+        ? minimumVolumeTarget(variantMult, operatorFactorMultiple)
         : clampUp(executionVolume, variantMult)
       const executable = maxExecutionNotionalUsd
         ? executableQuantityAtMost(clampedFinal, maxExecutionNotionalUsd)
@@ -910,7 +948,7 @@ export class VolumeCalculator {
         leverage,
         volumeAdjusted: adjusted || Boolean(factorReason || signalFactorReason || variantReason || systemReason),
         adjustmentReason: composedReason,
-        intendedNotionalUsd: positionSizeUsd,
+        intendedNotionalUsd: budgetIntentUsd,
         exchangeMinNotionalUsd: volumeNotional(effectiveMin),
         accountBalance,
         positionCost: resolvedPositionCostFraction,

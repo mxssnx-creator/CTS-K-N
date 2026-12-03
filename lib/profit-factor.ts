@@ -51,13 +51,21 @@ export function calculateSignedResultR(
   exitPrice: number,
   direction: TradeDirection,
   positionCostPct = POSITION_COST_PCT_DEFAULT,
+  /**
+   * What the close actually pays, in percent of notional. Defaults to
+   * `positionCostPct` (the legacy single-number contract). Simulated closes
+   * pass `simulatedCloseCostPercent(positionCostPct)`: the real round trip is
+   * charged once while PositionCost stays the unit of R.
+   */
+  chargedCostPct: number = positionCostPct,
 ): number {
   const costPct = finiteNumber(positionCostPct, POSITION_COST_PCT_DEFAULT)
   if (costPct <= 0) return 0
+  const charged = Math.max(0, finiteNumber(chargedCostPct, costPct))
   // A result is admitted to PF/DDT only after the position is closed.  The
-  // position-cost percentage is a realised close cost, not merely a unit used
-  // to scale the move: deduct it once before expressing the net result in R.
-  return (calculatePriceMovePct(entryPrice, exitPrice, direction) - costPct) / costPct
+  // close cost is a realised cost, not merely a unit used to scale the move:
+  // deduct it once before expressing the net result in PositionCost units.
+  return (calculatePriceMovePct(entryPrice, exitPrice, direction) - charged) / costPct
 }
 
 function resultToSignedR(result: unknown): number | null {

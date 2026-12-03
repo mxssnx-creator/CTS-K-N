@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid"
 import type { IndicationConfig, PseudoPosition } from "./types"
 import { calculateSignedResultR } from "@/lib/profit-factor"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import { buildStopLossRatios } from "@/lib/stoploss-ratio-range"
 import { normalizeTradeDirection } from "@/lib/trade-direction"
 import {
@@ -272,11 +273,14 @@ export class IndicationEngine {
       const direction = normalizeTradeDirection(position.direction)
       if (!direction) return []
       const positionCostPct = Number.isFinite(position.position_cost) && position.position_cost > 0 ? position.position_cost : 0.1
+      // Marked at what the close would pay (the real round trip), in
+      // PositionCost units, like every other simulated close.
       const signedResultR = calculateSignedResultR(
         position.entry_price,
         currentPrice,
         direction,
         positionCostPct,
+        simulatedCloseCostPercent(positionCostPct),
       )
 
       return [{

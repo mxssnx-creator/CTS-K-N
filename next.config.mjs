@@ -159,6 +159,9 @@ const nextConfig = {
       allowedOrigins: getServerActionAllowedOrigins(),
     },
     webpackMemoryOptimizations: true,
+    // Profiling aid, off by default: `NEXT_SERVER_MINIFY=0` keeps function names and line numbers in the server
+    // bundles, so a CPU profile of the running server points at source instead of at one minified line.
+    ...(process.env.NEXT_SERVER_MINIFY === "0" ? { serverMinification: false } : {}),
     // Next 15 races final manifest/export writes on this overlay filesystem.
     // It was first visible in the side-by-side `.next-prod` build and is also
     // reproducible in OpenNext's normal `.next` build as a zero-byte

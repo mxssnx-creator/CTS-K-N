@@ -47,6 +47,7 @@ import {
   netMovePctAfterPositionCost,
 } from "@/lib/main-trade-profit-factor"
 import { normalizeTradeDirection } from "@/lib/trade-direction"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import { isForexSymbol } from "@/lib/forex-market"
 import { INDICATION_SET_RETENTION_SECONDS } from "@/lib/redis-retention"
 import { iterateRedisSetMembers } from "@/lib/redis-scan"
@@ -609,12 +610,29 @@ export async function loadSignalIndicationSettings(): Promise<SignalIndicationSe
   return settings
 }
 
+// Both helpers run for every indication of every symbol on every cycle over a small, repeating vocabulary (source ids,
+// symbols), so the results are memoised in small bounded maps (cleared whole when full: no unbounded growth).
+const TEXT_MEMO_MAX = 4_096
+const safePartMemo = new Map<string, string>()
+const normalizeSymbolMemo = new Map<string, string>()
+
+function memoised(memo: Map<string, string>, value: string, compute: (text: string) => string): string {
+  if (!value) return compute("") // falsy input (empty, null, 0) behaves exactly as before
+  const key = typeof value === "string" ? value : String(value)
+  const hit = memo.get(key)
+  if (hit !== undefined) return hit
+  const result = compute(key)
+  if (memo.size >= TEXT_MEMO_MAX) memo.clear()
+  memo.set(key, result)
+  return result
+}
+
 function safePart(value: string): string {
-  return String(value || "unknown").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "unknown"
+  return memoised(safePartMemo, value, (text) => String(text || "unknown").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "unknown")
 }
 
 function normalizeSymbol(symbol: string): string {
-  return String(symbol || "unknown").toUpperCase().replace(/[^A-Z0-9]+/g, "")
+  return memoised(normalizeSymbolMemo, symbol, (text) => String(text || "unknown").toUpperCase().replace(/[^A-Z0-9]+/g, ""))
 }
 
 export function signalSourceLaneIdentity(
@@ -753,6 +771,34 @@ export function signalConfigurationPerformanceIdentity(
  * require the configured PositionCost-relative average and a 16-live-result
  * permanent-disable lane must remain healthy.
  */
+// Per-config performance decisions are read for every (source, symbol, direction, config) of every symbol on every
+// cycle (about 28,000 HGETALLs a second at 30 symbols), while the hashes only change when a Signal outcome is
+// recorded. Decisions are cached for a short time and dropped at once when this process records an outcome; the
+// maximum age bounds the staleness for a writer in another process. SIGNAL_PERFORMANCE_CACHE_MS=0 turns it off.
+const SIGNAL_PERFORMANCE_CACHE_MS = (() => {
+  const configured = Number(process.env.SIGNAL_PERFORMANCE_CACHE_MS ?? 15_000)
+  return Number.isFinite(configured) && configured >= 0 ? Math.min(configured, 120_000) : 15_000
+})()
+const SIGNAL_PERFORMANCE_CACHE_MAX = 60_000
+const signalPerformanceCache = new Map<string, { at: number; epoch: number; decision: SignalConfigurationPerformanceDecision }>()
+const signalPerformanceEpochs = new Map<string, number>()
+
+// Keyed like the Redis keys (safePart), so a writer that only knows the key finds the same connection.
+function signalPerformanceEpoch(connectionId: string): number {
+  return signalPerformanceEpochs.get(safePart(connectionId)) ?? 0
+}
+
+/** Called after this process wrote a performance hash: every cached decision of the connection is stale. */
+function invalidateSignalPerformanceCache(connectionId: string): void {
+  signalPerformanceEpochs.set(safePart(connectionId), signalPerformanceEpoch(connectionId) + 1)
+}
+
+/** Test hook: forget every cached decision. */
+export function clearSignalPerformanceCache(): void {
+  signalPerformanceCache.clear()
+  signalPerformanceEpochs.clear()
+}
+
 export async function getSignalConfigurationPerformanceBatch(
   connectionId: string,
   requests: readonly SignalConfigurationPerformanceRequest[],
@@ -764,10 +810,21 @@ export async function getSignalConfigurationPerformanceBatch(
   ])).entries())
   const output = new Map<string, SignalConfigurationPerformanceDecision>()
   if (unique.length === 0) return output
+  const now = Date.now()
+  const epoch = signalPerformanceEpoch(connectionId)
+  const pending: typeof unique = []
+  for (const entry of unique) {
+    const hit = SIGNAL_PERFORMANCE_CACHE_MS > 0
+      ? signalPerformanceCache.get(`${connectionId}|${entry[0]}|${minimumRatio}`)
+      : undefined
+    if (hit && hit.epoch === epoch && now - hit.at < SIGNAL_PERFORMANCE_CACHE_MS) output.set(entry[0], hit.decision)
+    else pending.push(entry)
+  }
+  if (pending.length === 0) return output
   await initRedis()
   const client = getRedisClient()
   const pipeline = client.multi()
-  for (const [, request] of unique) {
+  for (const [, request] of pending) {
     pipeline.hgetall(signalPerformanceV2ConfigKey(
       connectionId,
       request.sourceId,
@@ -786,7 +843,8 @@ export async function getSignalConfigurationPerformanceBatch(
     ))
   }
   const values = await pipeline.exec().catch(() => [])
-  unique.forEach(([identity], index) => {
+  if (signalPerformanceCache.size + pending.length > SIGNAL_PERFORMANCE_CACHE_MAX) signalPerformanceCache.clear()
+  pending.forEach(([identity], index) => {
     const configValue = values?.[index * 2]
     const liveValue = values?.[index * 2 + 1]
     const configRaw = (Array.isArray(configValue) ? configValue?.[1] : configValue) as
@@ -800,14 +858,19 @@ export async function getSignalConfigurationPerformanceBatch(
     const permanentlyDisabled =
       liveRaw?.permanentlyDisabled === "1" ||
       liveRaw?.permanentlyDisabled === "true"
-    output.set(identity, {
+    const decision: SignalConfigurationPerformanceDecision = {
       allowed:
         !permanentlyDisabled &&
         (samples < SIGNAL_PERFORMANCE_LOOKBACK || ratio + Number.EPSILON >= minimumRatio),
       ratio,
       samples,
       permanentlyDisabled,
-    })
+    }
+    output.set(identity, decision)
+    // A failed or partial read (no reply for this config) is not remembered.
+    if (SIGNAL_PERFORMANCE_CACHE_MS > 0 && Array.isArray(values) && values[index * 2] !== undefined) {
+      signalPerformanceCache.set(`${connectionId}|${identity}|${minimumRatio}`, { at: now, epoch, decision })
+    }
   })
   return output
 }
@@ -1046,6 +1109,8 @@ async function recordSignalPerformanceLane(input: {
   }
   await input.client.hset(input.key, metadata)
   await input.client.expire(input.key, PERFORMANCE_TTL_SECONDS)
+  const owner = /signal:performance:v\d+:([^:]+):/.exec(input.key)
+  invalidateSignalPerformanceCache(owner ? owner[1] : "")
 }
 
 export async function recordSignalPerformanceOutcome(input: {
@@ -1054,7 +1119,11 @@ export async function recordSignalPerformanceOutcome(input: {
   symbol: string
   direction: SignalDirection
   pnl: number
-  /** Gross signed market move in percent; one PositionCost is deducted here. */
+  /**
+   * Gross signed market move in percent; the real round trip
+   * (`simulatedCloseCostPercent`, the same cost every simulated close pays) is
+   * deducted here once, and PositionCost stays the unit of the ratio.
+   */
   pnlPct?: number
   /**
    * `pnlPct` is already net of trading costs (a real close: the venue's net
@@ -1101,17 +1170,21 @@ export async function recordSignalPerformanceOutcome(input: {
     : input.pnl
   const positionCostPct =
     Number(input.positionCostPct) > 0 ? Number(input.positionCostPct) : 0.1
-  // Previous-position quality is stored after exactly one PositionCost. The
+  // Previous-position quality is stored after exactly one close cost. The
   // exchange PnL remains authoritative for reporting, but admission quality
-  // must use the same net result contract as every other strategy set.
+  // must use the same net result contract as every other strategy set: a
+  // simulated close pays the real round trip once (what the Set outcome of
+  // the very same close is charged in live-stage), PositionCost is only the
+  // unit of the ratio. Charging PositionCost alone (0.10 %) made a paper
+  // Signal result 0.05 percentage points better than its Set outcome.
   // Older close callers and deterministic tests may not yet carry pnlPct;
   // their signed PnL remains a percentage-compatible fallback.
   // A real close arrives venue-net (fees already paid); deducting the
-  // configured cost again made every live Signal result look one
-  // PositionCost worse than the exchange settled it.
+  // modelled cost again made every live Signal result look worse than the
+  // exchange settled it.
   const netMarketMovePct = input.pnlPctIsNet === true
     ? grossMarketMovePct
-    : netMovePctAfterPositionCost(grossMarketMovePct, positionCostPct)
+    : netMovePctAfterPositionCost(grossMarketMovePct, simulatedCloseCostPercent(positionCostPct))
   const costRelativeRatio = movePctToMainTradePfRatio(
     netMarketMovePct,
     positionCostPct,

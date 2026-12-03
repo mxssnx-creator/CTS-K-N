@@ -6748,6 +6748,99 @@ export async function getIndications(connectionId?: string, symbol?: string): Pr
   }
 }
 
+// ── Legacy aggregate `indications:{connectionId}` ─────────────────────────────────────────────────────────────────
+// One JSON array holding the last 2,500 indications of the connection (read by the position-readiness diagnostic).
+// It used to be read, parsed, extended, serialised and written back by EVERY symbol on EVERY cycle: about 2.4 MB each
+// way per call with 12 symbols, several times a second. That was the largest single JSON cost of the engine (9 % of its
+// busy time in a 40 s CPU profile, plus the garbage of two 2.4 MB strings per call) and a lost-update race between the
+// symbols of one pass. Appends are queued in memory (newest 2,500 per key) and written with ONE read-modify-write per
+// key at most every INDICATION_AGGREGATE_FLUSH_MS, in the order they were queued. The aggregate therefore lags the
+// engine by at most that long, and a process that stops loses at most that much of it; the canonical per-symbol
+// snapshots, the per-type keys and every counter are still written on every call.
+const INDICATION_AGGREGATE_MAX = 2500
+const INDICATION_AGGREGATE_FLUSH_MS = 2_000
+
+interface IndicationAggregateBuffer {
+  pending: any[]
+  timer: ReturnType<typeof setTimeout> | null
+  writing: Promise<void> | null
+}
+const indicationAggregateBuffers = new Map<string, IndicationAggregateBuffer>()
+
+function armIndicationAggregateFlush(key: string, buffer: IndicationAggregateBuffer): void {
+  if (buffer.timer) return
+  buffer.timer = setTimeout(() => {
+    buffer.timer = null
+    void flushIndicationAggregate(key)
+  }, INDICATION_AGGREGATE_FLUSH_MS)
+  // A pending aggregate write must never keep a process (or a test worker) alive.
+  ;(buffer.timer as { unref?: () => void }).unref?.()
+}
+
+function queueIndicationAggregate(key: string, indications: any[]): void {
+  let buffer = indicationAggregateBuffers.get(key)
+  if (!buffer) {
+    buffer = { pending: [], timer: null, writing: null }
+    indicationAggregateBuffers.set(key, buffer)
+  }
+  buffer.pending = buffer.pending.length === 0 ? indications.slice(-INDICATION_AGGREGATE_MAX) : buffer.pending.concat(indications)
+  if (buffer.pending.length > INDICATION_AGGREGATE_MAX) buffer.pending = buffer.pending.slice(-INDICATION_AGGREGATE_MAX)
+  if (!buffer.writing) armIndicationAggregateFlush(key, buffer)
+}
+
+async function writeIndicationAggregate(key: string, batch: any[]): Promise<void> {
+  try {
+    const client = getRedisClient()
+    let combined = batch
+    if (batch.length < INDICATION_AGGREGATE_MAX) {
+      const raw = await client.get(key)
+      let existing: any[] = []
+      if (raw) {
+        try {
+          const parsed = JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw))
+          if (Array.isArray(parsed)) existing = parsed
+        } catch { existing = [] }
+      }
+      combined = existing.length > 0 ? existing.concat(batch) : batch
+    }
+    // Keep latest 2500 (250 per symbol × 10 symbols typical)
+    if (combined.length > INDICATION_AGGREGATE_MAX) combined = combined.slice(-INDICATION_AGGREGATE_MAX)
+    await client.set(key, JSON.stringify(combined), { EX: 3600 } as any)
+  } catch (error) {
+    console.error(`[v0] Error storing indication aggregate for ${key}:`, error)
+  }
+}
+
+async function flushIndicationAggregate(key: string): Promise<void> {
+  const buffer = indicationAggregateBuffers.get(key)
+  if (!buffer) return
+  if (buffer.timer) {
+    clearTimeout(buffer.timer)
+    buffer.timer = null
+  }
+  // One read-modify-write per key at a time; what arrives meanwhile is written by the next flush.
+  if (buffer.writing) return buffer.writing
+  const batch = buffer.pending
+  buffer.pending = []
+  if (batch.length === 0) {
+    indicationAggregateBuffers.delete(key)
+    return
+  }
+  buffer.writing = writeIndicationAggregate(key, batch).finally(() => {
+    buffer.writing = null
+    if (buffer.pending.length > 0) armIndicationAggregateFlush(key, buffer)
+    else if (indicationAggregateBuffers.get(key) === buffer) indicationAggregateBuffers.delete(key)
+  })
+  return buffer.writing
+}
+
+/** Write every queued legacy aggregate now (shutdown paths and tests). */
+export async function flushIndicationAggregates(): Promise<void> {
+  for (let round = 0; round < 8 && indicationAggregateBuffers.size > 0; round++) {
+    await Promise.all([...indicationAggregateBuffers.keys()].map((key) => flushIndicationAggregate(key)))
+  }
+}
+
 /**
  * Store indications for a connection - HIGH FREQUENCY OPTIMIZED
  * Maintains independent sets per configuration type for optimal performance
@@ -6787,17 +6880,8 @@ export async function storeIndications(
     const snapshotIndexKey = `indications_snapshot:index:${connectionId}`
 
     // ── Legacy aggregate compatibility ────────────────────────────────────
-    const existingRaw = await client.get(mainKey)
-    let existing: any[] = []
-    if (existingRaw) {
-      try {
-        existing = JSON.parse(typeof existingRaw === "string" ? existingRaw : JSON.stringify(existingRaw))
-        if (!Array.isArray(existing)) existing = []
-      } catch { existing = [] }
-    }
-    existing.push(...newIndications)
-    // Keep latest 2500 (250 per symbol × 10 symbols typical)
-    if (existing.length > 2500) existing = existing.slice(-2500)
+    // Queued, not written here: see `queueIndicationAggregate`.
+    queueIndicationAggregate(mainKey, newIndications)
 
     // ── Per-type keys: group by type in ONE O(N) pass, NOT O(N²) ─────────
     // The previous implementation called `indications.filter(i => i.type === ind.type)`
@@ -6817,7 +6901,6 @@ export async function storeIndications(
       client.set(snapshotKey, JSON.stringify(newIndications), { EX: 3600 } as any),
       client.sadd(snapshotIndexKey, symbol),
       client.expire(snapshotIndexKey, 24 * 60 * 60),
-      client.set(mainKey, JSON.stringify(existing), { EX: 3600 } as any),
       ...Array.from(byType.entries()).map(([type, typeInds]) =>
         client.set(`indications:${connectionId}:${type}`, JSON.stringify(typeInds), { EX: 3600 } as any)
       ),

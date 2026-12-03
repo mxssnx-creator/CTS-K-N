@@ -1,6 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { performance } from "node:perf_hooks"
-import { LAST_N_STAGES, stageLastNAncestors, type LastNStage } from "@/lib/disjoint-last-n"
+import {
+  LAST_N_STAGES,
+  lanePoliciesForParent,
+  stageLastNAncestors,
+  stageLastNBaseLong,
+  stageLastNChoices,
+  stageLongMode,
+  type LastNStage,
+  type StageBlockPolicy,
+} from "@/lib/disjoint-last-n"
+import { LANE_CONFIG_NAMES, isLaneConfigName, laneConfigPolicies } from "@/lib/last-n-lane-configs"
 import { runDcaBacktest, type DcaBacktestCandle, type DcaBacktestEntry, type DcaBacktestTrade } from "@/lib/dca-backtest"
 import { DEFAULT_DCA_PROFILE, normalizeDcaProfile } from "@/lib/dca-strategy"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
@@ -31,15 +41,53 @@ const positive: BlockPolicy = { long: 10, short: 4, minimal: 1, shortPolarity: "
 const signed = (policy: BlockPolicy) => ["positive", "negative"].flatMap(shortPolarity =>
   ["positive", "negative"].map(minimalPolarity => ({ ...policy, shortPolarity, minimalPolarity } as BlockPolicy)))
 const perStage = (choose: (stage: LastNStage) => BlockPolicy[]) => LAST_N_STAGES.map(choose)
-type Grid = { name: string; stages: BlockPolicy[][]; legacyFloor?: boolean; execFloor?: number }
+type Grid = {
+  name: string
+  stages: BlockPolicy[][]
+  legacyFloor?: boolean
+  execFloor?: number
+  /** Present for production lane configurations: each parent evaluates only the lanes its Base lane allows. */
+  longModes?: Array<StageBlockPolicy["longMode"]>
+}
 const autoPfStudy = process.argv.includes("--auto-pf-study")
+const laneConfigArgument = process.argv.find(argument => argument.startsWith("--lane-configs="))
+const laneConfigNames = laneConfigArgument ? laneConfigArgument.slice("--lane-configs=".length).split(",").filter(Boolean) : undefined
+if (laneConfigNames) {
+  const unknown = laneConfigNames.filter(name => !isLaneConfigName(name))
+  if (laneConfigNames.length === 0 || unknown.length > 0) {
+    throw new Error(`Unknown lane configuration ${unknown.join(", ") || "(none)"}; choose from ${LANE_CONFIG_NAMES.join(", ")}`)
+  }
+}
+/**
+ * Whose closes judge a lane. symbol: this symbol and side only (the engine today). side: one side of the configuration
+ * across every symbol. config: the configuration's own closes across all symbols and both sides, so no single
+ * symbol can veto it (docs/config-wide-windows.md). The configuration here is one starter plan.
+ */
+type WindowScope = "symbol" | "side" | "config"
+const WINDOW_SCOPES: readonly WindowScope[] = ["symbol", "side", "config"]
+const scopeArgument = process.argv.find(argument => argument.startsWith("--window-scope="))
+const windowScope = (scopeArgument ? scopeArgument.slice("--window-scope=".length) : "symbol") as WindowScope
+if (!WINDOW_SCOPES.includes(windowScope)) throw new Error(`--window-scope must be one of ${WINDOW_SCOPES.join(", ")}`)
+const maxChildrenArgument = process.argv.find(argument => argument.startsWith("--max-children="))
+/** Most qualified children one parent passes to the next stage (production: lastNMaxChildrenPerParent); 0 keeps all. */
+const maxChildren = maxChildrenArgument ? Number(maxChildrenArgument.slice("--max-children=".length)) : 0
+if (!Number.isSafeInteger(maxChildren) || maxChildren < 0 || maxChildren > 64) throw new Error("--max-children must be a whole number from 0 to 64")
+/** Per-stage admitted-trade statistics, the unfiltered tape, and which lane types qualified. */
+const stageStats = autoPfStudy || laneConfigNames !== undefined || process.argv.includes("--stage-stats")
 const autoHoldStudy = process.argv.includes("--auto-hold-study")
 const holdArgument = process.argv.find(argument => argument.startsWith("--hold-minutes="))
 const holdMinutes = holdArgument ? Number(holdArgument.split("=")[1]) : 120
 if (!Number.isSafeInteger(holdMinutes) || holdMinutes < 5 || holdMinutes > 720) {
   throw new Error("Hold study requires a whole number from 5 to 720 minutes")
 }
-const GRIDS: Grid[] = autoPfStudy ? [
+const GRIDS: Grid[] = laneConfigNames ? laneConfigNames.map(name => {
+  const policies = laneConfigPolicies(name as (typeof LANE_CONFIG_NAMES)[number])
+  return {
+    name,
+    stages: LAST_N_STAGES.map(stage => stageLastNChoices(policies, stage)),
+    longModes: LAST_N_STAGES.map(stage => stageLongMode(policies, stage)),
+  }
+}) : autoPfStudy ? [
   { name: "signed-before", stages: perStage(() => signed(positive)), legacyFloor: true },
   ...[undefined, 1, 4, 7, 10].map(ratio => ({
     name: `signed-auto-${ratio ?? "off"}`,
@@ -78,10 +126,29 @@ const expandedPlans: Plan[] = sweep
 const PLANS = [...new Map(expandedPlans.map(plan => [
   [plan.entry, plan.tf, plan.tp, plan.sl, plan.adds].join("|"), plan,
 ])).values()]
-type Decision = { key: string; history: string; pf: number }
+type Decision = { key: string; history: string; pf: number; type?: string }
 type HoldStudyTrade = DcaBacktestTrade & { automaticHold?: boolean }
 type Fill = { closedAt: number; pnlPct: number; adds: number; automaticHold?: boolean }
-type Run = { fills: Fill[]; stageFills: Fill[][]; evaluated: number[]; passed: number[]; opportunities: number }
+type LaneTypeCounts = Map<string, [evaluated: number, passed: number]>
+type Run = {
+  fills: Fill[]
+  /** Every opportunity the tape offers, before any Last-N gate. */
+  rawFills: Fill[]
+  /** Trades each stage admits: some lane qualified at that stage and every stage before it. */
+  stageFills: Fill[][]
+  evaluated: number[]
+  passed: number[]
+  /** Qualified lanes carried on to the next stage (equal to `passed` unless a child limit applies). */
+  carried: number[]
+  /** Per stage: lane type (Long|Short|Last with conditions) -> [lanes evaluated, lanes qualified]. */
+  laneTypes: LaneTypeCounts[]
+  /** Per stage: lane type -> the trades some lane of that type carried on, to judge what each type selects. */
+  typeFills: Map<string, Fill[]>[]
+  opportunities: number
+}
+const laneTypeOf = (policy: BlockPolicy) =>
+  `l${policy.long}:s${policy.short}${policy.short === 0 ? "" : policy.shortPolarity === "positive" ? "p" : "n"}` +
+  `:m${policy.minimal}${policy.minimal === 0 ? "" : policy.minimalPolarity === "positive" ? "p" : "n"}`
 
 function aggregateCandles(candles: readonly DcaBacktestCandle[], minutes: number): DcaBacktestCandle[] {
   const aggregated: DcaBacktestCandle[] = []
@@ -127,22 +194,43 @@ function replayAutomaticHolds(trades: readonly DcaBacktestTrade[], bars: readonl
   })
 }
 
-function replay(trades: readonly HoldStudyTrade[], grid: Grid, start: number, cost: number): Run {
-  const result: Run = { fills: [], stageFills: [[], [], [], []], opportunities: 0, evaluated: [0, 0, 0, 0], passed: [0, 0, 0, 0] }
+const newRun = (): Run => ({
+  fills: [], rawFills: [], stageFills: [[], [], [], []], opportunities: 0, evaluated: [0, 0, 0, 0], passed: [0, 0, 0, 0], carried: [0, 0, 0, 0],
+  laneTypes: [new Map(), new Map(), new Map(), new Map()], typeFills: [new Map(), new Map(), new Map(), new Map()],
+})
+
+/**
+ * Replays the tapes of several markets (one entry per symbol) in time order. The scope decides which closes a lane
+ * sees: its own symbol's (one ring set per tape) or a shared ring set. Every close is booked, in exit order,
+ * before any later entry is judged, so no lane ever sees an outcome that had not happened yet.
+ */
+function replay(marketTapes: readonly (readonly HoldStudyTrade[])[], grid: Grid, start: number, cost: number, scope: WindowScope = "symbol"): Run[] {
+  const results = marketTapes.map(newRun)
+  const typeOfPolicy = new Map<BlockPolicy, string>()
+  const typeOf = (policy: BlockPolicy) => {
+    let type = typeOfPolicy.get(policy)
+    if (type === undefined) typeOfPolicy.set(policy, type = laneTypeOf(policy))
+    return type
+  }
   const retain = stageLastNRetention(grid.stages.flat())
-  const rings = new Map<string, string[]>()
+  const ringSets = scope === "symbol" ? marketTapes.map(() => new Map<string, string[]>()) : [new Map<string, string[]>()]
+  const ringsOf = (market: number) => ringSets[scope === "symbol" ? market : 0]
+  const rootOf = (trade: HoldStudyTrade) => scope === "config" ? "config" : trade.direction
   // qualified: the deepest stage's qualified lanes for this trade. Each one owns the outcome of its own exact path.
-  let pending: { trade: HoldStudyTrade; path?: Decision; stagesReached: number; qualified: Decision[] } | undefined
-  const bookClose = () => {
-    if (!pending) return
+  type Pending = { market: number; trade: HoldStudyTrade; path?: Decision; stagesReached: number; qualified: Decision[]; measured: boolean; typesByStage: string[][] }
+  const pendingByMarket: Array<Pending | undefined> = marketTapes.map(() => undefined)
+  const open = new Set<Pending>()
+  const bookClose = (pending: Pending) => {
     const { trade, path, qualified } = pending
+    const rings = ringsOf(pending.market)
+    const result = results[pending.market]
     const modelNet = trade.pnlPctOfInitialNotional - (cost - BASE_COST) * trade.volumeRatio
     const record = strategyOutcomeRecord({
       pnl: modelNet, pnlPct: modelNet, positionCostPct: POSITION_COST, drawdownMinutes: trade.drawdownTimeMin,
     })
     if (record) {
       // Every qualified lane records the trade once, so no lane depends on which sibling was chosen for the position.
-      const keys = [...new Set([trade.direction, ...qualified.flatMap(lane => stageLastNAncestors(lane.key))])]
+      const keys = [...new Set([rootOf(trade), ...qualified.flatMap(lane => stageLastNAncestors(lane.key))])]
       for (const key of keys) {
         const ring = rings.get(key) ?? []
         ring.unshift(record)
@@ -152,16 +240,43 @@ function replay(trades: readonly HoldStudyTrade[], grid: Grid, start: number, co
     }
     const fill = { closedAt: trade.exitTime, pnlPct: modelNet, adds: trade.dcaSteps, automaticHold: trade.automaticHold }
     if (path) result.fills.push(fill)
-    if (autoPfStudy) for (let stage = 0; stage < pending.stagesReached; stage++) result.stageFills[stage].push(fill)
-    pending = undefined
+    if (stageStats) {
+      if (pending.measured) result.rawFills.push(fill)
+      for (let stage = 0; stage < pending.stagesReached; stage++) {
+        result.stageFills[stage].push(fill)
+        for (const type of pending.typesByStage[stage]) {
+          const fills = result.typeFills[stage].get(type)
+          if (fills) fills.push(fill)
+          else result.typeFills[stage].set(type, [fill])
+        }
+      }
+    }
   }
-  for (const trade of trades) {
-    if (pending && pending.trade.exitTime >= trade.entryTime) continue
-    bookClose()
-    pending = { trade, stagesReached: 0, qualified: [] }
+  // Books, in exit order, every trade that had closed strictly before `before`.
+  const flush = (before: number) => {
+    if (open.size === 0) return
+    const closed = [...open].filter(item => item.trade.exitTime < before)
+      .sort((a, b) => a.trade.exitTime - b.trade.exitTime || a.market - b.market)
+    for (const item of closed) {
+      open.delete(item)
+      pendingByMarket[item.market] = undefined
+      bookClose(item)
+    }
+  }
+  const events = marketTapes.flatMap((trades, market) => trades.map(trade => ({ market, trade })))
+  if (marketTapes.length > 1) events.sort((a, b) => a.trade.entryTime - b.trade.entryTime || a.market - b.market)
+  for (const { market, trade } of events) {
+    flush(trade.entryTime)
+    // One position at a time per symbol: a trade that opens while this symbol's previous one is still open is skipped.
+    if (pendingByMarket[market]) continue
+    const pending: Pending = { market, trade, stagesReached: 0, qualified: [], measured: trade.entryTime >= start, typesByStage: [] }
+    pendingByMarket[market] = pending
+    open.add(pending)
     if (trade.entryTime < start) continue
+    const result = results[market]
+    const rings = ringsOf(market)
     result.opportunities++
-    let parents: Decision[] = [{ key: trade.direction, history: trade.direction, pf: 0 }]
+    let parents: Decision[] = [{ key: rootOf(trade), history: rootOf(trade), pf: 0 }]
     const tapes = new Map<string, StageLastNTape>()
     for (let index = 0; index < LAST_N_STAGES.length && parents.length > 0; index++) {
       const stage = LAST_N_STAGES[index]
@@ -171,35 +286,79 @@ function replay(trades: readonly HoldStudyTrade[], grid: Grid, start: number, co
         ? (prefix: BlockPrefix, policy: BlockPolicy) => Math.max(finalFloor, settledBlockProfitFactorFloor(prefix, policy))
         : undefined
       const children: Decision[] = []
-      for (const parent of parents) for (const policy of grid.stages[index]) {
-        result.evaluated[index]++
-        const key = stageLastNLaneKey(parent.key, stage, policy)
-        const evidence = Array.from(new Set([key, parent.key, parent.history]))
-        for (const item of evidence) {
-          const ring = rings.get(item)
-          if (ring && !stageTapes.has(item)) stageTapes.set(item, prepareStageLastNTape(ring, floor))
+      const laneTypes = result.laneTypes[index]
+      for (const parent of parents) {
+        // A lane that started at Long 20 is judged on Long 20 or no Long, never on Long 50.
+        const lanes = grid.longModes
+          ? lanePoliciesForParent(grid.stages[index], grid.longModes[index], stageLastNBaseLong(parent.key))
+          : grid.stages[index]
+        const qualifiedHere: Decision[] = []
+        for (const policy of lanes) {
+          result.evaluated[index]++
+          const counts = stageStats ? laneTypes.get(typeOf(policy)) ?? (laneTypes.set(typeOf(policy), [0, 0]), laneTypes.get(typeOf(policy))!) : undefined
+          if (counts) counts[0]++
+          const key = stageLastNLaneKey(parent.key, stage, policy)
+          const evidence = Array.from(new Set([key, parent.key, parent.history]))
+          for (const item of evidence) {
+            const ring = rings.get(item)
+            if (ring && !stageTapes.has(item)) stageTapes.set(item, prepareStageLastNTape(ring, floor))
+          }
+          const selected = selectStageLastNWindow(evidence, stageTapes, policy, {
+            minProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage],
+            maxDrawdownTime: 240,
+          })
+          if (selected) {
+            result.passed[index]++
+            if (counts) counts[1]++
+            qualifiedHere.push({ key, history: selected.historySetKey, pf: selected.stats.positionCostRatio, ...(stageStats && { type: typeOf(policy) }) })
+          }
         }
-        const selected = selectStageLastNWindow(evidence, stageTapes, policy, {
-          minProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage],
-          maxDrawdownTime: 240,
-        })
-        if (selected) {
-          result.passed[index]++
-          children.push({ key, history: selected.historySetKey, pf: selected.stats.positionCostRatio })
-        }
+        // Bounded fan-out, as in production: a parent passes its best children on (highest PositionCost ratio, ties by key).
+        children.push(...(maxChildren > 0 && qualifiedHere.length > maxChildren
+          ? qualifiedHere.sort((a, b) => (b.pf - a.pf) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, maxChildren)
+          : qualifiedHere))
       }
+      result.carried[index] += children.length
       parents = children
       if (children.length > 0) {
         pending.stagesReached++
         pending.qualified = children
+        if (stageStats) pending.typesByStage[index] = [...new Set(children.map(child => child.type!))]
       }
     }
     const choice = parents.reduce<Decision | undefined>((best, row) =>
       !best || row.pf > best.pf || (row.pf === best.pf && row.key < best.key) ? row : best, undefined)
     pending.path = choice
   }
-  bookClose()
-  return result
+  flush(Infinity)
+  return results
+}
+
+function mergeLaneTypes(maps: readonly LaneTypeCounts[]): Record<string, [number, number]> {
+  const merged = new Map<string, [number, number]>()
+  for (const map of maps) for (const [type, [evaluated, passed]] of map) {
+    const total = merged.get(type) ?? [0, 0]
+    total[0] += evaluated
+    total[1] += passed
+    merged.set(type, total)
+  }
+  return Object.fromEntries([...merged].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+}
+
+/** What the trades carried by each lane type did inside the window (types overlap: a trade counts for every type that carried it). */
+function mergeTypeFills(maps: readonly Map<string, Fill[]>[], from: number, to: number) {
+  const merged = new Map<string, Fill[]>()
+  for (const map of maps) for (const [type, fills] of map) {
+    const all = merged.get(type)
+    if (all) for (const fill of fills) all.push(fill)
+    else merged.set(type, [...fills])
+  }
+  const rows: Array<[string, { positions: number; grossProfit: number; grossLoss: number; netUsd: number }]> = []
+  for (const [type, fills] of [...merged].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const { positions, grossProfit, grossLoss, netUsd } = measure(fills, from, to)
+    if (positions > 0) rows.push([type, { positions, grossProfit, grossLoss, netUsd }])
+  }
+  return Object.fromEntries(rows)
 }
 
 function measure(fills: Fill[], from: number, to: number) {
@@ -234,7 +393,7 @@ function measure(fills: Fill[], from: number, to: number) {
 
 const [inputPath, outputPath, ...options] = process.argv.slice(2)
 const frozenPath = sweep ? options[options.indexOf("--sweep") + 1] : undefined
-if (!inputPath || !outputPath) throw new Error("Usage: last-n-stage-market-replay.ts STUDY.json RESULTS.json [--sweep [FROZEN.json]] [--auto-pf-study] [--hold-minutes=N] [--auto-hold-study]")
+if (!inputPath || !outputPath) throw new Error("Usage: last-n-stage-market-replay.ts STUDY.json RESULTS.json [--sweep [FROZEN.json]] [--auto-pf-study] [--hold-minutes=N] [--auto-hold-study] [--lane-configs=a,b,...] [--stage-stats] [--max-children=N] [--window-scope=symbol|side|config]")
 const frozen: Array<{ plan: string; windows: string }> | undefined = frozenPath && !frozenPath.startsWith("--") ? JSON.parse(readFileSync(frozenPath, "utf8")) : undefined
 const periods = JSON.parse(readFileSync(inputPath, "utf8")) as ReplayPeriod[]
 const began = performance.now()
@@ -249,7 +408,7 @@ const study = periods.map(period => {
   }
   const rows = PLANS.filter(plan => !holdArgument || holdMinutes % plan.tf === 0)
     .flatMap(plan => GRIDS.filter(grid => !frozen || frozen.some(row => row.plan === plan.name && row.windows === grid.name))
-    .map(grid => ({ plan, grid, markets: Array<[Run, Run]>() })))
+    .map(grid => ({ plan, grid, markets: Array<[Run, Run]>(), tapes: Array<readonly HoldStudyTrade[]>() })))
   if (rows.length === 0) throw new Error("The frozen profiles matched no configured replay profiles")
   for (const market of period.markets) {
     const candles = loadReplayCandles(market, period)
@@ -267,10 +426,21 @@ const study = periods.map(period => {
     for (const row of rows) {
       const baseline = tradeTapes.get(row.plan.name)!
       const trades = autoHoldStudy && row.plan.adds === 0 ? replayAutomaticHolds(baseline, aggregated.get(row.plan.tf)!, row.plan.tf) : baseline
-      row.markets.push([
-        replay(trades, row.grid, period.warmupEnd, BASE_COST),
-        replay(trades, row.grid, period.warmupEnd, STRESS_COST),
-      ])
+      if (windowScope === "symbol") {
+        row.markets.push([
+          replay([trades], row.grid, period.warmupEnd, BASE_COST)[0],
+          replay([trades], row.grid, period.warmupEnd, STRESS_COST)[0],
+        ])
+      } else row.tapes.push(trades)
+    }
+  }
+  // Shared windows judge a lane on closes from every symbol, so all markets are replayed together, in time order.
+  if (windowScope !== "symbol") {
+    for (const row of rows) {
+      const normal = replay(row.tapes, row.grid, period.warmupEnd, BASE_COST, windowScope)
+      const stress = replay(row.tapes, row.grid, period.warmupEnd, STRESS_COST, windowScope)
+      row.markets = normal.map((run, index): [Run, Run] => [run, stress[index]])
+      row.tapes = []
     }
   }
   const summarize = (runs: Run[], from: number, to: number) => measure(runs.flatMap(run => run.fills), from, to)
@@ -286,9 +456,16 @@ const study = periods.map(period => {
       opportunities: normal.reduce((sum, run) => sum + run.opportunities, 0),
       stageEvaluated: LAST_N_STAGES.map((_, index) => normal.reduce((sum, run) => sum + run.evaluated[index], 0)),
       stagePassed: LAST_N_STAGES.map((_, index) => normal.reduce((sum, run) => sum + run.passed[index], 0)),
-      ...(autoPfStudy && {
+      stageCarried: LAST_N_STAGES.map((_, index) => normal.reduce((sum, run) => sum + run.carried[index], 0)),
+      ...(stageStats && {
+        rawDevelopment: measure(normal.flatMap(run => run.rawFills), period.warmupEnd, period.selectionEnd),
+        rawValidation: measure(normal.flatMap(run => run.rawFills), period.selectionEnd, period.end),
+        rawValidationStress: measure(stress.flatMap(run => run.rawFills), period.selectionEnd, period.end),
+        stageDevelopment: LAST_N_STAGES.map((_, index) => measure(normal.flatMap(run => run.stageFills[index]), period.warmupEnd, period.selectionEnd)),
         stageValidation: LAST_N_STAGES.map((_, index) => measure(normal.flatMap(run => run.stageFills[index]), period.selectionEnd, period.end)),
         stageValidationStress: LAST_N_STAGES.map((_, index) => measure(stress.flatMap(run => run.stageFills[index]), period.selectionEnd, period.end)),
+        laneTypes: LAST_N_STAGES.map((_, index) => mergeLaneTypes(normal.map(run => run.laneTypes[index]))),
+        laneTypeValidation: LAST_N_STAGES.map((_, index) => mergeTypeFills(normal.map(run => run.typeFills[index]), period.selectionEnd, period.end)),
       }),
     }
   })
@@ -306,5 +483,7 @@ const study = periods.map(period => {
 })
 writeFileSync(outputPath, JSON.stringify({
   costsPct: { base: BASE_COST, stress: STRESS_COST }, notionalUsd: NOTIONAL, startingEquityUsd: STARTING_EQUITY,
-  grid: GRIDS, holdMinutes, automaticHold: autoHoldStudy, study, elapsedMs: performance.now() - began, maxRssKiB: process.resourceUsage().maxRSS,
+  grid: GRIDS.map(grid => ({ name: grid.name, lanesPerStage: grid.stages.map(lanes => lanes.length), longModes: grid.longModes,
+    ...(laneConfigNames ? {} : { stages: grid.stages }), legacyFloor: grid.legacyFloor, execFloor: grid.execFloor })),
+  laneConfigs: laneConfigNames, maxChildren, windowScope, holdMinutes, automaticHold: autoHoldStudy, study, elapsedMs: performance.now() - began, maxRssKiB: process.resourceUsage().maxRSS,
 }, null, 2) + "\n")

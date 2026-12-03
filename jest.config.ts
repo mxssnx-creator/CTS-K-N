@@ -6,7 +6,7 @@ const config: Config = {
   testEnvironment: "node",
   globalSetup: "<rootDir>/jest.global-setup.js",
   // Per-worker Redis database so real-Redis runs can be parallel.
-  setupFiles: ["<rootDir>/__tests__/support/per-worker-redis.cjs"],
+  setupFiles: ["<rootDir>/__tests__/support/scrub-ambient-live-env.cjs", "<rootDir>/__tests__/support/per-worker-redis.cjs"],
   setupFilesAfterEnv: [
     "<rootDir>/__tests__/support/per-file-redis-reset.ts",
     "<rootDir>/__tests__/diagnostic-cleanup.ts",

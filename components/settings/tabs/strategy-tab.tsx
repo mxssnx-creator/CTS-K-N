@@ -1,6 +1,21 @@
 "use client"
 import {BlockPolicyFields} from "@/shared/cts-lastn/fields"
-import { LAST_N_STAGES, baseLongChoices, defaultStageLastNGrid, normalizeStageAutoPfRatio, stageBlockPolicies, type LastNStage, type StageBlockPolicy } from "@/lib/disjoint-last-n"
+import {
+  LAST_N_STAGES,
+  baseLongChoices,
+  defaultStageLastNGrid,
+  ensureProcessingStageLastN,
+  lanePoliciesForParent,
+  normalizeLastNMaxChildren,
+  normalizeStageAutoPfRatio,
+  stageBlockPolicies,
+  stageLastNChoices,
+  stageLongMode,
+  type LastNStage,
+  type StageBlockPolicy,
+  type StageCountOption,
+} from "@/lib/disjoint-last-n"
+import { DEFAULT_LIVE_EXPOSURE_CAPS, LIVE_EXPOSURE_CAP_RANGE, normalizeLiveExposureCaps } from "@/lib/live-exposure-caps"
 import { type Polarity } from "@/shared/cts-lastn/blocks"
 import {VolumeRatioSliders} from "@/shared/cts-volume/sliders.tsx"
 import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolveTrailingSwitch } from "@/lib/strategy-execution-policy"
@@ -91,6 +106,46 @@ function PresetOptimizerSlider({
   )
 }
 
+const SHORT_COUNT_CHOICES = [0, 4, 8, 12, 16, 20, 24]
+const LAST_COUNT_CHOICES = [0, 1, 2, 3, 4, 5]
+
+/** Short or Last choices as explicit (count, condition) pairs; a count of 0 omits the block. */
+function countOptionsOf(counts: number[], conditions: Polarity[], options?: StageCountOption[]): StageCountOption[] {
+  if (options) return options
+  return counts.flatMap(count => (count === 0 ? ["positive" as Polarity] : conditions).map(polarity => ({ count, polarity })))
+}
+
+function CountOptionToggles({ label, ariaPrefix, choices, options, onChange }: {
+  label: string
+  ariaPrefix: string
+  choices: number[]
+  options: StageCountOption[]
+  onChange: (options: StageCountOption[]) => void
+}) {
+  const has = (count: number, polarity: Polarity) => options.some(option => option.count === count && option.polarity === polarity)
+  const counts = [...new Set([...choices, ...options.map(option => option.count)])].sort((a, b) => a - b)
+  const toggle = (count: number, polarity: Polarity) => {
+    const next = has(count, polarity)
+      ? options.filter(option => !(option.count === count && option.polarity === polarity))
+      : [...options, { count, polarity }]
+    if (next.length) onChange(next)
+  }
+  return (
+    <fieldset className="grid gap-1 text-sm">
+      <legend>{label}</legend>
+      <div className="flex flex-wrap gap-1">
+        {counts.flatMap(count => (count === 0 ? ["positive" as Polarity] : ["positive", "negative"] as Polarity[]).map(polarity => (
+          <label key={`${count}-${polarity}`} className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs">
+            <input type="checkbox" checked={has(count, polarity)} onChange={() => toggle(count, polarity)}
+              aria-label={`${ariaPrefix} ${count === 0 ? "omitted" : `${count} ${polarity}`}`} />
+            {count === 0 ? "Omit" : `${count} ${polarity === "positive" ? "+" : "\u2212"}`}
+          </label>
+        )))}
+      </div>
+    </fieldset>
+  )
+}
+
 function LastNGridFields({ stage, policy, onChange }: {
   stage: LastNStage
   policy: StageBlockPolicy
@@ -99,32 +154,20 @@ function LastNGridFields({ stage, policy, onChange }: {
   const defaults = defaultStageLastNGrid()
   const grid = policy.grid
   const stageLabel = stage === "live" ? "Exec / Live" : stage
-  const counts = (key: "long" | "short" | "minimal", label: string) => grid && (
+  // Main, Real and Exec / Live continue a Base lane: with Long taken from it, Long is not chosen here.
+  const longFollowsBase = policy.longMode === "inherit" || policy.longMode === "both" || policy.longMode === "none"
+  const longCounts = grid && !longFollowsBase && (
     <label className="grid gap-1 text-sm">
-      {label} closes
-      <select multiple aria-label={`${stageLabel} ${label} choices`} size={5}
-        className="rounded-md border bg-background p-1" value={grid[key].map(String)}
+      Long closes
+      <select multiple aria-label={`${stageLabel} Long choices`} size={5}
+        className="rounded-md border bg-background p-1" value={grid.long.map(String)}
         onChange={event => {
           const values = Array.from(event.target.selectedOptions, option => Number(option.value))
-          if (values.length) onChange({ ...policy, grid: { ...grid, [key]: values } })
+          if (values.length) onChange({ ...policy, grid: { ...grid, long: values } })
         }}>
-        {[...new Set([0, ...defaults[key], ...grid[key]])].sort((a, b) => a - b).map(value => (
+        {[...new Set([0, ...defaults.long, ...grid.long])].sort((a, b) => a - b).map(value => (
           <option key={value} value={value}>{value === 0 ? "Omit" : value}</option>
         ))}
-      </select>
-    </label>
-  )
-  const signs = (key: "shortPolarity" | "minimalPolarity", label: string) => grid && (
-    <label className="grid gap-1 text-sm">
-      {label} conditions
-      <select multiple aria-label={`${stageLabel} ${label} conditions`} size={2}
-        className="rounded-md border bg-background p-1" value={grid[key]}
-        onChange={event => {
-          const values = Array.from(event.target.selectedOptions, option => option.value as Polarity)
-          if (values.length) onChange({ ...policy, grid: { ...grid, [key]: values } })
-        }}>
-        <option value="positive">Positive</option>
-        <option value="negative">Negative</option>
       </select>
     </label>
   )
@@ -137,20 +180,46 @@ function LastNGridFields({ stage, policy, onChange }: {
         })} />
         Evaluate independent {stageLabel} window combinations
       </label>
-      {grid && <div className="grid gap-3 sm:grid-cols-3">
-        {counts("long", "Long")}{counts("short", "Short")}{counts("minimal", "Last")}
-        {signs("shortPolarity", "Short")}{signs("minimalPolarity", "Last")}
+      {grid && <div className="grid gap-3">
+        {longCounts}
+        {longFollowsBase && <p className="text-xs text-muted-foreground">
+          {policy.longMode === "none" ? "No Long window." : "Long follows each lane's own Base Long" + (policy.longMode === "both" ? ", or no Long." : ".")}
+        </p>}
+        <CountOptionToggles label="Short window (+ positive results, − negative results; Omit = no Short block)"
+          ariaPrefix={`${stageLabel} Short`} choices={SHORT_COUNT_CHOICES}
+          options={countOptionsOf(grid.short, grid.shortPolarity, grid.shortOptions)}
+          onChange={shortOptions => onChange({ ...policy, grid: { ...grid, shortOptions } })} />
+        <CountOptionToggles label="Last window (+ positive results, − negative results; Omit = no Last block)"
+          ariaPrefix={`${stageLabel} Last`} choices={LAST_COUNT_CHOICES}
+          options={countOptionsOf(grid.minimal, grid.minimalPolarity, grid.minimalOptions)}
+          onChange={minimalOptions => onChange({ ...policy, grid: { ...grid, minimalOptions } })} />
       </div>}
     </div>
   )
 }
 
+const MAX_CHILDREN_CHOICES = [0, 1, 2, 3, 4, 6, 8, 12, 16, 32, 64]
+const LIVE_CAP_FIELDS = [
+  { key: "perSymbol", setting: "liveMaxPositionsPerSymbol", label: "per symbol" },
+  { key: "perDirection", setting: "liveMaxPositionsPerDirection", label: "per symbol and direction" },
+  { key: "perIndication", setting: "liveMaxPositionsPerIndication", label: "per symbol, direction and indication" },
+  { key: "perConfig", setting: "liveMaxPositionsPerConfig", label: "per configuration" },
+] as const
+
 export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps) {
   const [strategySubTab, setStrategySubTab] = useState("main")
   const [strategyMainSubTab, setStrategyMainSubTab] = useState("base")
   const [lastNError, setLastNError] = useState("")
-  const lastNPolicies = stageBlockPolicies(settings.lastNBlocks)
+  // What the engine runs: empty settings resolve to the default lanes, so the editor shows (and edits) those.
+  const lastNPolicies = ensureProcessingStageLastN(stageBlockPolicies(settings.lastNBlocks), normalizeStageAutoPfRatio(settings.strategyAutoPfRatio))
   const hasBaseLong = baseLongChoices(lastNPolicies).length > 0
+  const lastNLaneCount = (stage: LastNStage) => {
+    const choices = stageLastNChoices(lastNPolicies, stage)
+    return stage === "base"
+      ? choices.length
+      : lanePoliciesForParent(choices, stageLongMode(lastNPolicies, stage), baseLongChoices(lastNPolicies)[0] ?? null).length
+  }
+  const liveCaps = normalizeLiveExposureCaps(settings)
   const updateLastN = (stage: LastNStage, value?: StageBlockPolicy) => {
     try {
       const next = { ...lastNPolicies }
@@ -224,19 +293,48 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
             <BlockPolicyFields label={`${stage === "live" ? "Exec / Live" : stage} Last-N blocks`} value={policy}
               onChange={value => updateLastN(stage, value && { ...policy, ...value })} />
             {policy && <LastNGridFields stage={stage} policy={policy} onChange={value => updateLastN(stage, value)} />}
+            {policy && <p className="mb-2 text-xs text-muted-foreground">
+              {lastNLaneCount(stage)} lanes per {stage === "base" ? "Set" : "parent lane"}
+            </p>}
             {policy && stage !== "base" && <label className="flex items-center gap-2 text-sm">
               {stage === "live" ? "Exec / Live" : stage} Long choices
               <select className="rounded-md border bg-background p-1" value={policy.longMode ?? "configured"}
                 onChange={event => updateLastN(stage, { ...policy, longMode: event.target.value as StageBlockPolicy["longMode"] })}>
                 <option value="configured">Use configured counts</option>
-                <option value="inherit" disabled={!hasBaseLong}>Use Base Long</option>
+                <option value="inherit" disabled={!hasBaseLong}>Each lane's own Base Long</option>
                 <option value="none">Omit Long</option>
-                <option value="both" disabled={!hasBaseLong}>Evaluate Base Long and omitted Long</option>
+                <option value="both" disabled={!hasBaseLong}>Each lane's own Base Long, and no Long</option>
               </select>
             </label>}
           </div>
         })}
+        <label className="mt-3 flex items-center justify-between text-sm">Best lanes a parent passes to the next stage (0 = all)
+          <select aria-label="Best lanes a parent passes on" className="rounded-md border bg-background p-1"
+            value={normalizeLastNMaxChildren(settings.lastNMaxChildrenPerParent)}
+            onChange={event => handleSettingChange("lastNMaxChildrenPerParent", Number(event.target.value))}>
+            {MAX_CHILDREN_CHOICES.map(count => <option key={count} value={count}>{count === 0 ? "All qualified" : count}</option>)}
+          </select>
+        </label>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Each parent lane keeps its best children (highest PositionCost ratio) and drops the rest, so Sets and work stop multiplying at every stage. The default is All qualified (no limit); a number is an opt-in cap.
+        </p>
+        <button type="button" className="mt-3 rounded-md border px-3 py-1 text-xs"
+          onClick={() => { handleSettingChange("lastNBlocks", {}); setLastNError("") }}>
+          Restore the default lanes
+        </button>
         {lastNError && <p className="text-sm text-destructive" role="alert">{lastNError}</p>}
+      </CardContent></Card>
+      <Card><CardHeader><CardTitle>Live exposure caps</CardTitle><CardDescription>Most Sets that may hold or take a fresh Live entry (No limit = unrestricted). The default is no limit at all: each qualified Set, every Last-N lane included, takes its own one position (one active position per exact symbol, direction, indication, type, configuration and Set). Sets that already hold a position are never removed; a cap only defers new entries, best evidence first.</CardDescription></CardHeader><CardContent className="space-y-2">
+        {LIVE_CAP_FIELDS.map(({ key, setting, label }) => (
+          <label key={key} className="flex items-center justify-between text-sm">Positions {label}
+            <select aria-label={`Live positions ${label}`} className="rounded-md border bg-background p-1"
+              value={liveCaps[key]} onChange={event => handleSettingChange(setting, Number(event.target.value))}>
+              {Array.from({ length: LIVE_EXPOSURE_CAP_RANGE.max - LIVE_EXPOSURE_CAP_RANGE.min + 1 }, (_, index) => LIVE_EXPOSURE_CAP_RANGE.min + index).map(value => (
+                <option key={value} value={value}>{value === 0 ? "No limit" : value}{value === DEFAULT_LIVE_EXPOSURE_CAPS[key] ? " (default)" : ""}</option>
+              ))}
+            </select>
+          </label>
+        ))}
       </CardContent></Card>
       <Card>
         <CardHeader><CardTitle>Strategy processing · Normal & Trailing</CardTitle><CardDescription>Normal keeps calculated evidence for additional strategies when disabled. Standalone Normal and Trailing entries require Normal. Trailing off applies across every strategy. Overall and range switches must both allow processing.</CardDescription></CardHeader>
