@@ -6,6 +6,7 @@
 import { getSettings, setSettings } from "@/lib/redis-db"
 import { sql } from "@/lib/db"
 import { calculateSignedResultR } from "@/lib/profit-factor"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import {
   normalizePositionCostPercent,
   stopLossPositionCostRatioToPercent,
@@ -21,7 +22,10 @@ interface BacktestTrade {
   exit_time: Date
   profit_loss: number
   gross_profit_loss: number
+  /** PositionCost in price units: the R unit and per-trade risk budget. */
   position_cost: number
+  /** What the close paid (the real round trip) in price units; profit_loss is net of it. */
+  close_cost?: number
   signedResultR: number
   profit_factor: number
   signed_result_r: number
@@ -390,12 +394,17 @@ export class BacktestEngine {
       exitTime = currentTime
     }
 
-    // Calculate a closed, net result.  Position cost is deducted exactly once
-    // before every PF/DDT/Sharpe input; the gross number remains auditable.
+    // Calculate a closed, net result.  The close pays the real round trip
+    // (`simulatedCloseCostPercent`, the one cost every simulated close in the
+    // engine is charged) exactly once before every PF/DDT/Sharpe input; the
+    // gross number remains auditable. PositionCost stays the R unit and the
+    // per-trade risk budget (`position_cost`), it is not the fee.
     const grossProfitLoss = side === "long" ? exitPrice - entryPrice : entryPrice - exitPrice
     const positionCost = entryPrice * (positionCostPct / 100)
-    const profitLoss = grossProfitLoss - positionCost
-    const signedResultR = calculateSignedResultR(entryPrice, exitPrice, side, positionCostPct)
+    const chargedCostPct = simulatedCloseCostPercent(positionCostPct)
+    const closeCost = entryPrice * (chargedCostPct / 100)
+    const profitLoss = grossProfitLoss - closeCost
+    const signedResultR = calculateSignedResultR(entryPrice, exitPrice, side, positionCostPct, chargedCostPct)
 
     return {
       symbol,
@@ -407,6 +416,7 @@ export class BacktestEngine {
       profit_loss: profitLoss,
       gross_profit_loss: grossProfitLoss,
       position_cost: positionCost,
+      close_cost: closeCost,
       signedResultR,
       // Compatibility field intentionally remains signed Result-R. Clamping
       // below-zero values erased losses and falsely reported them as neutral.

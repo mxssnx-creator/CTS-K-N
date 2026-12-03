@@ -34,7 +34,7 @@ Main, Real and Live count their own Sets, all of which descend from Base-valid p
 ## How Base judges a Set
 
 1. **History window** (`selectBaseHistoryWindow`, `lib/strategy-coordinator.ts`). The Set's own result ring is used once it holds `prevPosMinCount` canonical closes. Until then the Set uses its symbol × type × direction bucket `pos_ring:{conn}:{symbol}:{type}:{direction}`.
-2. **PF.** With enough measured closes, the Set's PF is min(raw indication PF, mean PositionCost ratio of the window). Ratio = 1 + net % / PositionCost × 0.1, net after the real round trip (`simulatedCloseCostPercent`, 0.15 % systemwide).
+2. **PF.** With enough measured closes, the Set's PF is min(raw indication PF, mean PositionCost ratio of the window). Ratio = 1 + net % / PositionCost × 0.1, net after the real round trip (`simulatedCloseCostPercent`, 0.15 % systemwide). Both operands are on that one basis: the raw indication PF (forward outcomes of the indication set, TS and Lua) pays the real round trip once like the measured closes, and PositionCost is only the unit. Until 2026-12-03 the raw indication PF, the paper Signal outcome, the legacy position flow, the backtest and the preset ranking deducted PositionCost (0.10 %) alone, 0.05 percentage points more favourable than the Set outcome of the same close (`__tests__/unit/cost-basis-single-source.test.ts`).
 3. **Gate** (`createMainSets`):
    - too little history → awaiting;
    - PF < 1.10 or DDT too high → rejected;

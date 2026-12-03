@@ -38,14 +38,16 @@ describe("indication outcome PositionCost basis", () => {
     expect(pending).toHaveLength(1)
   })
 
-  test("maps realized outcomes with one gross cost as neutral", () => {
+  test("maps realized outcomes with one gross close cost as neutral", () => {
     const processor = Object.create(IndicationSetsProcessor.prototype) as any
     processor.trendPositionCostPct = 0.1
 
-    // Outcome aggregates are stored as decimal returns, so 0.001 = 0.10%.
-    expect(processor.outcomePerformanceFromStats(0.001, 0, 1).positionCostRatio)
+    // Outcome aggregates are stored as decimal returns, so 0.0015 = 0.15%.
+    // The gross move pays the real round trip (0.15%) once, like every
+    // simulated close; PositionCost (0.10%) is the unit of the ratio.
+    expect(processor.outcomePerformanceFromStats(0.0015, 0, 1).positionCostRatio)
       .toBeCloseTo(1, 12)
-    expect(processor.outcomePerformanceFromStats(0.002, 0, 1).positionCostRatio)
+    expect(processor.outcomePerformanceFromStats(0.0025, 0, 1).positionCostRatio)
       .toBeCloseTo(1.1, 12)
   })
 
@@ -53,19 +55,20 @@ describe("indication outcome PositionCost basis", () => {
     const processor = Object.create(IndicationSetsProcessor.prototype) as any
     processor.trendPositionCostPct = 0.1
     const sample = processor.createOutcomeSample({
-      grossMoveFraction: 0.002, // +0.20% gross market move
+      grossMoveFraction: 0.0025, // +0.25% gross market move
       netPnlPct: -0.06, // accounting result may include separate venue fees
       costPct: 0.26,
     })
 
     expect(sample).toMatchObject({
       basis: "gross_market_move_v2",
-      profit: 0.002,
+      profit: 0.0025,
       loss: 0,
       netPnlPct: -0.06,
     })
-    // The stage consumes 0.20% gross and deducts its configured 0.10%
-    // PositionCost exactly once, independently of the accounting fee field.
+    // The stage consumes 0.25% gross and deducts the real 0.15% round trip
+    // exactly once, independently of the accounting fee field (net +0.10% =
+    // one PositionCost = ratio 1.10).
     expect(processor.outcomePerformanceFromStats(sample.profit, sample.loss, 1).positionCostRatio)
       .toBeCloseTo(1.1, 12)
   })
@@ -75,8 +78,11 @@ describe("indication outcome PositionCost basis", () => {
       path.join(process.cwd(), "lib/indication-sets-processor.ts"),
       "utf8",
     )
-    expect(source).toContain("local netMovePct = averageMovePct - positionCostPct")
+    expect(source).toContain("local closeCostPct = tonumber(ARGV[6 + itemCount * 6]) or positionCostPct")
+    expect(source).toContain("local netMovePct = averageMovePct - closeCostPct")
     expect(source).toContain("1 + (netMovePct / positionCostPct) * 0.1")
+    // The TS side hands the script the same charged cost it uses itself.
+    expect(source).toContain("String(simulatedCloseCostPercent(this.trendPositionCostPct)),")
     expect(source).toContain('const OUTCOME_SAMPLE_BASIS = "gross_market_move_v2"')
     expect(source).toContain("local basis = ARGV[5] or \"\"")
   })

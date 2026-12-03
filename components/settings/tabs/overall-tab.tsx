@@ -336,7 +336,7 @@ export function OverallTab({
                     <div>
                       <Label>Minimum Volume Enforcement</Label>
                       <p className="text-xs text-muted-foreground">
-                        Size every live order at the smallest quantity the exchange executes (minimum quantity or notional on the quantity step); Block/DCA legs keep their ratio to it. Off: size from PositionCost and the volume factors.
+                        Size every live order from the smallest quantity the exchange executes (minimum quantity or notional on the quantity step). The live volume factor scales it: 0.1 (default) to 1 is the minimum itself, 10 is ten times the minimum (ordinary ceiling); Block/DCA legs keep their ratio to it. Off: size from PositionCost and the volume factors, never below the minimum. The account stop-loss risk budget applies in both modes.
                       </p>
                     </div>
                     <Switch

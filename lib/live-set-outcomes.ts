@@ -21,6 +21,7 @@ import {AUTO_PF_CALIBRATION,LAST_N_OUTCOME_RING_CAP,blockRequired,type BlockPoli
  * split the PnL by their Set ratios; every other lineage key realised the
  * whole position.
  */
+import { scriptedLaneClosedCounts, type LaneCloseHits } from "@/lib/lane-closed-counts"
 import { getRedisClient } from "@/lib/redis-db"
 import {
   derivePosWindowStats,
@@ -283,6 +284,19 @@ function pipelineValue(raw: unknown): unknown {
 function isOutcomeCount(raw: unknown): boolean {
   return (typeof raw === "number" || typeof raw === "string" && /^\d+$/.test(raw)) &&
     Number.isSafeInteger(Number(raw)) && Number(raw) >= 0
+}
+
+/**
+ * Settled real closes of the lanes `${parent}${suffix}`, asked per parent (see getStrategyLaneClosedCounts). Null means
+ * the server could not answer in one scripted call; the caller then reads the built keys with getLiveSetClosedCounts.
+ */
+export async function getLiveLaneClosedCounts(
+  connectionId: string,
+  parents: readonly string[],
+  suffixes: readonly string[],
+): Promise<LaneCloseHits | null> {
+  if (!connectionId) return new Map()
+  return scriptedLaneClosedCounts(getRedisClient(), liveSetClosedCountsKey(connectionId), parents, suffixes)
 }
 
 /**

@@ -22,6 +22,7 @@ import {
   overlayNonEmpty,
 } from "@/lib/connection-settings-overlay"
 import { resolveConsistentTradeDirection } from "@/lib/trade-direction"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import {
   normalizePositionCostPercent,
   stopLossPositionCostRatioToPercent,
@@ -199,12 +200,15 @@ export class PositionFlowCoordinator {
 
       const stageSettings = await this.loadMainTradeStageSettings()
       const grossProfitLoss = this.calculateGrossProfitLoss(position, direction)
-      // Evaluation and PF ratios are defined after PositionCost. The live
-      // exchange PnL report remains venue-authoritative elsewhere; this only
-      // changes strategy qualification semantics.
+      // Evaluation and PF ratios are defined after the close cost: a pseudo
+      // close pays the real round trip once (`simulatedCloseCostPercent`, as
+      // every other simulated close does) and PositionCost is the unit the
+      // ratio is expressed in. The live exchange PnL report remains
+      // venue-authoritative elsewhere; this only changes strategy
+      // qualification semantics.
       const profitLoss = netMovePctAfterPositionCost(
         grossProfitLoss,
-        stageSettings.positionCostPct,
+        simulatedCloseCostPercent(stageSettings.positionCostPct),
       )
       const isWin = profitLoss > 0
       const drawdown = this.calculateDrawdown(profitLoss)

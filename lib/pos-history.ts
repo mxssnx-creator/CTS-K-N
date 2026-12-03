@@ -1,5 +1,6 @@
 import {AUTO_PF_CALIBRATION,LAST_N_OUTCOME_RING_CAP,blockPrefix,blockRequired,settledBlockProfitFactorFloor,evaluateBlocks,type BlockPolicy} from "@/shared/cts-lastn/blocks";
 import { stageLastNAncestors } from "@/lib/disjoint-last-n"
+import { scriptedLaneClosedCounts, type LaneCloseHits } from "@/lib/lane-closed-counts"
 /**
  * Position (Pos) History — lifetime, atomic, hot-path-safe.
  *
@@ -1703,6 +1704,20 @@ export async function getStrategySetLedgerBatch(
     if (strict) throw error
     return { entries: {}, active: {}, closed: {} }
   }
+}
+
+/**
+ * Exact-Set closed counts of the lanes `${parent}${suffix}`, asked per parent: the server builds the lane fields, only
+ * lanes with closes come back. Null means the server could not answer in one scripted call (no scripting, an error);
+ * the caller then reads the built keys with getStrategySetLedgerBatch.
+ */
+export async function getStrategyLaneClosedCounts(
+  connectionId: string,
+  parents: readonly string[],
+  suffixes: readonly string[],
+): Promise<LaneCloseHits | null> {
+  if (!connectionId) return new Map()
+  return scriptedLaneClosedCounts(getRedisClient(), STRATEGY_SET_CLOSED_COUNTS_KEY(connectionId), parents, suffixes)
 }
 
 export interface StrategyLedgerTotals {

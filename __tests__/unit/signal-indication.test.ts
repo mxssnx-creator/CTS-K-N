@@ -232,7 +232,8 @@ describe("Signal indication persistence and independent performance gates", () =
       samples: 12,
       permanentlyDisabled: false,
     })
-    expect(mature.ratio).toBeCloseTo(-0.1, 12)
+    // -1% gross pays the real 0.15% round trip: net -1.15% = ratio -0.15.
+    expect(mature.ratio).toBeCloseTo(-0.15, 12)
     expect(signalConfigurationExecutionAllowed(true, mature)).toBe(false)
     expect(freshConfig).toEqual(expect.objectContaining({
       allowed: true,
@@ -327,7 +328,7 @@ describe("Signal indication persistence and independent performance gates", () =
       samples: 12,
       permanentlyDisabled: true,
     }))
-    expect(liveDecision?.ratio).toBeCloseTo(-0.1, 12)
+    expect(liveDecision?.ratio).toBeCloseTo(-0.15, 12)
     expect(signalConfigurationExecutionAllowed(true, liveDecision)).toBe(false)
   })
 
@@ -753,14 +754,15 @@ describe("Signal indication persistence and independent performance gates", () =
       settings,
       now: 1_800_000_010_000,
     })
-    // A -1% gross move becomes -1.1% after the mandatory 0.1% PositionCost,
-    // therefore its canonical ratio is -0.1 and the lane must be disabled.
+    // A -1% gross move becomes -1.15% after the real 0.15% round trip every
+    // simulated close pays, therefore its canonical ratio (PositionCost 0.1%
+    // is the unit) is -0.15 and the lane must be disabled.
     expect(disabled.allowed).toBe(false)
     expect(disabled.reason).toBe("negative_pnl")
     expect(disabled.state.count).toBe(12)
-    expect(disabled.state.totalPnl).toBeCloseTo(-1.2, 12)
+    expect(disabled.state.totalPnl).toBeCloseTo(-1.8, 12)
     expect(disabled.state.grossProfit).toBe(0)
-    expect(disabled.state.grossLoss).toBeCloseTo(1.2, 12)
+    expect(disabled.state.grossLoss).toBeCloseTo(1.8, 12)
     expect(disabled.state.profitFactor).toBe(0)
 
     for (const [sourceId, symbol, direction] of [
@@ -1036,8 +1038,9 @@ describe("Signal indication persistence and independent performance gates", () =
       grossLoss: 0,
       profitFactor: 999,
     })
-    expect(decision.state.grossProfit).toBeCloseTo(22.8, 12)
-    expect(decision.state.totalPnl).toBeCloseTo(22.8, 12)
+    // +1% gross - 0.15% round trip = +0.85% net = ratio 1.85, twelve times.
+    expect(decision.state.grossProfit).toBeCloseTo(22.2, 12)
+    expect(decision.state.totalPnl).toBeCloseTo(22.2, 12)
   })
 
   test("calculates exact gross-profit/gross-loss PF for every independent last-12 lane", async () => {
@@ -1067,9 +1070,11 @@ describe("Signal indication persistence and independent performance gates", () =
       count: 12,
       wins: 8,
     })
-    expect(decision.state.grossProfit).toBeCloseTo(23.2, 12)
-    expect(decision.state.grossLoss).toBeCloseTo(12.4, 12)
-    expect(decision.state.profitFactor).toBeCloseTo(23.2 / 12.4, 12)
-    expect(decision.state.totalPnl).toBeCloseTo(10.8, 12)
+    // Eight +2% closes pay 0.15%: net 1.85% = ratio 2.85 each (22.8); four
+    // -4% closes: net -4.15% = ratio -3.15 each (12.6).
+    expect(decision.state.grossProfit).toBeCloseTo(22.8, 12)
+    expect(decision.state.grossLoss).toBeCloseTo(12.6, 12)
+    expect(decision.state.profitFactor).toBeCloseTo(22.8 / 12.6, 12)
+    expect(decision.state.totalPnl).toBeCloseTo(10.2, 12)
   })
 })

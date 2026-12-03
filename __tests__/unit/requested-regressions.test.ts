@@ -3346,7 +3346,11 @@ describe("requested regression guardrails", () => {
     // The stored connection's factory connector first; the credential-less
     // public market-data connector only when production built none.
     expect(marketData).toContain("const connector = await marketDataConnector(String(conn.id))")
-    expect(marketData).toContain("(await exchangeConnectorFactory.getOrCreateConnector(connectionId))\n    ?? (await exchangeConnectorFactory.getPublicMarketDataConnector(connectionId))")
+    // marketDataConnector: the stored connection's trading connector first;
+    // the public connector only when it is absent or a simulated stand-in.
+    expect(marketData).toContain("const trading = await exchangeConnectorFactory.getOrCreateConnector(connectionId)")
+    expect(marketData).toContain("if (trading && !simulatedStandIn) return trading")
+    expect(marketData).toContain("(await exchangeConnectorFactory.getPublicMarketDataConnector(connectionId)) ?? trading")
     expect(engineManager).toContain('connectionId: this.connectionId')
     expect(connectionTests).toContain("exchangeConnectorFactory.getOrCreateConnector(connection.id)")
     expect(connectionTests).not.toContain("isTestnet: false, // Always mainnet")

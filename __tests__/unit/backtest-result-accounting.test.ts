@@ -91,6 +91,11 @@ describe("backtest net-result accounting", () => {
 
     expect(trade.side).toBe("long")
     expect(trade.exit_price).toBeCloseTo(100.5, 12)
-    expect(trade.profit_loss).toBeCloseTo(0.4, 12)
+    // +0.50 gross pays the real 0.15% round trip (0.15 on a 100 entry) once;
+    // PositionCost stays the unit (position_cost 0.10) and the risk budget.
+    expect(trade.profit_loss).toBeCloseTo(0.35, 12)
+    expect(trade.close_cost).toBeCloseTo(0.15, 12)
+    expect(trade.position_cost).toBeCloseTo(0.1, 12)
+    expect(trade.signedResultR).toBeCloseTo(3.5, 12)
   })
 })

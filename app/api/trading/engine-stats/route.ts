@@ -4,10 +4,40 @@ import { resolveCanonicalSymbols } from "@/lib/connection-symbols"
 import { scanRedisKeys, scanRedisSetMembers } from "@/lib/redis-scan"
 import { ProgressionStateManager } from "@/lib/progression-state-manager"
 import { readCreatedIndicationCounts } from "@/lib/created-indication-counts"
+import { createTtlSingleFlight } from "@/lib/ttl-single-flight"
 
 export const dynamic = "force-dynamic"
 
 const READ_BATCH_SIZE = 250
+
+// Fallback only: the strategy Set counts of a connection whose progression hash has none yet (engine just
+// started). It finds the per-symbol `settings:strategies:{id}:{symbol}:{stage}:sets` hashes with a SCAN over the
+// whole keyspace, which at hundreds of thousands of keys is thousands of round trips. Polls share one scan and
+// reuse its result for a few seconds instead of repeating the walk on every request.
+const STRATEGY_SET_FALLBACK_TTL_MS = 10_000
+const strategySetCountFallback = createTtlSingleFlight<{ base: number; main: number; real: number; live: number }>(
+  STRATEGY_SET_FALLBACK_TTL_MS,
+  32,
+)
+
+async function readStrategySetCountFallback(redis: any, connectionId: string) {
+  return strategySetCountFallback.get(connectionId, async () => {
+    const counts = { base: 0, main: 0, real: 0, live: 0 }
+    const keys = await scanRedisKeys(redis, `settings:strategies:${connectionId}:*:sets`, { count: 1000 })
+    for (let offset = 0; offset < keys.length; offset += READ_BATCH_SIZE) {
+      const batch = keys.slice(offset, offset + READ_BATCH_SIZE)
+      const hashes = await Promise.all(batch.map((key) => redis.hgetall(key).catch(() => null)))
+      batch.forEach((key, index) => {
+        const count = parseInt(String((hashes[index] as Record<string, any> | null)?.count || "0"), 10) || 0
+        if (key.includes(":base:")) counts.base = Math.max(counts.base, count)
+        else if (key.includes(":main:")) counts.main = Math.max(counts.main, count)
+        else if (key.includes(":real:")) counts.real = Math.max(counts.real, count)
+        else if (key.includes(":live:")) counts.live = Math.max(counts.live, count)
+      })
+    }
+    return counts
+  })
+}
 
 // Count the open rows of a pseudo-position index. One awaited HGETALL per
 // position serialized every poll behind the engine; read in parallel batches.
@@ -75,19 +105,11 @@ export async function GET(req: NextRequest) {
     // Only use if progression hash has no data yet (engine just started).
     if (baseSetCount === 0 && mainSetCount === 0) {
       try {
-        const strategyKeys = await scanRedisKeys(
-          redis,
-          `settings:strategies:${connectionId}:*:sets`,
-          { count: 100 },
-        )
-        for (const key of strategyKeys) {
-          const hash = await redis.hgetall(key) || {}
-          const count = parseInt(hash.count || "0", 10)
-          if (key.includes(":base:"))      baseSetCount = Math.max(baseSetCount, count)
-          else if (key.includes(":main:")) mainSetCount = Math.max(mainSetCount, count)
-          else if (key.includes(":real:")) realSetCount = Math.max(realSetCount, count)
-          else if (key.includes(":live:")) liveSetCount = Math.max(liveSetCount, count)
-        }
+        const fallback = await readStrategySetCountFallback(redis, connectionId)
+        baseSetCount = Math.max(baseSetCount, fallback.base)
+        mainSetCount = Math.max(mainSetCount, fallback.main)
+        realSetCount = Math.max(realSetCount, fallback.real)
+        liveSetCount = Math.max(liveSetCount, fallback.live)
       } catch (e) {
         console.warn("[v0] [EngineStats] Error reading strategy set keys:", e)
       }

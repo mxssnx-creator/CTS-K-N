@@ -1,4 +1,5 @@
-import {normalizeStageAutoPfRatio,stageBlockPolicies} from "@/lib/disjoint-last-n";
+import {normalizeLastNMaxChildren,normalizeStageAutoPfRatio,stageBlockPolicies} from "@/lib/disjoint-last-n";
+import {DEFAULT_LIVE_EXPOSURE_CAPS,LIVE_EXPOSURE_CAP_SETTING_KEYS,clampLiveExposureCap} from "@/lib/live-exposure-caps";
 import { normalizeOverallControlOrders } from "@/lib/overall-control-orders"
 import {
   DEFAULT_BASE_MIN_STEP,
@@ -180,6 +181,14 @@ function normalizePositionCostSettings<T extends Record<string, any>>(settings: 
   }
   if(normalized.strategyAutoPfRatio!==undefined)normalized.strategyAutoPfRatio=normalizeStageAutoPfRatio(normalized.strategyAutoPfRatio)
   if(normalized.lastNBlocks!==undefined)normalized.lastNBlocks=stageBlockPolicies(normalized.lastNBlocks)
+  if (normalized.lastNMaxChildrenPerParent !== undefined) {
+    normalized.lastNMaxChildrenPerParent = normalizeLastNMaxChildren(normalized.lastNMaxChildrenPerParent)
+  }
+  // Live exposure caps are whole numbers from 1 to 2; a stored value outside that range is clamped, never rejected.
+  for (const [cap, key] of Object.entries(LIVE_EXPOSURE_CAP_SETTING_KEYS) as Array<[keyof typeof DEFAULT_LIVE_EXPOSURE_CAPS, string]>) {
+    if (normalized[key] === undefined || normalized[key] === null || normalized[key] === "") continue
+    normalized[key] = clampLiveExposureCap(normalized[key], DEFAULT_LIVE_EXPOSURE_CAPS[cap])
+  }
   if (normalized.liveOutcomeMinCloses !== undefined) {
     normalized.liveOutcomeMinCloses = normalizeLiveOutcomeMinCloses(normalized.liveOutcomeMinCloses)
   }

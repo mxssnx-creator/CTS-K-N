@@ -13,6 +13,7 @@ import {
   takeProfitPositionCostRatioToPercent,
 } from "@/lib/position-cost"
 import { marketDataKey } from "@/lib/market-data-keys"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 
 export interface TestResult {
   configId: string
@@ -191,13 +192,15 @@ export class PresetTester {
         }
       }
 
-      // PnL and PF are evaluated after exactly one configured PositionCost.
-      // The allocation stays at 10% of balance, so the cost is charged to the
-      // same notional rather than to the whole account.
+      // PnL and PF are evaluated after exactly one close cost: the real round
+      // trip every simulated close pays (`simulatedCloseCostPercent`);
+      // PositionCost is the unit of the ratio, not the fee. The allocation
+      // stays at 10% of balance, so the cost is charged to the same notional
+      // rather than to the whole account.
       const grossPnlPercent = signal.direction === "long"
         ? ((exitPrice - entryPrice) / entryPrice) * 100
         : ((entryPrice - exitPrice) / entryPrice) * 100
-      const netPnlPercent = grossPnlPercent - positionCostPct
+      const netPnlPercent = grossPnlPercent - simulatedCloseCostPercent(positionCostPct)
       const pnl = (netPnlPercent / 100) * balance * 0.1
 
       balance += pnl

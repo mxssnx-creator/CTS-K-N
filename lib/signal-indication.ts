@@ -47,6 +47,7 @@ import {
   netMovePctAfterPositionCost,
 } from "@/lib/main-trade-profit-factor"
 import { normalizeTradeDirection } from "@/lib/trade-direction"
+import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import { isForexSymbol } from "@/lib/forex-market"
 import { INDICATION_SET_RETENTION_SECONDS } from "@/lib/redis-retention"
 import { iterateRedisSetMembers } from "@/lib/redis-scan"
@@ -1054,7 +1055,11 @@ export async function recordSignalPerformanceOutcome(input: {
   symbol: string
   direction: SignalDirection
   pnl: number
-  /** Gross signed market move in percent; one PositionCost is deducted here. */
+  /**
+   * Gross signed market move in percent; the real round trip
+   * (`simulatedCloseCostPercent`, the same cost every simulated close pays) is
+   * deducted here once, and PositionCost stays the unit of the ratio.
+   */
   pnlPct?: number
   /**
    * `pnlPct` is already net of trading costs (a real close: the venue's net
@@ -1101,17 +1106,21 @@ export async function recordSignalPerformanceOutcome(input: {
     : input.pnl
   const positionCostPct =
     Number(input.positionCostPct) > 0 ? Number(input.positionCostPct) : 0.1
-  // Previous-position quality is stored after exactly one PositionCost. The
+  // Previous-position quality is stored after exactly one close cost. The
   // exchange PnL remains authoritative for reporting, but admission quality
-  // must use the same net result contract as every other strategy set.
+  // must use the same net result contract as every other strategy set: a
+  // simulated close pays the real round trip once (what the Set outcome of
+  // the very same close is charged in live-stage), PositionCost is only the
+  // unit of the ratio. Charging PositionCost alone (0.10 %) made a paper
+  // Signal result 0.05 percentage points better than its Set outcome.
   // Older close callers and deterministic tests may not yet carry pnlPct;
   // their signed PnL remains a percentage-compatible fallback.
   // A real close arrives venue-net (fees already paid); deducting the
-  // configured cost again made every live Signal result look one
-  // PositionCost worse than the exchange settled it.
+  // modelled cost again made every live Signal result look worse than the
+  // exchange settled it.
   const netMarketMovePct = input.pnlPctIsNet === true
     ? grossMarketMovePct
-    : netMovePctAfterPositionCost(grossMarketMovePct, positionCostPct)
+    : netMovePctAfterPositionCost(grossMarketMovePct, simulatedCloseCostPercent(positionCostPct))
   const costRelativeRatio = movePctToMainTradePfRatio(
     netMarketMovePct,
     positionCostPct,
