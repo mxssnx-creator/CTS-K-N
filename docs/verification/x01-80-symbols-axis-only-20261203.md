@@ -58,3 +58,16 @@ placement and fills are not in it, and the synthetic tape opens no paper positio
 5. Protection and accounting: TP and SL on every open position, partial fills equal to the venue position size, ledger and
    exchange agree after closes (`close-accounting-backfill`).
 6. Margin: used margin against available margin after every entry burst.
+
+## 5. "Run only with succeeding Axis for now" (instruction of 3 December 2026)
+
+Reading: X01 live opens positions only from Axis Sets (Main position-count axes `prev`, `last`, `cont`, `pause`) that have
+qualified (passed the stage PF gates through Base, Main, Real). Standalone Normal and Trailing entries stay off
+(`normalEnabled` false, `trailingEnabled` false). An Axis that does not qualify opens nothing; no lane or Set is
+loosened to make an order happen. Every qualified Axis lane opens its own order (one active position per exact
+symbol + direction + indication + type + configuration + Set). Last-N on the Axis lanes is none or 1-4 negative only.
+
+What this session could not do: apply it. The live connection and settings are operator or managed-channel only. If no
+Axis Set qualifies, X01 correctly sits flat; on the study tape no configuration reached PF 1.10 after costs, so a flat
+account is a legitimate result and not a fault. Confirm the interpretation (Normal evidence kept, Normal entries off)
+before applying.

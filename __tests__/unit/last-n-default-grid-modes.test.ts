@@ -24,11 +24,11 @@ describe("default Last-N grid modes", () => {
     expect(resolveDefaultLastNGridMode("whatever")).toBe("full")
   })
 
-  test("full: 400 Base lanes, then the 50-lane ongoing grid per parent; compact: 32 Base lanes; legacy: 400 everywhere", () => {
+  test("full: 200 Base lanes (Last none or 1-4 negative only), then the 50-lane ongoing grid per parent; compact: 32 Base lanes; legacy: 400 everywhere", () => {
     const full = ensureProcessingStageLastN({}, 4, "full")
     const compact = ensureProcessingStageLastN({}, 4, "compact")
     const legacy = ensureProcessingStageLastN({}, 4, "legacy")
-    expect(stageLastNChoices(full, "base")).toHaveLength(400)
+    expect(stageLastNChoices(full, "base")).toHaveLength(200)
     expect(stageLastNChoices(compact, "base")).toHaveLength(32)
     for (const stage of LAST_N_STAGES) expect(stageLastNChoices(legacy, stage)).toHaveLength(400)
     for (const stage of ["main", "real", "live"] as const) {
@@ -60,8 +60,7 @@ describe("default Last-N grid modes", () => {
     }
     // The shipped mode and the study config of the same name describe the same lanes.
     const study = laneConfigPolicies("base-no-last")
-    const key = (p: { long: number; short: number; minimal: number; shortPolarity: string; minimalPolarity: string }) =>
-      `${p.long}|${p.short}|${p.minimal}|${p.shortPolarity}|${p.minimalPolarity}`
+    const key = (p: { long: number; short: number; shortPolarity: string }) => `${p.long}|${p.short}|${p.shortPolarity}`
     for (const stage of LAST_N_STAGES) {
       expect(new Set(stageLastNChoices(lean, stage).map(key))).toEqual(new Set(stageLastNChoices(study, stage).map(key)))
     }
@@ -85,11 +84,10 @@ describe("default Last-N grid modes", () => {
     }
   })
 
-  test("the compact grid is a subset of the full grid's counts", () => {
+  test("the compact grid's Long and Short choices are a subset of the full grid's", () => {
     const full = stageLastNChoices(ensureProcessingStageLastN({}, 4, "full"), "base")
     const compact = stageLastNChoices(ensureProcessingStageLastN({}, 4, "compact"), "base")
-    const key = (p: { long: number; short: number; minimal: number; shortPolarity: string; minimalPolarity: string }) =>
-      `${p.long}|${p.short}|${p.minimal}|${p.shortPolarity}|${p.minimalPolarity}`
+    const key = (p: { long: number; short: number; shortPolarity: string }) => `${p.long}|${p.short}|${p.shortPolarity}`
     const fullKeys = new Set(full.map(key))
     for (const policy of compact) expect(fullKeys.has(key(policy))).toBe(true)
   })

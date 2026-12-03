@@ -112,7 +112,7 @@ describe("named Last-N lane configurations", () => {
 describe("the shipped default is one of the named configurations", () => {
   test("an empty setting resolves to the default configuration's lanes on every stage", () => {
     const resolved = ensureProcessingStageLastN({}, 4, "full")
-    const named = laneConfigPolicies("ongoing", 4)
+    const named = laneConfigPolicies("base-last-main", 4) // operator rule: Last none or 1-4 negative only at every stage
     for (const stage of LAST_N_STAGES) {
       const key = (policy: BlockPolicy) => blockPolicyKey(policy)
       expect(new Set(stageLastNChoices(resolved, stage).map(key))).toEqual(new Set(stageLastNChoices(named, stage).map(key)))

@@ -24,12 +24,12 @@ afterAll(async () => { await getRedisClient().close?.() })
 
 test("empty and scalar settings process every stage, while an explicit grid stays exact", () => {
   const filled = ensureProcessingStageLastN({}, 4, "full")
-  // Base (the processing lanes): every Long x Short x Last count and both conditions.
+  // Base (the processing lanes): every Long x Short count and both conditions; Last none, or 1-4 on negative results only.
   const base = stageLastNChoices(filled, "base")
-  expect(base).toHaveLength(400)
+  expect(base).toHaveLength(200)
   expect([...new Set(base.map(choice => choice.short))].sort((a, b) => a - b)).toEqual([12, 16, 20, 24])
-  expect([...new Set(base.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5])
-  expect(new Set(base.map(choice => choice.minimalPolarity))).toEqual(new Set(["positive", "negative"]))
+  expect([...new Set(base.map(choice => choice.minimal))].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4])
+  expect(new Set(base.filter(choice => choice.minimal > 0).map(choice => choice.minimalPolarity))).toEqual(new Set(["negative"]))
   expect(new Set(base.map(choice => choice.shortPolarity))).toEqual(new Set(["positive", "negative"]))
   // Ongoing stages (Main, Real, Exec/Live): the same grid at every one of them, and the stage-wide list
   // holds each Base Long once plus "no Long". A parent only evaluates its own Long and "no Long".
@@ -53,7 +53,7 @@ test("empty and scalar settings process every stage, while an explicit grid stay
     }
   }
   const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }), 4, "full")
-  expect(stageLastNChoices(scalar, "base")).toHaveLength(400)
+  expect(stageLastNChoices(scalar, "base")).toHaveLength(200)
   expect(stageLastNChoices(scalar, "live")).toHaveLength(150)
   const explicit = stageBlockPolicies({ base: { ...positive, grid: {
     long: [10, 20], short: [4, 8], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],

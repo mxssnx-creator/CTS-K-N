@@ -37,7 +37,7 @@ beforeAll(() => {
 test("empty settings show the lanes the engine actually runs, with their counts", () => {
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
   // Default grid is full (400 lanes per Set, process all); lean (no Last block at Base: 40 lanes) is an opt-in.
-  expect(base).toContain("400 lanes per Set")
+  expect(base).toContain("200 lanes per Set")
   expect(section(leanGrid, "base Last-N blocks", "main Last-N blocks")).toContain("40 lanes per Set")
   for (const stage of ["main", "real"] as const) {
     const next = stage === "main" ? "real Last-N blocks" : "live Last-N blocks"
@@ -63,7 +63,7 @@ test("Short and Last are edited as explicit window choices, and an omitted block
   expect(main).not.toContain("\\u2212")
 })
 
-test("the Base editor offers every Short and Last count on both conditions (full default); the lean opt-in leaves Last out at Base", () => {
+test("the Base editor: every Short count on both conditions, Last none or 1-4 on negative results only (the lean opt-in leaves Last out)", () => {
   const leanBase = section(leanGrid, "base Last-N blocks", "main Last-N blocks")
   expect(leanBase).not.toMatch(/aria-label="base Last 1 negative" checked=""/)
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
@@ -71,10 +71,11 @@ test("the Base editor offers every Short and Last count on both conditions (full
     expect(base).toMatch(new RegExp(`aria-label="base Short ${count} positive" checked=""`))
     expect(base).toMatch(new RegExp(`aria-label="base Short ${count} negative" checked=""`))
   }
-  for (const count of [1, 2, 3, 4, 5]) {
-    expect(base).toMatch(new RegExp(`aria-label="base Last ${count} positive" checked=""`))
+  for (const count of [1, 2, 3, 4]) {
     expect(base).toMatch(new RegExp(`aria-label="base Last ${count} negative" checked=""`))
+    expect(base).not.toMatch(new RegExp(`aria-label="base Last ${count} positive" checked=""`))
   }
+  expect(base).not.toMatch(/aria-label="base Last 5 (positive|negative)" checked=""/)
 })
 
 test("Long follows each lane's own Base Long on the ongoing stages", () => {

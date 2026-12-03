@@ -260,3 +260,71 @@ Offline paper soak, 8 minutes: pass p50 11.9 s (p95 12.8 s), 47 cycles, RSS 2.27
 alerts, 0 sample failures. The verifier's exit 1 is the known paper-lifecycle line (the synthetic tape opens no
 positions), not an instability. The symbol list of X01 is stored configuration on the live system; nothing in the code
 or the mainnet gate limits it below the operator's 120.
+
+## 9. Operator rule: Last none or 1–4, negative results only, at every stage (Base included)
+
+Instruction of 3 December 2026: Last runs 0–4 step 1 with only negatives at all stages, every lane and configuration
+processed, no limits, ceilings or caps. This is the `base-last-main` configuration of the study (Base judges its Last
+window like Main: none, or 1–4 on negative results only; Long and Short unchanged). It is now the default Base grid:
+5 Long x 8 Short x 5 Last = **200 Base lanes per Set** (was 400), then the 50-lane ongoing grid per parent at Main, Real
+and Exec/Live, every qualified child passed on. `legacy` (400 lanes, Last 1–5 on both signs) and `lean`/`compact`
+remain opt-in.
+
+Measured (four recorded windows, 49 symbols, eight starter plans, 0.15 % round trip, validation days only, pooled):
+
+| Configuration | Orders | PF | Net USD | Net/order | PF stress | PF per window A / B / C / D |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| unfiltered tape | 56,269 | 0.637 | −9,264 | −0.165 | – | – |
+| `ongoing` (previous default) | 2,566 | 0.589 | −541 | −0.211 | 0.481 | 0.614 / 0.545 / 0.552 / 0.657 |
+| **`base-last-main` (now)** | 2,656 | 0.571 | −591 | −0.223 | 0.488 | 0.575 / 0.546 / 0.518 / 0.650 |
+
+PF of the trades each stage admits, pooled (does the PF hold after Base?):
+
+| Configuration | Base | Main | Real | Exec | Lanes evaluated per opportunity (Base / Main / Real / Exec) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `ongoing` | 0.584 (2,791) | 0.589 (2,566) | 0.589 | 0.589 | 400 / 12.6 / 90.5 / 1,088 |
+| `base-last-main` | 0.567 (2,842) | 0.571 (2,656) | 0.571 | 0.571 | 200 / 8.5 / 73.9 / 1,011 |
+
+What this says, without softening it:
+
+- **The PF holds after Base; it does not rise.** Base admits at 0.567, Main, Real and Exec at 0.571: the later stages keep
+  the PF and do not filter further, because the same trades pass every stage (Real and Exec admit exactly what Main
+  admitted). Lanes qualified at least once: 150 of 200 at Base, 117 of 150 at each later stage.
+- **It is not better out of sample.** Pooled PF is 0.018 below the previous default (0.571 against 0.589), net per order
+  0.012 USD lower; it wins in none of the four windows by the pre-registered rule (+0.03 PF). It is adopted because it is
+  the operator's specification, not because it measured better. It is also not worse by more than the study's noise
+  (E1–E5 pass, 4 of 4 windows within 0.05).
+- **Every configuration still loses after costs.** PF 0.571 against an unfiltered tape of 0.637; net −591 USD over 2,656
+  orders. The low PF after the stages is the tape's: no lane configuration in the study reaches PF 1.10 with a positive
+  net in every window. Lanes remove damage per order against the single-lane baseline (0.435) but not against taking
+  every signal.
+- **Cost of keeping all lanes:** half the Base lane work of the previous default, so the Lua lane lookup and Base Set
+  creation do less per cycle (soak numbers in section 7 and in the next table).
+
+Diffs checked, and what was not:
+
+- Cost, calcs and Sets against CTS-C: `costs-calcs-sets-vs-cts-c-20261203.md` (one real-round-trip cost basis, Set PF
+  operands on one basis, lane identity and lineage, the config-wide window finding in section 6 of this note).
+- Performance against Stable-14 and lanes off on the same offline fixture: section 7 (the full grid is now faster than
+  Stable-14 at 12 symbols).
+- Not done here: a PF-behaviour diff of the stage code against the older Stable-* branches. The replay harness runs this
+  tree's stage code only; no Stable-* replay was run, so "successful older branches" are compared on speed and cost basis,
+  not on PF.
+
+### 9.1 Offline soak on the 200-lane Base grid (30 symbols, X01 Axis only, paper)
+
+Same fixture and settings as the earlier 30-symbol Axis-only run (Normal and Trailing off, `bingx-x01`):
+
+| Measure | 400-lane Base | 200-lane Base |
+| --- | ---: | ---: |
+| Pass p50 / p95 (ms) | 5,274 / 5,598 | 5,204 / 5,275 |
+| Per-symbol p95 (ms) | 1,345 | 1,187 |
+| Event-loop p99 / max (ms) | 44.6 / 1,662 | 45.0 / 214.6 |
+| RSS end / peak (MB) | 1,985 / 2,001 | 1,987 / 1,998 |
+| Redis keys end | 232,370 | 232,370 |
+| Audit issues, alerts | 0, 0 | 0, 0 |
+
+Halving the Base lanes did not move the pass time (−1.3 % p50): on the synthetic tape almost no lanes qualify, so the
+cost is the per-symbol Set and indication work, not lane count. The expected gain from fewer Base lanes did not show;
+the rule is adopted for the operator's specification, not for speed. No paper positions open on this tape (stage PF
+floors have hard minimums), so the verifier's "lifecycle not exercised" exit 1 is unchanged.

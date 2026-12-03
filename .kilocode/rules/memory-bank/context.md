@@ -1,3 +1,7 @@
+## 2026-12-03 — Operator rule: Last none or 1-4 negative only at every stage
+
+Default Base grid is now 200 lanes per Set (Long 5 x Short 8 x Last none/1n-4n), same Last range as Main/Real/Exec; `legacy` keeps the old 400. All qualified lanes pass on, no caps (exposure caps 0/0/0/0). Pooled study: PF 0.571 vs 0.589 previous default, PF holds Base->Exec (0.567->0.571), every configuration still loses after costs. 30-symbol soak unchanged (5.2 s pass). X01 "Axis only" = Normal/Trailing entries off, Axis Sets that qualified; operator-applied. Details: docs/verification/last-n-ongoing-lanes-20261203.md section 9.
+
 ## 2026-12-03 — Process-all Last-N lanes, one position per configuration, Redis lane lookup, costs vs CTS-C
 
 Canonical `/home/user/CTS-K-N`, branch `claude/eloquent-euler-5cgbiw` from `2019ab5f`, draft [PR 601](https://github.com/mxssnx-creator/CTS-K-N/pull/601). No orders, no keys used, no deploy; X01/X02 untouched. Operator direction this session: process everything (full Last-N grid, all qualified children, no limits/caps/ceilings), speed from the engine, not from cutting lanes.

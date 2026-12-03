@@ -771,6 +771,34 @@ export function signalConfigurationPerformanceIdentity(
  * require the configured PositionCost-relative average and a 16-live-result
  * permanent-disable lane must remain healthy.
  */
+// Per-config performance decisions are read for every (source, symbol, direction, config) of every symbol on every
+// cycle (about 28,000 HGETALLs a second at 30 symbols), while the hashes only change when a Signal outcome is
+// recorded. Decisions are cached for a short time and dropped at once when this process records an outcome; the
+// maximum age bounds the staleness for a writer in another process. SIGNAL_PERFORMANCE_CACHE_MS=0 turns it off.
+const SIGNAL_PERFORMANCE_CACHE_MS = (() => {
+  const configured = Number(process.env.SIGNAL_PERFORMANCE_CACHE_MS ?? 15_000)
+  return Number.isFinite(configured) && configured >= 0 ? Math.min(configured, 120_000) : 15_000
+})()
+const SIGNAL_PERFORMANCE_CACHE_MAX = 60_000
+const signalPerformanceCache = new Map<string, { at: number; epoch: number; decision: SignalConfigurationPerformanceDecision }>()
+const signalPerformanceEpochs = new Map<string, number>()
+
+// Keyed like the Redis keys (safePart), so a writer that only knows the key finds the same connection.
+function signalPerformanceEpoch(connectionId: string): number {
+  return signalPerformanceEpochs.get(safePart(connectionId)) ?? 0
+}
+
+/** Called after this process wrote a performance hash: every cached decision of the connection is stale. */
+function invalidateSignalPerformanceCache(connectionId: string): void {
+  signalPerformanceEpochs.set(safePart(connectionId), signalPerformanceEpoch(connectionId) + 1)
+}
+
+/** Test hook: forget every cached decision. */
+export function clearSignalPerformanceCache(): void {
+  signalPerformanceCache.clear()
+  signalPerformanceEpochs.clear()
+}
+
 export async function getSignalConfigurationPerformanceBatch(
   connectionId: string,
   requests: readonly SignalConfigurationPerformanceRequest[],
@@ -782,10 +810,21 @@ export async function getSignalConfigurationPerformanceBatch(
   ])).entries())
   const output = new Map<string, SignalConfigurationPerformanceDecision>()
   if (unique.length === 0) return output
+  const now = Date.now()
+  const epoch = signalPerformanceEpoch(connectionId)
+  const pending: typeof unique = []
+  for (const entry of unique) {
+    const hit = SIGNAL_PERFORMANCE_CACHE_MS > 0
+      ? signalPerformanceCache.get(`${connectionId}|${entry[0]}|${minimumRatio}`)
+      : undefined
+    if (hit && hit.epoch === epoch && now - hit.at < SIGNAL_PERFORMANCE_CACHE_MS) output.set(entry[0], hit.decision)
+    else pending.push(entry)
+  }
+  if (pending.length === 0) return output
   await initRedis()
   const client = getRedisClient()
   const pipeline = client.multi()
-  for (const [, request] of unique) {
+  for (const [, request] of pending) {
     pipeline.hgetall(signalPerformanceV2ConfigKey(
       connectionId,
       request.sourceId,
@@ -804,7 +843,8 @@ export async function getSignalConfigurationPerformanceBatch(
     ))
   }
   const values = await pipeline.exec().catch(() => [])
-  unique.forEach(([identity], index) => {
+  if (signalPerformanceCache.size + pending.length > SIGNAL_PERFORMANCE_CACHE_MAX) signalPerformanceCache.clear()
+  pending.forEach(([identity], index) => {
     const configValue = values?.[index * 2]
     const liveValue = values?.[index * 2 + 1]
     const configRaw = (Array.isArray(configValue) ? configValue?.[1] : configValue) as
@@ -818,14 +858,19 @@ export async function getSignalConfigurationPerformanceBatch(
     const permanentlyDisabled =
       liveRaw?.permanentlyDisabled === "1" ||
       liveRaw?.permanentlyDisabled === "true"
-    output.set(identity, {
+    const decision: SignalConfigurationPerformanceDecision = {
       allowed:
         !permanentlyDisabled &&
         (samples < SIGNAL_PERFORMANCE_LOOKBACK || ratio + Number.EPSILON >= minimumRatio),
       ratio,
       samples,
       permanentlyDisabled,
-    })
+    }
+    output.set(identity, decision)
+    // A failed or partial read (no reply for this config) is not remembered.
+    if (SIGNAL_PERFORMANCE_CACHE_MS > 0 && Array.isArray(values) && values[index * 2] !== undefined) {
+      signalPerformanceCache.set(`${connectionId}|${identity}|${minimumRatio}`, { at: now, epoch, decision })
+    }
   })
   return output
 }
@@ -1064,6 +1109,8 @@ async function recordSignalPerformanceLane(input: {
   }
   await input.client.hset(input.key, metadata)
   await input.client.expire(input.key, PERFORMANCE_TTL_SECONDS)
+  const owner = /signal:performance:v\d+:([^:]+):/.exec(input.key)
+  invalidateSignalPerformanceCache(owner ? owner[1] : "")
 }
 
 export async function recordSignalPerformanceOutcome(input: {

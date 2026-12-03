@@ -138,10 +138,10 @@ export const DEFAULT_STAGE_LAST_N_LONG = Object.freeze([10, 20, 30, 40, 50])
 /**
  * How an empty Last-N setting is processed. The mode names the Base (processing) lane grid; Main, Real
  * and Exec/Live always continue those lanes with the ongoing-stage grid below.
- *   full    Base: every Long x Short x Last count and both signs (400 lanes per Base Set)
+ *   full    Base: every Long x Short count (both signs), Last none or 1-4 on negative results only (200 lanes per Base Set)
  *   lean    Base: every Long x Short count and both signs, no Last block (40 lanes per Base Set)
  *   compact Base: two Long, two Short and two Last counts and both signs (32 lanes per Base Set)
- *   legacy  the previous default: the full 400-lane grid on every stage
+ *   legacy  the older default: every Long x Short x Last 1-5 on both signs, 400 lanes, on every stage
  *   off     no independent lanes: the single scalar lane per stage
  * Explicit operator grids are never changed by this.
  *
@@ -170,6 +170,16 @@ export function normalizeLastNMaxChildren(value: unknown = process.env.STRATEGY_
 
 /** Every Short count, every Last count, and both signs. Fresh arrays so callers can store them. */
 export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off"> = "full"): StageBlockGrid {
+  if (mode === "legacy") {
+    // The older default (#595): Last 1-5 on both signs, 400 lanes per Base Set, and the same grid on every stage.
+    return {
+      long: [...DEFAULT_STAGE_LAST_N_LONG],
+      short: [...SHORT_COUNTS],
+      minimal: [...MINIMAL_COUNTS],
+      shortPolarity: ["positive", "negative"],
+      minimalPolarity: ["positive", "negative"],
+    }
+  }
   if (mode === "lean") {
     // No Last block at Base: Main, Real and Exec/Live still judge each lane on its newest negative closes.
     return {
@@ -189,12 +199,15 @@ export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off">
       minimalPolarity: ["positive", "negative"],
     }
   }
+  // full (default, operator rule of 3 December 2026): Last is none, or 1-4 on NEGATIVE results only, at every stage
+  // (Base included: `base-last-main` in the lane study). 5 Long x 8 Short x 5 Last = 200 Base lanes per Set.
   return {
     long: [...DEFAULT_STAGE_LAST_N_LONG],
     short: [...SHORT_COUNTS],
-    minimal: [...MINIMAL_COUNTS],
+    minimal: [0, 1, 2, 3, 4],
     shortPolarity: ["positive", "negative"],
     minimalPolarity: ["positive", "negative"],
+    minimalOptions: ONGOING_STAGE_MINIMAL_OPTIONS.map(option => ({ ...option })),
   }
 }
 
@@ -272,7 +285,7 @@ export function lanePoliciesForParent(
   return choices.filter(choice => choice.long === parentBaseLong || (longMode === "both" && choice.long === 0))
 }
 
-export function defaultStageBlockPolicy(autoPfRatio?: number, mode: "full" | "lean" | "compact" = "full"): StageBlockPolicy {
+export function defaultStageBlockPolicy(autoPfRatio?: number, mode: "full" | "lean" | "compact" | "legacy" = "full"): StageBlockPolicy {
   const grid = defaultStageLastNGrid(mode)
   return {
     long: grid.long[0],
@@ -300,7 +313,7 @@ export function ensureProcessingStageLastN(
   const next: StageBlockPolicies = {}
   for (const stage of LAST_N_STAGES) {
     next[stage] = mode === "legacy"
-      ? defaultStageBlockPolicy(autoPfRatio, "full")
+      ? defaultStageBlockPolicy(autoPfRatio, "legacy")
       : stage === "base"
         ? defaultStageBlockPolicy(autoPfRatio, mode)
         : ongoingStageBlockPolicy(autoPfRatio)
