@@ -3357,6 +3357,12 @@ export class StrategyCoordinator {
       for (const key of missing) loadedKeys.add(key)
     }
 
+    // Parents whose only evidence is the shared bootstrap window (no closes of their own yet). Every lane of such a
+    // parent judges the same unproven data, so the fan-out stops multiplying (x12 per stage: 324 Base Sets became
+    // 560,000 Live rows per symbol and the process ran out of heap); it passes its best BOOTSTRAP_CHILD_LIMIT on.
+    // A Set with closes of its own is not limited: all of its qualified lanes pass.
+    const bootstrapOnly = new Set<string>()
+    const BOOTSTRAP_CHILD_LIMIT = 2
     const evaluateBatch = async () => {
       assertStrategyGenerationCurrent(shouldContinue)
       const keys = [...new Set(candidates.flatMap(candidate => candidate.historyKeys))]
@@ -3412,10 +3418,13 @@ export class StrategyCoordinator {
         else byParent.set(item.source.setKey, [item])
       }
       for (const group of byParent.values()) {
-        const kept = childLimit > 0 && group.length > childLimit
+        const groupLimit = bootstrapOnly.has(group[0].source.setKey) && group.every(item => item.row.lastNLane?.historySetKey === group[0].source.setKey)
+          ? (childLimit > 0 ? Math.min(childLimit, BOOTSTRAP_CHILD_LIMIT) : BOOTSTRAP_CHILD_LIMIT)
+          : childLimit
+        const kept = groupLimit > 0 && group.length > groupLimit
           ? [...group]
               .sort((a, b) => (b.row.avgProfitFactor - a.row.avgProfitFactor) || (a.row.setKey < b.row.setKey ? -1 : a.row.setKey > b.row.setKey ? 1 : 0))
-              .slice(0, childLimit)
+              .slice(0, groupLimit)
           : group
         for (const { row, source } of kept) {
           const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
@@ -3467,6 +3476,7 @@ export class StrategyCoordinator {
       if (!source.lastNBootstrap?.length) continue
       if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
       paperAll.set(key, source.lastNBootstrap)
+      bootstrapOnly.add(key)
     }
     const requiredOf = new Map<BlockPolicy, number>(choices.map(policy => [policy, blockRequired(policy)]))
     // With Long taken from the Base lane, a parent evaluates only its own Base lane's Long count (and, for
