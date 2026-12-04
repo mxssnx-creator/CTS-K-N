@@ -3460,13 +3460,13 @@ export class StrategyCoordinator {
     // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
     // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
     // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
-    if (stage === "base") {
-      for (const { source } of parents) {
-        const key = source.setKey
-        if (!source.lastNBootstrap?.length) continue
-        if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
-        paperAll.set(key, source.lastNBootstrap)
-      }
+    // The same window stays the parent tape at every later stage until a Set has closes of its own: a Main/Real/Live
+    // lane judges its parent Set's results, and a parent that only just qualified has none yet.
+    for (const { source } of parents) {
+      const key = source.setKey
+      if (!source.lastNBootstrap?.length) continue
+      if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
+      paperAll.set(key, source.lastNBootstrap)
     }
     const requiredOf = new Map<BlockPolicy, number>(choices.map(policy => [policy, blockRequired(policy)]))
     // With Long taken from the Base lane, a parent evaluates only its own Base lane's Long count (and, for
@@ -12650,6 +12650,7 @@ export class StrategyCoordinator {
       ...(baseSet.trailingProfile && { trailingProfile: baseSet.trailingProfile }),
       ...(baseSet.signalRisk && { signalRisk: baseSet.signalRisk }),
       ...(baseSet.prevPos && { prevPos: baseSet.prevPos }),
+      ...(baseSet.lastNBootstrap && { lastNBootstrap: baseSet.lastNBootstrap }),
     }
   }
 
