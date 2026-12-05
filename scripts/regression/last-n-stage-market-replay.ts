@@ -21,6 +21,13 @@ import { DAY, MINUTE, loadReplayCandles, type ReplayPeriod } from "./replay-mark
 import { AUTO_HOLD_MINUTES, AUTO_HOLD_PROOF_WINDOW, chooseAutomaticHoldMs, type HoldTimeTrial } from "@/lib/position-hold-time"
 
 const NOTIONAL = 100
+// Study knob: LASTN_STAGE_PF="base,main,real,live" overrides the stage PF floors (default: the product defaults).
+const STAGE_PF_OVERRIDE = (process.env.LASTN_STAGE_PF ?? "").split(",").map(Number)
+const stageFloor = (stage: LastNStage): number => {
+  const index = LAST_N_STAGES.indexOf(stage)
+  const value = STAGE_PF_OVERRIDE.length === LAST_N_STAGES.length ? STAGE_PF_OVERRIDE[index] : NaN
+  return Number.isFinite(value) && value > 1 ? value : MAIN_TRADE_STAGE_PF_DEFAULTS[stage]
+}
 const STARTING_EQUITY = 10_000
 const BASE_COST = 0.15
 const STRESS_COST = 0.26
@@ -304,7 +311,7 @@ function replay(marketTapes: readonly (readonly HoldStudyTrade[])[], grid: Grid,
             if (ring && !stageTapes.has(item)) stageTapes.set(item, prepareStageLastNTape(ring, floor))
           }
           const selected = selectStageLastNWindow(evidence, stageTapes, policy, {
-            minProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage],
+            minProfitFactor: stageFloor(stage),
             maxDrawdownTime: 240,
           })
           if (selected) {

@@ -93,6 +93,7 @@ import {
   getStrategySetClosedResultKeys,
   getStrategySetLedgerBatch,
   readMeasuredStrategySetOutcomes,
+  strategyOutcomeRecord,
   getStrategyLaneClosedCounts,
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
@@ -818,6 +819,8 @@ export interface StrategySet {
   /** Gross winning net returns / gross losing net returns, on measured closes. */
   rowRealizedProfitFactor?: number
   /** Explicit false retains an owned position for protection without authorizing new risk. */
+  /** Base only: measured closes of the type x direction bucket (newest first), the parent tape of a lane until the Set has closes of its own. */
+  lastNBootstrap?: string[]
   rowEntryQualified?: boolean
   lastNLane?: StageLastNLane
   
@@ -3354,6 +3357,12 @@ export class StrategyCoordinator {
       for (const key of missing) loadedKeys.add(key)
     }
 
+    // Parents whose only evidence is the shared bootstrap window (no closes of their own yet). Every lane of such a
+    // parent judges the same unproven data, so the fan-out stops multiplying (x12 per stage: 324 Base Sets became
+    // 560,000 Live rows per symbol and the process ran out of heap); it passes its best BOOTSTRAP_CHILD_LIMIT on.
+    // A Set with closes of its own is not limited: all of its qualified lanes pass.
+    const bootstrapOnly = new Set<string>()
+    const BOOTSTRAP_CHILD_LIMIT = 2
     const evaluateBatch = async () => {
       assertStrategyGenerationCurrent(shouldContinue)
       const keys = [...new Set(candidates.flatMap(candidate => candidate.historyKeys))]
@@ -3409,10 +3418,13 @@ export class StrategyCoordinator {
         else byParent.set(item.source.setKey, [item])
       }
       for (const group of byParent.values()) {
-        const kept = childLimit > 0 && group.length > childLimit
+        const groupLimit = bootstrapOnly.has(group[0].source.setKey) && group.every(item => item.row.lastNLane?.historySetKey === group[0].source.setKey)
+          ? (childLimit > 0 ? Math.min(childLimit, BOOTSTRAP_CHILD_LIMIT) : BOOTSTRAP_CHILD_LIMIT)
+          : childLimit
+        const kept = groupLimit > 0 && group.length > groupLimit
           ? [...group]
               .sort((a, b) => (b.row.avgProfitFactor - a.row.avgProfitFactor) || (a.row.setKey < b.row.setKey ? -1 : a.row.setKey > b.row.setKey ? 1 : 0))
-              .slice(0, childLimit)
+              .slice(0, groupLimit)
           : group
         for (const { row, source } of kept) {
           const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
@@ -3452,6 +3464,20 @@ export class StrategyCoordinator {
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
     assertStrategyGenerationCurrent(shouldContinue)
+    // Cold start. A Base Set has no result ring of its own until one of its positions has closed, and only Sets
+    // that passed the gate open positions, so lanes judged on Set rings alone could never qualify on a fresh
+    // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
+    // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
+    // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
+    // The same window stays the parent tape at every later stage until a Set has closes of its own: a Main/Real/Live
+    // lane judges its parent Set's results, and a parent that only just qualified has none yet.
+    for (const { source } of parents) {
+      const key = source.setKey
+      if (!source.lastNBootstrap?.length) continue
+      if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
+      paperAll.set(key, source.lastNBootstrap)
+      bootstrapOnly.add(key)
+    }
     const requiredOf = new Map<BlockPolicy, number>(choices.map(policy => [policy, blockRequired(policy)]))
     // With Long taken from the Base lane, a parent evaluates only its own Base lane's Long count (and, for
     // "both", no Long). The lane set per Base Long count is built once.
@@ -5160,6 +5186,7 @@ export class StrategyCoordinator {
     // then attach + min-blend below. Fresh boots / new buckets return
     // {count:0, ...} which is treated as "no signal yet" → no blend.
     let posMap: Map<string, import("@/lib/pos-history").PosWindowStats> = new Map()
+    const bootstrapByBucket = new Map<string, string[]>()
     let prevPosMinCount = 5
     let prevPosWindow = 25
     try {
@@ -5227,7 +5254,7 @@ export class StrategyCoordinator {
       // over the SAME `prevPosWindow` sample (single cumulative window). The
       // blend still only activates once the bucket has at least
       // prevPosMinCount samples (checked below via .count).
-      if (!independentBase) posMap = await getPosWindowBatch(
+      posMap = await getPosWindowBatch(
         this.connectionId,
         symbol,
         pairs,
@@ -5479,8 +5506,28 @@ export class StrategyCoordinator {
         // rejects them. When the bucket has insufficient data we leave the
         // raw indication-derived PF untouched (= bootstrap path).
         const exactStats = exactPositionWindows.get(setKey)
-        const legacyStats = effectiveVariant?.exactPriceGap ? undefined : posMap.get(`${group.indicationType}|${group.direction}`)
+        // Independent (Last-N) Base judges lanes, not the bucket blend: the bucket window only seeds a lane's parent tape.
+        const bucketStats = effectiveVariant?.exactPriceGap ? undefined : posMap.get(`${group.indicationType}|${group.direction}`)
+        const legacyStats = independentBase ? undefined : bucketStats
         const posStats = selectBaseHistoryWindow(exactStats, legacyStats, prevPosMinCount)
+        let bootstrapRecords: string[] | undefined
+        if (bucketStats && bucketStats.positionCostRatioCount >= prevPosMinCount && (exactStats?.positionCostRatioCount ?? 0) < prevPosMinCount) {
+          const bucketKey = `${group.indicationType}|${group.direction}`
+          bootstrapRecords = bootstrapByBucket.get(bucketKey)
+          if (!bootstrapRecords) {
+            const records: string[] = []
+            const closes = Math.min(bucketStats.recentPnls.length, bucketStats.recentPnlPcts.length, bucketStats.recentPositionCostPcts.length)
+            for (let index = 0; index < closes; index++) {
+              const record = strategyOutcomeRecord({
+                pnl: bucketStats.recentPnls[index], pnlPct: bucketStats.recentPnlPcts[index],
+                positionCostPct: bucketStats.recentPositionCostPcts[index], drawdownMinutes: Number(bucketStats.avgDDT) || 0,
+              })
+              if (record !== null) records.push(record)
+            }
+            bootstrapRecords = records
+            bootstrapByBucket.set(bucketKey, records)
+          }
+        }
         const blendActive =
           !!posStats &&
           posStats.positionCostRatioCount >= prevPosMinCount
@@ -5554,6 +5601,7 @@ export class StrategyCoordinator {
             },
           }),
           ...(specialTrailingProfile && { trailingProfile: specialTrailingProfile }),
+          ...(bootstrapRecords && bootstrapRecords.length > 0 && { lastNBootstrap: bootstrapRecords }),
           // Attach prev-pos snapshot so Main/Real propagation paths can
           // reach it without re-fetching. Always carry the field even
           // when count==0 — keeps downstream null-checking simple.
@@ -10842,8 +10890,21 @@ export class StrategyCoordinator {
               // walking every Set through the interlock individually.
               await persistUnavailableDispatch(dispatchHaltedForConnection, "blocked")
             }
+            // One physical slot (this symbol x direction) has one PositionCost ceiling. Once the venue says it is full,
+            // every further row of that slot gets the same answer, so the rest are counted as blocked with that reason
+            // instead of each going through locks, a record write and a venue read (100-300 ms a row, tens of
+            // seconds per symbol with hundreds of rows). Rows are still all evaluated; a placement that frees nothing
+            // changes nothing, and the next cycle asks again.
+            const fullSlots = new Map<string, any>()
+            let riskBudgetExhausted: any = null
             for (const set of dispatchHaltedForConnection ? [] : dispatchSets) {
               if (!isCurrent()) return cancelled()
+              const slotFull = riskBudgetExhausted ?? fullSlots.get(String(set.direction))
+              if (slotFull) {
+                blocked++
+                recordBlockedReason(slotFull, set)
+                continue
+              }
               try {
                 // ── Axis-entry hydration — O(1) via BaseRegistry ──────────────
                 // Axis Sets carry one synthetic representative entry. When
@@ -11130,6 +11191,10 @@ export class StrategyCoordinator {
                 // paper position, active Set snapshot, and progression stats
                 // cannot disagree (ordersSimulated > 0 while Live Active=0).
                 const outcome = classifyLiveDispatchResult(liveResult as any)
+                // The account's stop-loss risk budget is fully used: no row of this pass can open, whatever its slot.
+                if ((liveResult as any)?.accountRiskBudgetExhausted === true) {
+                  riskBudgetExhausted = { status: "error", statusReason: String((liveResult as any)?.statusReason || "account stop-loss risk budget used") }
+                }
                 if (outcome === "filled") {
                   filled++
                   placed++
@@ -11141,6 +11206,13 @@ export class StrategyCoordinator {
                 } else if (outcome === "blocked") {
                   blocked++
                   recordBlockedReason(liveResult as any, set)
+                  const blockCode = String((liveResult as any)?.executionBlockCode || "")
+                  if (
+                    blockCode === "live_exposure_ceiling_reached" ||
+                    (blockCode === "live_exposure_snapshot_unavailable" && /already occupied/.test(String((liveResult as any)?.executionBlockReason || "")))
+                  ) {
+                    fullSlots.set(String(set.direction), liveResult)
+                  }
                 } else if (outcome === "deferred") {
                   deferred++
                   // The main path: a deferral used to be a bare number.
@@ -12612,6 +12684,7 @@ export class StrategyCoordinator {
       ...(baseSet.trailingProfile && { trailingProfile: baseSet.trailingProfile }),
       ...(baseSet.signalRisk && { signalRisk: baseSet.signalRisk }),
       ...(baseSet.prevPos && { prevPos: baseSet.prevPos }),
+      ...(baseSet.lastNBootstrap && { lastNBootstrap: baseSet.lastNBootstrap }),
     }
   }
 

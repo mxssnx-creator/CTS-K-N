@@ -277,6 +277,7 @@ unit	__tests__/unit/indication-configuration-counts.test.ts
 unit	__tests__/unit/indication-connection-selection.test.ts
 unit	__tests__/unit/indication-lane-identity.test.ts
 unit	__tests__/unit/indication-outcome-cost-basis.test.ts
+unit	__tests__/unit/indication-results-large-batch.test.ts
 unit	__tests__/unit/indication-set-type-coordination.test.ts
 unit	__tests__/unit/indication-set-write-pressure.test.ts
 unit	__tests__/unit/indication-window-bound.test.ts
@@ -549,6 +550,7 @@ unit	__tests__/unit/stable-baseline-2026-09-19.test.ts
 unit	__tests__/unit/stage-audit-fixes.test.ts
 unit	__tests__/unit/stage-funnel-contract.test.ts
 unit	__tests__/unit/stage-pf-default-migration.test.ts
+unit	__tests__/unit/stage-pf-floor-invariants.test.ts
 unit	__tests__/unit/stage-profit-factor-save.test.ts
 unit	__tests__/unit/stage-row-snapshot.test.ts
 unit	__tests__/unit/stale-control-sweep.test.ts
