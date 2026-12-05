@@ -110,13 +110,23 @@ describe("named Last-N lane configurations", () => {
 })
 
 describe("the shipped default is one of the named configurations", () => {
-  test("an empty setting resolves to the default configuration's lanes on every stage", () => {
+  test("an empty setting resolves to the operator ranges on every stage (5 December 2026)", () => {
     const resolved = ensureProcessingStageLastN({}, 4, "full")
-    const named = laneConfigPolicies("base-last-main", 4) // operator rule: Last none or 1-4 negative only at every stage
-    for (const stage of LAST_N_STAGES) {
-      const key = (policy: BlockPolicy) => blockPolicyKey(policy)
-      expect(new Set(stageLastNChoices(resolved, stage).map(key))).toEqual(new Set(stageLastNChoices(named, stage).map(key)))
-      expect(stageLongMode(resolved, stage)).toBe(stageLongMode(named, stage))
+    const lanes = (stage: (typeof LAST_N_STAGES)[number]) => stageLastNChoices(resolved, stage)
+    // Base: Long 10-50, Short 0/4/8/12/16 (4 and 8 also negative), Last 0 or 1-5 negative only.
+    expect(new Set(lanes("base").map(policy => policy.long))).toEqual(new Set([10, 20, 30, 40, 50]))
+    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(
+      new Set(["0p", "4p", "8p", "12p", "16p", "4n", "8n"]),
+    )
+    expect(new Set(lanes("base").map(policy => policy.minimal === 0 ? "0" : `${policy.minimal}${policy.minimalPolarity[0]}`)))
+      .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
+    // Main: no Long; the Short and Last ranges.
+    expect(stageLongMode(resolved, "main")).toBe("none")
+    expect(new Set(lanes("main").map(policy => policy.long))).toEqual(new Set([0]))
+    // Real and Exec/Live: Long from the Base lane or none, no Short, the Last range.
+    for (const stage of ["real", "live"] as const) {
+      expect(stageLongMode(resolved, stage)).toBe("both")
+      expect(new Set(lanes(stage).map(policy => policy.short))).toEqual(new Set([0]))
     }
   })
 

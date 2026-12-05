@@ -36,14 +36,13 @@ beforeAll(() => {
 
 test("empty settings show the lanes the engine actually runs, with their counts", () => {
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
-  // Default grid is full (400 lanes per Set, process all); lean (no Last block at Base: 40 lanes) is an opt-in.
-  expect(base).toContain("200 lanes per Set")
+  // Default grid is full (operator ranges): Base 210 lanes per Set, Main 41 per parent lane (no Long), Real and Exec 11
+  // per parent lane (no Short). Lean (no Last block at Base: 40 lanes) is an opt-in.
+  expect(base).toContain("210 lanes per Set")
   expect(section(leanGrid, "base Last-N blocks", "main Last-N blocks")).toContain("40 lanes per Set")
-  for (const stage of ["main", "real"] as const) {
-    const next = stage === "main" ? "real Last-N blocks" : "live Last-N blocks"
-    expect(section(empty, `${stage} Last-N blocks`, next)).toContain("50 lanes per parent lane")
-  }
-  expect(empty.slice(empty.indexOf("Exec / Live Last-N blocks"))).toContain("50 lanes per parent lane")
+  expect(section(empty, "main Last-N blocks", "real Last-N blocks")).toContain("41 lanes per parent lane")
+  expect(section(empty, "real Last-N blocks", "live Last-N blocks")).toContain("11 lanes per parent lane")
+  expect(empty.slice(empty.indexOf("Exec / Live Last-N blocks"))).toContain("11 lanes per parent lane")
 })
 
 test("Short and Last are edited as explicit window choices, and an omitted block is a choice", () => {
@@ -63,26 +62,28 @@ test("Short and Last are edited as explicit window choices, and an omitted block
   expect(main).not.toContain("\\u2212")
 })
 
-test("the Base editor: every Short count on both conditions, Last none or 1-4 on negative results only (the lean opt-in leaves Last out)", () => {
+test("the Base editor: Short 0-16 step 4 (4 and 8 also negative), Last 0-5 on negative results only (the lean opt-in leaves Last out)", () => {
   const leanBase = section(leanGrid, "base Last-N blocks", "main Last-N blocks")
   expect(leanBase).not.toMatch(/aria-label="base Last 1 negative" checked=""/)
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
-  for (const count of [12, 16, 20, 24]) {
+  for (const count of [4, 8, 12, 16]) {
     expect(base).toMatch(new RegExp(`aria-label="base Short ${count} positive" checked=""`))
-    expect(base).toMatch(new RegExp(`aria-label="base Short ${count} negative" checked=""`))
   }
-  for (const count of [1, 2, 3, 4]) {
+  for (const count of [4, 8]) expect(base).toMatch(new RegExp(`aria-label="base Short ${count} negative" checked=""`))
+  expect(base).not.toMatch(/aria-label="base Short 12 negative" checked=""/)
+  for (const count of [1, 2, 3, 4, 5]) {
     expect(base).toMatch(new RegExp(`aria-label="base Last ${count} negative" checked=""`))
     expect(base).not.toMatch(new RegExp(`aria-label="base Last ${count} positive" checked=""`))
   }
-  expect(base).not.toMatch(/aria-label="base Last 5 (positive|negative)" checked=""/)
 })
 
-test("Long follows each lane's own Base Long on the ongoing stages", () => {
+test("Long follows each lane's own Base Long on the ongoing stages, and Main has no Long", () => {
   const main = section(empty, "main Last-N blocks", "real Last-N blocks")
-  expect(main).toContain("Long follows each lane&#x27;s own Base Long, or no Long.")
-  expect(main).toContain("Each lane&#x27;s own Base Long, and no Long")
+  expect(main).toContain("No Long window.")
+  expect(main).not.toContain("Long follows each lane&#x27;s own Base Long")
   expect(main).not.toContain('aria-label="main Long choices"')
+  const real = section(empty, "real Last-N blocks", "live Last-N blocks")
+  expect(real).toContain("Long follows each lane&#x27;s own Base Long, or no Long.")
   expect(section(empty, "base Last-N blocks", "main Last-N blocks")).toContain('aria-label="base Long choices"')
 })
 
