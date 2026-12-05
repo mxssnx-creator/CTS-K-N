@@ -10890,8 +10890,21 @@ export class StrategyCoordinator {
               // walking every Set through the interlock individually.
               await persistUnavailableDispatch(dispatchHaltedForConnection, "blocked")
             }
+            // One physical slot (this symbol x direction) has one PositionCost ceiling. Once the venue says it is full,
+            // every further row of that slot gets the same answer, so the rest are counted as blocked with that reason
+            // instead of each going through locks, a record write and a venue read (100-300 ms a row, tens of
+            // seconds per symbol with hundreds of rows). Rows are still all evaluated; a placement that frees nothing
+            // changes nothing, and the next cycle asks again.
+            const fullSlots = new Map<string, any>()
+            let riskBudgetExhausted: any = null
             for (const set of dispatchHaltedForConnection ? [] : dispatchSets) {
               if (!isCurrent()) return cancelled()
+              const slotFull = riskBudgetExhausted ?? fullSlots.get(String(set.direction))
+              if (slotFull) {
+                blocked++
+                recordBlockedReason(slotFull, set)
+                continue
+              }
               try {
                 // ── Axis-entry hydration — O(1) via BaseRegistry ──────────────
                 // Axis Sets carry one synthetic representative entry. When
@@ -11178,6 +11191,10 @@ export class StrategyCoordinator {
                 // paper position, active Set snapshot, and progression stats
                 // cannot disagree (ordersSimulated > 0 while Live Active=0).
                 const outcome = classifyLiveDispatchResult(liveResult as any)
+                // The account's stop-loss risk budget is fully used: no row of this pass can open, whatever its slot.
+                if ((liveResult as any)?.accountRiskBudgetExhausted === true) {
+                  riskBudgetExhausted = { status: "error", statusReason: String((liveResult as any)?.statusReason || "account stop-loss risk budget used") }
+                }
                 if (outcome === "filled") {
                   filled++
                   placed++
@@ -11189,6 +11206,13 @@ export class StrategyCoordinator {
                 } else if (outcome === "blocked") {
                   blocked++
                   recordBlockedReason(liveResult as any, set)
+                  const blockCode = String((liveResult as any)?.executionBlockCode || "")
+                  if (
+                    blockCode === "live_exposure_ceiling_reached" ||
+                    (blockCode === "live_exposure_snapshot_unavailable" && /already occupied/.test(String((liveResult as any)?.executionBlockReason || "")))
+                  ) {
+                    fullSlots.set(String(set.direction), liveResult)
+                  }
                 } else if (outcome === "deferred") {
                   deferred++
                   // The main path: a deferral used to be a bare number.

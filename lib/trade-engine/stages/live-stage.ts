@@ -15657,6 +15657,10 @@ export async function executeLivePosition(
               ? `Live entry refused: the venue minimum ${liveInstrumentRules.minQuantity} exceeds the remaining account stop-loss risk budget (${budgetPercent}% of ${balanceUsd.toFixed(2)} USD, open stop risk ${openRiskUsd.toFixed(2)} USD) (venue_minimum_exceeds_ceiling)`
               : `Live entry refused: account stop-loss risk budget ${budgetPercent}% of ${balanceUsd.toFixed(2)} USD is used (open stop risk ${openRiskUsd.toFixed(2)} USD)`
             pushStep(livePosition, "risk_budget", false, livePosition.statusReason)
+            // The budget is spent to the point where no venue-minimum order of any stop distance can fit (a minimum
+            // order risks at least about 0.005 USD): every further row of the pass is refused the same way, so the
+            // dispatcher need not walk them one by one.
+            if (balanceUsd * budgetPercent / 100 - openRiskUsd < 0.005) (livePosition as any).accountRiskBudgetExhausted = true
             await savePosition(livePosition)
             await recordExecutionPreflightFailure()
             if (liveOrderLockToken) await releaseLock(connectionId, realPosition.symbol, realPosition.direction + _lockDirSuffix, liveOrderLockToken).catch(() => {})
@@ -16000,6 +16004,78 @@ export async function executeLivePosition(
       await savePosition(livePosition)
       await incrementExecutionMetric( "live_orders_blocked_count")
       return livePosition
+    }
+
+    // Cheap early reject before the admission audit. Hundreds of rows of one symbol compete for the same slot; the
+    // audit below reads the venue's open orders for every one of them (about 200 ms each) even when the slot's
+    // PositionCost headroom cannot hold the minimum order. The headroom answer is shared for 2 s, so a row that
+    // cannot fit is refused here without a venue read; a row that can fit continues unchanged, and the exact
+    // venue-confirmed check after the audit still runs for it.
+    if (process.env.NODE_ENV !== "test") {
+      try {
+        const exposureConnection = { ...lockedSettings, id: connectionId }
+        const early = await resolveLiveOrderExposureCeiling(
+          {
+            connectionId,
+            symbol: realPosition.symbol,
+            side: realPosition.direction,
+            positionDirection: realPosition.direction,
+            quantity: computedVolume,
+            connection: exposureConnection,
+            marketType: livePosition.marketType,
+            lotSize: livePosition.lotSize,
+            quoteToUsdRate: livePosition.quoteToUsdRate,
+            positionCostPercentOverride: livePosition.positionCostPct,
+            ownSlotQuantity: await ownSlotQuantityIncluding(livePosition),
+            maxExecutionNotionalUsd,
+            source: executionIntent === "direct"
+              ? "direct-trade"
+              : executionIntent === "preset"
+                ? "preset-trade"
+                : executionIntent === "signal"
+                  ? "signal-trade"
+                  : "main-trade",
+            liveTradeIntent: executionIntent,
+          } as any,
+          exposureConnection,
+          exchangeConnector,
+          realPosition.symbol,
+          currentPrice,
+          { cacheMs: 2_000 },
+        )
+        const earlyBounded = quantityWithinRemainingNotional(
+          livePosition,
+          computedVolume,
+          currentPrice,
+          liveInstrumentRules,
+          early.maxNotionalUsd,
+        )
+        if (!(earlyBounded.quantity > 0)) {
+          livePosition.status = "rejected"
+          livePosition.executionMode = "blocked"
+          livePosition.executionBlockCode = "live_exposure_ceiling_reached"
+          livePosition.executionBlockReason = "Remaining venue PositionCost budget is below the executable quantity minimum"
+          livePosition.statusReason = livePosition.executionBlockReason
+          pushStep(livePosition, "live_exposure_admission", false, livePosition.statusReason)
+          await savePosition(livePosition)
+          await incrementExecutionMetric( "live_orders_blocked_count")
+          return livePosition
+        }
+      } catch (error) {
+        // A slot that is already full answers the same for every row: refuse it as the full path would.
+        if ((error as { mode?: string } | null)?.mode === "live_exposure_ceiling_reached") {
+          livePosition.status = "rejected"
+          livePosition.executionMode = "blocked"
+          livePosition.executionBlockCode = "live_exposure_snapshot_unavailable"
+          livePosition.executionBlockReason = error instanceof Error ? error.message : "Live exposure ceiling reached"
+          livePosition.statusReason = livePosition.executionBlockReason
+          pushStep(livePosition, "live_exposure_admission", false, livePosition.statusReason)
+          await savePosition(livePosition)
+          await incrementExecutionMetric( "live_orders_blocked_count")
+          return livePosition
+        }
+        // Any other failure of the early read falls through to the full path below, which handles and reports it.
+      }
     }
 
     let entryAdmission: EntryProtectionAdmissionDecision
