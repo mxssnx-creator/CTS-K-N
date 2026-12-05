@@ -18,6 +18,7 @@ describe("independent Normal/Axis/Block/DCA execution switches", () => {
       blockEnabled: true,
       dcaEnabled: false,
       trailingEnabled: true,
+      signalEnabled: true,
     })
     expect(normalizeStrategyExecutionPolicy({})).toEqual(DEFAULT_STRATEGY_EXECUTION_POLICY)
     expect(normalizeStrategyExecutionPolicy(null)).toEqual(DEFAULT_STRATEGY_EXECUTION_POLICY)
