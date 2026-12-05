@@ -16129,6 +16129,7 @@ export async function executeLivePosition(
           exchangeConnector,
           realPosition.symbol,
           currentPrice,
+          { cacheMs: 2_000 },
         )
         const bounded = quantityWithinRemainingNotional(
           livePosition,
