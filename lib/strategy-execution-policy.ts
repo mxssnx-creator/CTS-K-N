@@ -76,6 +76,13 @@ export interface StrategyExecutionPolicy {
    * they are the trailed form of the Normal base. Signal is independent.
    */
   trailingEnabled: boolean
+  /**
+   * Master switch for the independent Signal lane. On (the default) keeps the
+   * existing behaviour. Off stops every signal-sourced row from being
+   * dispatched, so a connection that is meant to run Axis only trades only
+   * the Axis family. Stored as `signalEnabled` (or `signal_enabled`).
+   */
+  signalEnabled: boolean
 }
 
 export const DEFAULT_STRATEGY_EXECUTION_POLICY: StrategyExecutionPolicy = {
@@ -85,6 +92,7 @@ export const DEFAULT_STRATEGY_EXECUTION_POLICY: StrategyExecutionPolicy = {
   // DCA is off unless the operator switches it on (operator default, 2026-09-29).
   dcaEnabled: false,
   trailingEnabled: true,
+  signalEnabled: true,
 }
 
 function bool(value: unknown, fallback: boolean): boolean {
@@ -144,6 +152,10 @@ export function normalizeStrategyExecutionPolicy(
       source,
       DEFAULT_STRATEGY_EXECUTION_POLICY.trailingEnabled,
     ),
+    signalEnabled: bool(
+      source.signalEnabled ?? source.signal_enabled ?? source.strategySignalEnabled,
+      DEFAULT_STRATEGY_EXECUTION_POLICY.signalEnabled,
+    ),
   }
 }
 
@@ -174,8 +186,8 @@ export function isStrategyExecutionFamilyEnabled(
   family: StrategyExecutionFamily,
   policy: StrategyExecutionPolicy,
 ): boolean {
-  // The Signal lane is independent of the Normal/Axis/Block/DCA switches.
-  if (family === "signal") return true
+  // The Signal lane is independent of the Normal/Axis/Block/DCA switches, but has its own master.
+  if (family === "signal") return policy.signalEnabled
   if (family === "normal") return policy.normalEnabled
   if (family === "axis") return policy.axisEnabled
   if (family === "block") return policy.blockEnabled
@@ -216,6 +228,7 @@ export function applyTrailingExecutionPolicy<T extends Record<string, any>>(
 export function isStrategySetExecutionEnabled(row: any, overall: StrategyExecutionPolicy): boolean {
   const policy = strategyExecutionPolicyFor(row, overall)
   const family = classifyStrategyExecutionFamily(row)
+  if (family === "signal" && overall.signalEnabled === false) return false
   const trailing = Boolean(row?.trailingProfile || row?.variant === "trailing" || String(row?.trailingMode ?? row?.trailing_mode) === "signal_dynamic")
   const adjusted = family === "axis" || family === "block" || family === "dca" ||
     family === "signal" && (row?.variant === "block" || row?.variant === "dca")

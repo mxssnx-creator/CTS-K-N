@@ -12,7 +12,7 @@ export const progressionFingerprintFields = [
   "maxDrawdownTimeMainHours", "maxDrawdownTimeRealHours", "maxDrawdownTimeLiveHours",
   "maxDrawdownRatio", "maxDrawdownRatioMain", "maxDrawdownRatioReal", "maxDrawdownRatioLive",
   "stageMinPosCountBase", "stageMinPosCountMain", "stageMinPosCountReal",
-  "normalEnabled", "blockOnlyEnabled", "variantTrailingEnabled", "variantBlockEnabled", "variantDcaEnabled",
+  "normalEnabled", "signalEnabled", "blockOnlyEnabled", "variantTrailingEnabled", "variantBlockEnabled", "variantDcaEnabled",
   "strategyBaseTrailingEnabled", "strategyBaseTrailingVariants", "strategyPriceDistanceGrid", "trailingMinStep",
   "strategyTrailingGapBasis", "strategyRelate",
   "axisPrevEnabled", "axisLastEnabled", "axisContEnabled", "axisPauseEnabled",

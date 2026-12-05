@@ -1365,6 +1365,7 @@ export function selectLiveDispatchCandidates(
   candidates: StrategySet[],
   options: {
     normalEnabled?: boolean
+    signalEnabled?: boolean
     processingByRange?: import("@/lib/strategy-execution-policy").StrategyProcessingByRange
     axisEnabled?: boolean
     trailingEnabled?: boolean
@@ -1378,6 +1379,7 @@ export function selectLiveDispatchCandidates(
   const seenSignalBlockSlots = new Set<string>()
   const policy: StrategyExecutionPolicy = {
     normalEnabled: options.normalEnabled !== false,
+    signalEnabled: options.signalEnabled !== false,
     processingByRange: options.processingByRange,
     axisEnabled: options.axisEnabled !== false,
     trailingEnabled: options.trailingEnabled !== false,
@@ -3191,6 +3193,8 @@ export class StrategyCoordinator {
     blockRowLivePauseCountRatio: number
     /** Normal/default execution family; evaluation is always retained. */
     normalEnabled: boolean
+    /** Independent Signal lane master; on keeps the existing behaviour. */
+    signalEnabled: boolean
     processingByRange: import("@/lib/strategy-execution-policy").StrategyProcessingByRange
     relate: RelateSettings
     /** Execute Main-family exchange rows only through Block adjustment rows. */
@@ -3244,6 +3248,7 @@ export class StrategyCoordinator {
     blockRowLiveMaxStack: 6,
     blockRowLivePauseCountRatio: 1.0,
     normalEnabled: true,
+    signalEnabled: true,
     processingByRange: {},
     axisEnabled: true,
     /**
@@ -4314,6 +4319,10 @@ export class StrategyCoordinator {
         normalizeStrategyIndicationVariantPolicy(s)
       this._coordinationSettings.normalEnabled = bool(
         s.normalEnabled ?? s.normal_enabled ?? s.strategyNormalEnabled,
+        true,
+      )
+      this._coordinationSettings.signalEnabled = bool(
+        s.signalEnabled ?? s.signal_enabled ?? s.strategySignalEnabled,
         true,
       )
       this._coordinationSettings.processingByRange = normalizeStrategyProcessingByRange(s.strategyProcessingByRange)
@@ -10156,6 +10165,7 @@ export class StrategyCoordinator {
     if (!isCurrent()) return cancelled()
     const executionPolicy: StrategyExecutionPolicy = {
       normalEnabled: this._coordinationSettings.normalEnabled !== false,
+      signalEnabled: this._coordinationSettings.signalEnabled !== false,
       processingByRange: this._coordinationSettings.processingByRange,
       axisEnabled: this._coordinationSettings.axisEnabled !== false,
       trailingEnabled: this._coordinationSettings.variants.trailing !== false,
