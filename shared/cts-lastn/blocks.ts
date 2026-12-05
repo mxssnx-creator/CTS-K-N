@@ -45,9 +45,11 @@ export function calibratedBlockFloor(pre:BlockPrefix, required:number, minimum:n
   return minimum + Math.min(.2, surplus * ratio / 6);
 }
 
-export function settledBlockProfitFactorFloor(pre:BlockPrefix, policy:BlockPolicy):number {
-  return policy.autoPfRatio === undefined ? MIN_SETTLED_PF
-    : calibratedBlockFloor(pre, blockRequired(policy), MIN_SETTLED_PF, policy.autoPfRatio);
+/** The block floor starts at the stage's own minimum (never below 1.000001) and the auto calibration adds on top. */
+export function settledBlockProfitFactorFloor(pre:BlockPrefix, policy:BlockPolicy, stageMinimum:number = MIN_SETTLED_PF):number {
+  const minimum = Number.isFinite(stageMinimum) ? Math.max(MIN_SETTLED_PF, stageMinimum) : MIN_SETTLED_PF;
+  return policy.autoPfRatio === undefined ? minimum
+    : calibratedBlockFloor(pre, blockRequired(policy), minimum, policy.autoPfRatio);
 }
 
 export interface BlockResult { offset:number; requested:number; count:number; gp:number; gl:number; net:number; pf:number|null; state:'qualified'|'failed'|'insufficient'|'unknown' }

@@ -8,6 +8,7 @@ import {
   settledBlockProfitFactorFloor,
   evaluateBlocks,
   type BlockPolicy,
+  type BlockPrefix,
 } from "@/shared/cts-lastn/blocks"
 
 export interface StageLastNLane {
@@ -32,7 +33,13 @@ export function stageLastNRetention(choices: readonly BlockPolicy[]): number {
 }
 
 /** Parse each exact tape once. Sign alternatives share aggregate window reads. */
-export function prepareStageLastNTape(records: string[], profitFactorFloor = settledBlockProfitFactorFloor) {
+export function prepareStageLastNTape(
+  records: string[],
+  stageMinimum?: number | ((prefix: BlockPrefix, policy: BlockPolicy) => number),
+) {
+  const floorOf = typeof stageMinimum === "function"
+    ? stageMinimum
+    : (prefix: BlockPrefix, policy: BlockPolicy) => settledBlockProfitFactorFloor(prefix, policy, stageMinimum)
   const values = records.map(measuredLastNNetPercent)
   const prefix = blockPrefix(values, values.length)
   const aggregates = new Map<number, PosWindowStats>()
@@ -43,7 +50,7 @@ export function prepareStageLastNTape(records: string[], profitFactorFloor = set
     const floorKey = required * 11 + (policy.autoPfRatio ?? 0)
     let minPf = floors.get(floorKey)
     if (minPf === undefined) {
-      minPf = profitFactorFloor(prefix, policy)
+      minPf = floorOf(prefix, policy)
       floors.set(floorKey, minPf)
     }
     const decision = evaluateBlocks(prefix, policy, minPf)

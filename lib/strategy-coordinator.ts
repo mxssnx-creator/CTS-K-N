@@ -3372,11 +3372,11 @@ export class StrategyCoordinator {
       const tapes = new Map<string, StageLastNTape>()
       for (const key of keys) {
         const rows = paperAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor) : () => ({ state: "unknown" }))
       }
       for (const key of keys) {
         const rows = exchangeAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor) : () => ({ state: "unknown" }))
       }
       const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
