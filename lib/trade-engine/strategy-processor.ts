@@ -19,7 +19,6 @@ import { clearRuntimeLogThrottle, logRuntimeInfo } from "@/lib/runtime-log-throt
 // engine-timings cache is empty (process cold start) or holds an invalid
 // value that fails the clamp.
 import { getEngineTimings } from "@/lib/engine-timings"
-import { MAIN_TRADE_BASE_PF_RATIO_MIN } from "@/lib/main-trade-profit-factor"
 
 // ── Per-(connection,symbol) strategy-flow throttle ─────────────────────
 // PROBLEM: the engine strategy timer fires every DEFAULT_CYCLE_PAUSE_MS
@@ -241,64 +240,15 @@ export class StrategyProcessor {
         return { strategiesEvaluated: 0, liveReady: 0 }
       }
 
-      // ── P0-1: Indication-correctness gate ─────────────────────────────
-      // Spec: *"indications calcs for each Type and config coord possibility
-      // and evaluated If correct, then inits Strategies calc"*.
-      //
-      // Strategy flow kicks in once indications have been calculated AND
-      // passed per-type validation. Validation here is INTENTIONALLY
-      // permissive to avoid starving Base-level learning on a fresh
-      // engine where no PF has been computed yet:
-      //
-      //   - validated === false → explicit reject (skip)
-      //   - validated === true  → explicit accept
-      //   - PF missing/zero     → ACCEPT (fresh indication, no learning yet)
-      //   - PF present          → require PF >= floor
-      //
-      // The downstream Base/Main/Real filters apply their own PF+DDT
-      // thresholds on derived Sets, so passing fresh indications through
-      // here does not weaken the production order pipeline — it only
-      // ensures the engine can bootstrap its statistics.
-      const VALIDITY_PF_FLOOR = MAIN_TRADE_BASE_PF_RATIO_MIN
-      const validIndications = indications.filter((ind) => {
-        if (!ind) return false
-        // Explicit skip markers — an indication with `validated === false`
-        // was actively rejected by the indication processor.
-        if (ind.validated === false) return false
-        // Keep anything with an explicit `validated === true` regardless
-        // of PF (the indication processor already vetted it).
-        if (ind.validated === true) return true
-        // Read both camelCase (new writer) and snake_case (legacy writer)
-        // field names.
-        const pfRaw = ind.profitFactor ?? ind.profit_factor
-        // Fresh indication path: when PF has never been written, the
-        // indication has not been graded yet. Accept it so Base learning
-        // can bootstrap — downstream stages still apply their own gates.
-        if (pfRaw === undefined || pfRaw === null) return true
-        const pf = Number(pfRaw)
-        if (!Number.isFinite(pf) || pf === 0) return true
-        return pf >= VALIDITY_PF_FLOOR
-      })
-
-      if (validIndications.length === 0) {
-        // Log once per cycle — the aggregate cycle summary will fold
-        // these together without flooding the stream.
-        if (!isPrehistoric) {
-          await logProgressionEvent(
-            this.connectionId,
-            "strategies_skipped_no_valid_indications",
-            "info",
-            `Strategy flow skipped for ${symbol} — ${indications.length} indications retrieved but none passed validity gate (PF>=${VALIDITY_PF_FLOOR})`,
-            { symbol, indicationsRetrieved: indications.length, validIndications: 0 },
-          ).catch(() => { /* non-critical */ })
-        }
-        return { strategiesEvaluated: 0, liveReady: 0 }
-      }
+      // Every available indication can collect Base evidence. Eligibility is
+      // decided on the resulting Base Set before it advances to Main.
+      const baseIndications = indications.filter(indication => indication != null)
+      if (baseIndications.length === 0) return { strategiesEvaluated: 0, liveReady: 0 }
       if (!isCurrent()) return { strategiesEvaluated: 0, liveReady: 0 }
 
       // Changed snapshots can proceed after the hard throttle. Unchanged
       // snapshots wait for the configured heartbeat to check position state.
-      const indicationFingerprint = buildStrategyIndicationFingerprint(validIndications)
+      const indicationFingerprint = buildStrategyIndicationFingerprint(baseIndications)
       const heartbeatMs = Math.max(
         timings.strategyFlowMinIntervalMs || STRATEGY_FLOW_MIN_INTERVAL_MS,
         timings.strategyFlowMaxIntervalMs || STRATEGY_FLOW_MAX_INTERVAL_MS,
@@ -330,15 +280,10 @@ export class StrategyProcessor {
         return { strategiesEvaluated: 0, liveReady: 0 }
       }
 
-      // Execute complete strategy coordination flow using ONLY the
-      // validated indications. Base/Main/Real/Live filtering downstream
-      // still applies its own PF+DDT thresholds on derived Sets, but
-      // the input to that pipeline is now pre-filtered to validated
-      // indications only.
       const coordinator = getStrategyCoordinator(this.connectionId, mode)
       const results = await coordinator.executeStrategyFlow(
         symbol,
-        validIndications,
+        baseIndications,
         isPrehistoric,
         undefined,
         skipLiveDispatch || isPrehistoric,
