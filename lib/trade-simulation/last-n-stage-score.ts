@@ -145,7 +145,7 @@ function scanPolicies(
     const floorKey = required * 11 + (policy.autoPfRatio ?? 0)
     let floor = floors.get(floorKey)
     if (floor === undefined) {
-      floor = settledBlockProfitFactorFloor(prefix, policy)
+      floor = settledBlockProfitFactorFloor(prefix, policy, stagePf)
       floors.set(floorKey, floor)
     }
     const decision = evaluateBlocks(prefix, policy, floor)

@@ -231,9 +231,15 @@ function protectionFor(
   priceAt: Map<number, number>,
 ) {
   const { type, profitFactor, row } = input
-  const protection = (type === "trend"
+  const base = (type === "trend"
     ? coordinator.deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, positionCostPct)
     : null) ?? coordinator.deriveProtectionFromProfitFactor(profitFactor, positionCostPct)
+  // Experiment knob (simulation only): SIM_TP_RR raises the take-profit to at least
+  // that multiple of the stop-loss. 0 keeps the engine's protection unchanged.
+  const rr = Number(process.env.SIM_TP_RR) || 0
+  const protection = rr > 0
+    ? { ...base, takeProfitPct: Math.max(base.takeProfitPct, rr * base.stopLossPct) }
+    : base
   const entryTime = Number(row?.timestamp)
   const direction = String(row?.metadata?.direction ?? row?.direction ?? "").toLowerCase()
   const metadata = row?.metadata || {}
