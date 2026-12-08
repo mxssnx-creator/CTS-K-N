@@ -41,14 +41,37 @@ describe("Block derivation scales volume, never entries or exits", () => {
 })
 
 describe("Axis derivation filters admissions, never results", () => {
+  // Each trade closes before the next one opens, so every earlier result is known when a later entry is judged.
+  const seq = (r: number, i = 0) => ({ signedResultR: r, openedAt: 10_000 * i + 1_000, closedAt: 10_000 * i + 2_000 })
+
+  test("a result still open at a later entry is not visible to it", () => {
+    // A and B are both open when C opens; their losses are not yet results, so C is judged on an empty window.
+    const rows = [
+      { signedResultR: -1, openedAt: 0, closedAt: 100 },
+      { signedResultR: -1, openedAt: 10, closedAt: 200 },
+      { signedResultR: 5, openedAt: 50, closedAt: 60 },
+    ]
+    expect(results(deriveAxisTrades(rows, { prev: 2, last: 2, cont: 99, pause: 0 }))).toEqual([-1, -1, 5])
+  })
+
+  test("a result that closed before an entry is visible to it", () => {
+    // A closed at 100 and B at 130: when C opens at 140 both losses are known, so C is refused.
+    const rows = [
+      { signedResultR: -1, openedAt: 0, closedAt: 100 },
+      { signedResultR: -1, openedAt: 120, closedAt: 130 },
+      { signedResultR: 5, openedAt: 140, closedAt: 150 },
+    ]
+    expect(results(deriveAxisTrades(rows, { prev: 2, last: 2, cont: 99, pause: 0 }))).toEqual([-1, -1])
+  })
+
   test("entries before the window is filled are admitted unchanged", () => {
-    const rows = [t(1), t(-1), t(1)]
+    const rows = [seq(1, 0), seq(-1, 1), seq(1, 2)]
     expect(results(deriveAxisTrades(rows, { prev: 12, last: 4, cont: 8, pause: 8 }))).toEqual([1, -1, 1])
   })
 
   test("once the window is filled, admission needs the required positives inside it", () => {
     // Window of 2 requiring 2 positives: after two losses nothing is admitted.
-    const rows = [t(-1), t(-1), t(5), t(5)]
+    const rows = [seq(-1, 0), seq(-1, 1), seq(5, 2), seq(5, 3)]
     const out = deriveAxisTrades(rows, { prev: 2, last: 2, cont: 99, pause: 0 })
     // The first two fill the window; the third is judged on [-1,-1] -> refused;
     // the fourth on [-1,5] -> still short of 2 positives.
@@ -56,7 +79,7 @@ describe("Axis derivation filters admissions, never results", () => {
   })
 
   test("consecutive losses trigger a pause that skips the configured number of entries", () => {
-    const rows = [t(-1), t(-1), t(9), t(9), t(9)]
+    const rows = [seq(-1, 0), seq(-1, 1), seq(9, 2), seq(9, 3), seq(9, 4)]
     const out = deriveAxisTrades(rows, { prev: 99, last: 0, cont: 2, pause: 2 })
     // Window never fills (prev 99) so admission is open, but the pause after
     // two consecutive losses skips the next two entries.
@@ -64,14 +87,14 @@ describe("Axis derivation filters admissions, never results", () => {
   })
 
   test("a skipped entry still counts in the outcome history, because the market happened anyway", () => {
-    const rows = [t(-1), t(-1), t(-1), t(4)]
+    const rows = [seq(-1, 0), seq(-1, 1), seq(-1, 2), seq(4, 3)]
     const out = deriveAxisTrades(rows, { prev: 99, last: 0, cont: 2, pause: 1 })
     // Entry 3 is paused; its loss still feeds the history, so the streak continues.
     expect(results(out)).toEqual([-1, -1, 4])
   })
 
   test("results themselves are never altered by the axis", () => {
-    const rows = [t(3), t(-2), t(7)]
+    const rows = [seq(3, 0), seq(-2, 1), seq(7, 2)]
     const out = deriveAxisTrades(rows, { prev: 1, last: 0, cont: 99, pause: 0 })
     expect(results(out)).toEqual([3, -2, 7])
   })
