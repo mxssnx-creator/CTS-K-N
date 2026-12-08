@@ -1,3 +1,17 @@
+## 2026-12-08 — Live Axis definition tested causally: no positive setting
+
+The live Axis (`expandAxisSets`) works per parent Set: `prev` gates on the mean PositionCost ratio of the Set's last `prev` closed results (fixed gate `PREVIOUS_POSITION_MIN_PF_RATIO`, 1.1), and `last` tags the Set positive or negative from the mean of its last `last` closed results. `deriveAxisTrades`, which the historic backtests and the simulator use, models something else (positives counted in a window, with a consecutive-loss pause). Neither the simulator's Axis family nor its figures describe the live Axis.
+
+`scripts/analyze-axis-conditions.ts` applies the live definition to the booked trades of two simulator runs, per parent Set (symbol, type, direction), counting only results whose trade had closed at the entry. It covers `prev` 4/6/8/10/12, `last` 1/2/3/4, both outcomes and gates 1.0/1.1/1.2/1.3 (160 conditions). Tuned on the selection window (12-02 to 12-05) and read once on the out-of-sample window (12-05 to 12-08), 3 days, 30 symbols:
+
+| RR | Baseline PF, selection / out of sample | Eligible conditions | PF above 1: selection / out of sample / both |
+|---|---|---|---|
+| 0 | 0.796 / 0.692 | 26 | 0 / 0 / 0 |
+| 2 | 0.881 / 0.789 | 102 | 6 / 0 / 0 |
+| 3 | 0.990 / 0.798 | 137 | 82 / 12 / 7 |
+
+At the live gate (1.1) the conditions that look best on selection lose out of sample: RR 2 `8|4|neg` PF 1.40 to 0.80, RR 3 `6|4|neg` PF 1.60 to 0.77. The one RR 3 condition that stayed above 1 out of sample, `8|2|neg|1.3`, has PF 1.046 on 255 trades, a mean of +0.023% per trade with a 95% bootstrap interval of −0.110% to +0.160%, so it is not distinguishable from zero. Axis only selects which entries to take. It cannot create an edge when the entries it selects from have a negative expectancy after costs, and none of the tested Axis settings changed that. No default is changed.
+
 ## 2026-12-08 — Axis admission uses only closed results; 3-day sims re-run
 
 Canonical `/workspace/CTS-K-N`, main `06cb1e4c` ([PR 606](https://github.com/mxssnx-creator/CTS-K-N/pull/606)).

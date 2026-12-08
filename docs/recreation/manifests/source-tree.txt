@@ -2085,6 +2085,7 @@ reports/trade-window-5d-3d-30sym/trade-window-report.html
 reports/trade-window-5d-3d-30sym/trade-window-report.md
 reports/trade-window-5d-3d-30sym/trade-window-simulation.json
 scripts/add-bingx-credentials.js
+scripts/analyze-axis-conditions.ts
 scripts/apply-production-settings.sh
 scripts/audit-bingx-account-readonly.ts
 scripts/audit-bingx-vst-soak-settlements.ts
