@@ -52,7 +52,7 @@ Changing the value clears the held floors, so the new pause applies from the nex
 
 ## Not changed here
 
-- Negative-polarity blocks require the loss side to reach the floor (`gl >= gp × minPf`). Stable-13/14 required only `net < 0`. This came in with #587 and is left for an explicit decision.
+- Negative-polarity blocks require the loss side to reach the floor (`gl >= gp × minPf`). Stable-13/14 required only `net < 0`. This came in with #587. A net-only variant was run on the selection and out-of-sample windows at RR 2: the end stage changed by one to two trades (PF 0.907 to 0.911 and 0.715 to 0.719), so the current rule is kept.
 - The named lane configurations give End its fixed Short-20 policy. The `scalar` and `legacy` configurations stay flat by definition.
 
 ## Work-out for each CTS project
