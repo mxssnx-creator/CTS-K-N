@@ -26,7 +26,7 @@ import {
   type StageBlockPolicy,
   type StageCountOption,
 } from "@/lib/disjoint-last-n"
-import { MINIMAL_COUNTS, SHORT_COUNTS } from "@/shared/cts-lastn/blocks"
+import { MINIMAL_COUNTS } from "@/shared/cts-lastn/blocks"
 
 export const LANE_CONFIG_NAMES = [
   "scalar",
@@ -41,6 +41,7 @@ export const LANE_CONFIG_NAMES = [
 export type LaneConfigName = (typeof LANE_CONFIG_NAMES)[number]
 
 const BOTH = ["positive", "negative"] as const
+const BASE_SHORT_COUNTS = [6, 9, 12, 15] as const
 
 const pairs = (counts: readonly number[]): StageCountOption[] =>
   counts.flatMap(count => BOTH.map(polarity => ({ count, polarity })))
@@ -74,7 +75,7 @@ function policyFor(grid: GridOptions, autoPfRatio: number, longMode?: StageBlock
   }
 }
 
-/** The Base (processing lane) grid: Short 12-24 step 4 and Last 1-5, each on both conditions. */
+/** The Base (processing lane) grid: Short 6, 9, 12, 15 and Last 1-5, each on both conditions. */
 function baseGrid(options: { lastLikeMain?: boolean; noLast?: boolean; short0?: boolean; compact?: boolean }): GridOptions {
   const minimalOptions = (fallback: readonly number[]) =>
     options.noLast ? [NONE]
@@ -83,13 +84,13 @@ function baseGrid(options: { lastLikeMain?: boolean; noLast?: boolean; short0?: 
   if (options.compact) {
     return {
       long: [10, 30],
-      short: [...(options.short0 ? [NONE] : []), ...pairs([12, 20])],
+      short: [...(options.short0 ? [NONE] : []), ...pairs([9, 15])],
       minimal: minimalOptions([1, 3]),
     }
   }
   return {
     long: DEFAULT_STAGE_LAST_N_LONG,
-    short: [...(options.short0 ? [NONE] : []), ...pairs(SHORT_COUNTS)],
+    short: [...(options.short0 ? [NONE] : []), ...pairs(BASE_SHORT_COUNTS)],
     minimal: minimalOptions(MINIMAL_COUNTS),
   }
 }

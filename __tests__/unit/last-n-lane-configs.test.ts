@@ -30,6 +30,11 @@ describe("named Last-N lane configurations", () => {
     expect(isLaneConfigName(undefined)).toBe(false)
   })
 
+  test("Base Short uses its independent 6, 9, 12, 15 grid", () => {
+    expect(laneConfigPolicies("ongoing").base?.grid?.short).toEqual([6, 9, 12, 15])
+    expect(laneConfigPolicies("compact").base?.grid?.short).toEqual([9, 15])
+  })
+
   test("lane counts per stage: flat grid per config", () => {
     expect(lanesPerStage("scalar")).toEqual([1, 1, 1, 1])
     expect(lanesPerStage("legacy")).toEqual([400, 400, 400, 400])
