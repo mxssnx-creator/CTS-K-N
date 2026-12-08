@@ -112,6 +112,7 @@ __tests__/unit/block-recovery-only.test.ts
 __tests__/unit/block-row-eval-window.test.ts
 __tests__/unit/block-settings-migration.test.ts
 __tests__/unit/block-shared-lane-stacking.test.ts
+__tests__/unit/block-stage-floor.test.ts
 __tests__/unit/blocked-reason-visibility.test.ts
 __tests__/unit/boot-keeps-operator-symbol-count.test.ts
 __tests__/unit/bots-backtest.test.ts
@@ -2011,6 +2012,7 @@ lib/trade-protection-contract.ts
 lib/trade-simulation/gate-explain.ts
 lib/trade-simulation/last-n-stage-score.test.ts
 lib/trade-simulation/last-n-stage-score.ts
+lib/trade-simulation/last-n-window-order.test.ts
 lib/trade-simulation/ledger.ts
 lib/trading-pair-keys.ts
 lib/trading-round-trip-cost.cjs
@@ -2317,6 +2319,11 @@ shared/cts-relate/policy.ts
 shared/cts-relate/recovery.ts
 shared/cts-reversal/reversal.test.ts
 shared/cts-reversal/reversal.ts
+shared/cts-trend-breakout/README.md
+shared/cts-trend-breakout/candidates.json
+shared/cts-trend-breakout/replay.mjs
+shared/cts-trend-breakout/signals.mjs
+shared/cts-trend-breakout/signals.test.mjs
 shared/cts-volume/README.md
 shared/cts-volume/package.json
 shared/cts-volume/ratios.test.ts
