@@ -1,3 +1,20 @@
+## 2026-12-08 — Axis admission uses only closed results; 3-day sims re-run
+
+Canonical `/workspace/CTS-K-N`, main `06cb1e4c` ([PR 606](https://github.com/mxssnx-creator/CTS-K-N/pull/606)).
+
+`deriveAxisTrades` judged each entry on the results of earlier trades whether or not those trades had closed. A result now counts once its trade has closed at or before the entry being judged. A replay of the trade-window simulator's Axis family reproduced its reported figures exactly, so the cause is confirmed. With the default `prev 12, last 4, cont 1, pause 4` and the fix, the 3-day, 30-symbol windows at RR 2 give:
+
+| Window | Before: trades / PF / net USD | After: trades / PF / net USD |
+|---|---|---|
+| Selection 12-02 to 12-05 | 1240 / 15.77 / +114.13 | 2442 / 0.852 / −17.05 |
+| Out of sample 12-05 to 12-08 | 855 / 11.72 / +74.73 | 1895 / 0.791 / −19.04 |
+
+The historic Axis backtests call the same function, so their Axis figures change too. The live Axis admission path is not traced; it still needs a check against closed positions only.
+
+Sims on current main, selection and out of sample, RR 0, 2 and 3 (`scripts/simulate-trade-window.ts`, public klines, no orders): end-stage net is negative at every RR on both windows (out of sample: RR 0 PF 0.609, RR 2 PF 0.715, RR 3 PF 0.812). RR 2 had the best end-stage PF on the selection window (0.907) and fell to 0.715 out of sample, so the exit setting is unchanged. The stage floor fix does not change sim results: the simulator's scorer applies its own floor. Held per-Set floors in the scorer gave identical results; net-only negative polarity moved the end stage by one to two trades.
+
+Checked against Stable-14: its block floor is also 1.000001, and PF is held at the stage gate (`positionCostRatio >= minProfitFactor`). Main keeps that gate, adds `realizedProfitFactor > 1`, raises the block floor to the stage minimum, and loads the stage minimums non-decreasing. `__tests__/unit/stage-row-pf-floor.test.ts` checks over random windows that no Real or Live row that may open entries is below its stage minimum, and that a qualified block window is at least its reported floor.
+
 ## 2026-12-08 — Per-Set auto PF calibration and stage floor
 
 Canonical `/workspace/CTS-K-N`, branch `claude/post-stage-pf-floor` (PR 602). Block evaluation now starts its floor at the stage's own PF minimum on every window reader, not only on the lineage tape. Blocks at a classic PF just above 1.0 no longer qualify under Base 1.2 or the downstream 1.3.
