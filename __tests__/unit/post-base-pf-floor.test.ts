@@ -1,6 +1,7 @@
 import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices } from "@/lib/disjoint-last-n"
 import { prepareStageLastNTape, selectStageLastNWindow } from "@/lib/stage-last-n-lineage"
 import { derivePosWindowStats, strategyOutcomeRecord } from "@/lib/pos-history"
+import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
 
 // Deterministic pseudo-random outcomes (mulberry32) so the invariant is reproducible.
 function rng(seed: number) {
@@ -24,7 +25,8 @@ function records(seed: number, count: number): string[] {
   return out
 }
 
-const MIN = { base: 1.1, main: 1.1, real: 1.1, live: 1.1, end: 1.1 } as const
+// The shipped stage minimums (base 1.2; main, real, live and end 1.3), not a flat test value.
+const MIN = MAIN_TRADE_STAGE_PF_DEFAULTS
 
 describe("post-Base admission respects the stage PF floor", () => {
   test("every admitted row has positionCostRatio at or above its stage minimum", () => {
