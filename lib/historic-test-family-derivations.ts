@@ -282,13 +282,44 @@ export function deriveAxisTrades(
   const cont = Math.max(1, Math.floor(Number(config.cont) || 1))
   const pause = Math.max(0, Math.floor(Number(config.pause) || 0))
 
+  const rows = baseline || []
+  // A result is known only once its trade has closed. The decision for an entry may use the outcomes of
+  // trades that closed at or before that entry opened, and nothing later: a trade still open is not yet
+  // a result. Rows without timestamps carry no order and are treated as known on entry.
+  const closes = rows
+    .map((trade, index) => ({
+      index,
+      closedAt: Number.isFinite(Number(trade?.closedAt)) ? Number(trade?.closedAt) : Number(trade?.openedAt) || -Infinity,
+      result: Number(trade?.signedResultR) || 0,
+    }))
+    .sort((a, b) => a.closedAt - b.closedAt || a.index - b.index)
+
   const admitted: HistoricTestTrade[] = []
   const outcomes: number[] = []
   let consecutiveNonPositive = 0
   let pauseRemaining = 0
+  let released = 0
 
-  for (const trade of baseline || []) {
-    const result = Number(trade?.signedResultR) || 0
+  const observe = (result: number) => {
+    outcomes.push(result)
+    if (result > 0) consecutiveNonPositive = 0
+    else {
+      consecutiveNonPositive++
+      if (consecutiveNonPositive >= cont) {
+        pauseRemaining = pause
+        consecutiveNonPositive = 0
+      }
+    }
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    const trade = rows[i]
+    const openedAt = Number.isFinite(Number(trade?.openedAt)) ? Number(trade?.openedAt) : Infinity
+    // Release the outcomes known at this entry. A trade is never released before its own entry decision.
+    while (released < closes.length && closes[released].index < i && closes[released].closedAt <= openedAt) {
+      observe(closes[released].result)
+      released++
+    }
     const windowFilled = outcomes.length >= prev
 
     let admit = true
@@ -300,19 +331,7 @@ export function deriveAxisTrades(
       admit = positives >= last
     }
 
-    if (admit) admitted.push({ signedResultR: result, openedAt: trade?.openedAt, closedAt: trade?.closedAt })
-
-    // The outcome history follows the market, not the admission decision: a
-    // skipped entry still has an observable result in the baseline replay.
-    outcomes.push(result)
-    if (result > 0) consecutiveNonPositive = 0
-    else {
-      consecutiveNonPositive++
-      if (consecutiveNonPositive >= cont) {
-        pauseRemaining = pause
-        consecutiveNonPositive = 0
-      }
-    }
+    if (admit) admitted.push({ signedResultR: Number(trade?.signedResultR) || 0, openedAt: trade?.openedAt, closedAt: trade?.closedAt })
   }
   return admitted
 }
