@@ -396,7 +396,8 @@ export async function getLiveSetWindowBatch(
   if (eligible.length === 0) return out
   const winN = Math.min(RING_CAP, Math.max(1, Math.floor(blocks?blockRequired(blocks)+(blocks.autoPfRatio===undefined?0:AUTO_PF_CALIBRATION):window)))
   const windows = await readExactSetOutcomeRings(eligible.map(([key]) => key), winN,
-    key => liveSetRingKey(connectionId, key), records => derivePosWindowStats(records, winN, blocks, stageMinimum))
+    key => liveSetRingKey(connectionId, key),
+    (records, setKey) => derivePosWindowStats(records, winN, blocks, stageMinimum, `live:${connectionId}:${setKey}`))
   for (const [key, stats] of windows) if (stats.count > 0) {
     out.set(key, { ...stats, outcomeSource: "exchange", exchangeCloses: counts.get(key) })
   }

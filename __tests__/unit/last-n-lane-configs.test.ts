@@ -31,17 +31,18 @@ describe("named Last-N lane configurations", () => {
   })
 
   test("lane counts per stage: flat grid per config", () => {
-    expect(lanesPerStage("scalar")).toEqual([1, 1, 1, 1])
-    expect(lanesPerStage("legacy")).toEqual([400, 400, 400, 400])
-    expect(lanesPerStage("ongoing")).toEqual([400, 150, 150, 150])
+    expect(lanesPerStage("scalar")).toEqual([1, 1, 1, 1, 1])
+    expect(lanesPerStage("legacy")).toEqual([400, 400, 400, 400, 400])
+    expect(lanesPerStage("ongoing")).toEqual([400, 150, 150, 150, 6])
     // Last at Base judged like Main (none, or 1-4 on negatives only): 5 Long x 8 Short x 5 Last
-    expect(lanesPerStage("base-last-main")).toEqual([200, 150, 150, 150])
+    expect(lanesPerStage("base-last-main")).toEqual([200, 150, 150, 150, 6])
     // no Last block at Base: 5 Long x 8 Short x 1
-    expect(lanesPerStage("base-no-last")).toEqual([40, 150, 150, 150])
+    expect(lanesPerStage("base-no-last")).toEqual([40, 150, 150, 150, 6])
     // "no Short" adds one Short option; the all-empty lane (no Long, Short or Last) is never a lane
-    expect(lanesPerStage("short0")).toEqual([450, 179, 179, 179])
-    expect(lanesPerStage("base-last-main-short0")).toEqual([225, 179, 179, 179])
-    expect(lanesPerStage("compact")).toEqual([32, 75, 75, 75])
+    expect(lanesPerStage("short0")).toEqual([450, 179, 179, 179, 6])
+    expect(lanesPerStage("base-last-main-short0")).toEqual([225, 179, 179, 179, 6])
+    expect(lanesPerStage("compact")).toEqual([32, 75, 75, 75, 3])
+    // End is the fixed Short-20 gate: its Long options are the Base lane's own Longs (plus none), not the study grid.
   })
 
   test("a Base lane's own Long is the only Long its ongoing lanes use, plus no Long", () => {
@@ -76,8 +77,8 @@ describe("named Last-N lane configurations", () => {
     expect(lasts).toEqual(new Set(["0", "1n", "2n", "3n", "4n"]))
   })
 
-  test("short0 adds exactly the no-Short options, everywhere", () => {
-    for (const stage of LAST_N_STAGES) {
+  test("short0 adds exactly the no-Short options to every stage except End (fixed Short 20)", () => {
+    for (const stage of LAST_N_STAGES.filter(value => value !== "end")) {
       const key = (policy: BlockPolicy) => blockPolicyKey(policy)
       const base = new Set(stageLastNChoices(laneConfigPolicies("ongoing"), stage).map(key))
       const withNone = stageLastNChoices(laneConfigPolicies("short0"), stage)

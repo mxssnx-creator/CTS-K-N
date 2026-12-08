@@ -72,6 +72,7 @@ import {
 } from "@/lib/protection-floors"
 import { liveConfigLossPolicy, normalizeLiveConfigLossWindow } from "@/lib/live-config-loss-policy"
 import { DEFAULT_LIVE_OUTCOME_MIN_CLOSES, normalizeLiveOutcomeMinCloses } from "@/lib/live-outcome-settings"
+import { DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
 import { COMMON_INDICATOR_TYPES } from "@/lib/common-indicator-config"
 
 /**
@@ -192,6 +193,9 @@ function normalizePositionCostSettings<T extends Record<string, any>>(settings: 
   if (normalized.liveOutcomeMinCloses !== undefined) {
     normalized.liveOutcomeMinCloses = normalizeLiveOutcomeMinCloses(normalized.liveOutcomeMinCloses)
   }
+  if (normalized.autoPfRecalcSamples !== undefined) {
+    normalized.autoPfRecalcSamples = normalizeAutoPfRecalcSamples(normalized.autoPfRecalcSamples)
+  }
   if (normalized.liveConfigAutoDeactivateEnabled !== undefined) {
     normalized.liveConfigAutoDeactivateEnabled = liveConfigLossPolicy(normalized).enabled
   }
@@ -276,6 +280,7 @@ function getDefaultSettings(): Record<string, any> {
     liveConfigAutoDeactivateEnabled: true,
     liveConfigLossWindow: 12,
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
+    autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
     ...flattenSpecialSettings(DEFAULT_SPECIAL_STRATEGY_SETTINGS),
     ...defaultStrategyIndicationVariantSettings(),
     mainEngineIntervalMs: 700,

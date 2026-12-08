@@ -2,6 +2,7 @@ import {
   DEFAULT_LAST_N_MAX_CHILDREN,
   LAST_N_MAX_CHILDREN_LIMIT,
   LAST_N_STAGES,
+  endStageBlockPolicy,
   ensureProcessingStageLastN,
   lanePoliciesForParent,
   normalizeLastNMaxChildren,
@@ -89,8 +90,12 @@ describe("default Last-N grid modes", () => {
         grid: { long: [20], short: [12], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] },
       },
     } as any
-    for (const mode of ["full", "lean", "compact", "off"] as const) {
-      expect(ensureProcessingStageLastN(explicit, 4, mode)).toBe(explicit)
+    // "off" returns the input untouched; the other modes keep every explicit stage and only fill a missing End.
+    expect(ensureProcessingStageLastN(explicit, 4, "off")).toBe(explicit)
+    for (const mode of ["full", "lean", "compact"] as const) {
+      const result = ensureProcessingStageLastN(explicit, 4, mode)
+      expect(result.base).toBe(explicit.base)
+      expect(result.end).toEqual(endStageBlockPolicy(4))
     }
   })
 

@@ -27,6 +27,7 @@ import {
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
+import { DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples, setAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
 import {
   BLOCK_SHARED_RELATIONS_DEFAULT,
   BLOCK_SHARED_VOLUME_RATIO_DEFAULT,
@@ -3210,6 +3211,8 @@ export class StrategyCoordinator {
     liveEvalPosCount: number
     /** Settled real closes from which a Set is judged on exchange results only (live trading). */
     liveOutcomeMinCloses: number
+    /** New closes a Set must add before its auto PF floor is recalculated (lib/auto-pf-cache). */
+    autoPfRecalcSamples: number
     lastNBlocks?: StageBlockPolicies
     lastNLaneChoices?: Record<LastNStage, BlockPolicy[]>
     /** Most qualified Last-N children a parent passes to the next stage (0 = all). */
@@ -3265,6 +3268,7 @@ export class StrategyCoordinator {
     blockRowRealEvalPosCount: 30,
     liveEvalPosCount: 20,
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
+    autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
   }
   private _coordinationLoadedAt = 0
   private readonly _coordinationTtlMs = 5_000
@@ -3372,11 +3376,11 @@ export class StrategyCoordinator {
       const tapes = new Map<string, StageLastNTape>()
       for (const key of keys) {
         const rows = paperAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
       }
       for (const key of keys) {
         const rows = exchangeAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `venue:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
       }
       const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
@@ -4200,6 +4204,10 @@ export class StrategyCoordinator {
       this._coordinationSettings.liveOutcomeMinCloses = normalizeLiveOutcomeMinCloses(
         (s as any).liveOutcomeMinCloses ?? (s as any).live_outcome_min_closes,
       )
+      this._coordinationSettings.autoPfRecalcSamples = normalizeAutoPfRecalcSamples(
+        (s as any).autoPfRecalcSamples ?? (s as any).auto_pf_recalc_samples,
+      )
+      setAutoPfRecalcSamples(this._coordinationSettings.autoPfRecalcSamples)
       // Stop-loss / trailing floors are process-wide. The engine process only
       // refreshed them when a live entry executed, so paper and prehistoric
       // evaluation used the built-in default instead of the saved floors.

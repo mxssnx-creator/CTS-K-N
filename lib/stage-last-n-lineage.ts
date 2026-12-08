@@ -1,6 +1,7 @@
 import type { LastNStage } from "@/lib/disjoint-last-n"
 import { passesDrawdownRatio } from "@/lib/drawdown-ratio"
 import { derivePosWindowStats, measuredLastNNetPercent, type PosWindowStats } from "@/lib/pos-history"
+import { autoPfFloorFor } from "@/lib/auto-pf-cache"
 import {
   AUTO_PF_CALIBRATION,
   blockPrefix,
@@ -36,6 +37,7 @@ export function stageLastNRetention(choices: readonly BlockPolicy[]): number {
 export function prepareStageLastNTape(
   records: string[],
   stageMinimum?: number | ((prefix: BlockPrefix, policy: BlockPolicy) => number),
+  calibrationKey?: string,
 ) {
   const floorOf = typeof stageMinimum === "function"
     ? stageMinimum
@@ -50,7 +52,16 @@ export function prepareStageLastNTape(
     const floorKey = required * 11 + (policy.autoPfRatio ?? 0)
     let minPf = floors.get(floorKey)
     if (minPf === undefined) {
-      minPf = floorOf(prefix, policy)
+      const calibrate = () => floorOf(prefix, policy)
+      // Auto PF is held per Set and stage floor, independent of every other Set (lib/auto-pf-cache).
+      minPf = calibrationKey !== undefined && policy.autoPfRatio !== undefined
+        ? autoPfFloorFor(
+            `${calibrationKey}|${required}:${policy.autoPfRatio}|${typeof stageMinimum === "number" ? stageMinimum : ""}`,
+            records.length,
+            required + AUTO_PF_CALIBRATION,
+            calibrate,
+          )
+        : calibrate()
       floors.set(floorKey, minPf)
     }
     const decision = evaluateBlocks(prefix, policy, minPf)

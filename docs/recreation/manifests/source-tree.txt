@@ -81,6 +81,7 @@ __tests__/unit/api-stats-fetcher.test.ts
 __tests__/unit/auth-runtime-secret.test.ts
 __tests__/unit/authoritative-snapshot-cache.test.ts
 __tests__/unit/auto-indication-settings-route.test.ts
+__tests__/unit/auto-pf-recalc-pause.test.ts
 __tests__/unit/axis-default-engages.test.ts
 __tests__/unit/backtest-result-accounting.test.ts
 __tests__/unit/balanced-config-selection.test.ts
@@ -1316,6 +1317,7 @@ docs/REMOTE-TAILSCALE-PULL-AGENT.md
 docs/SPECIAL-VST-7D-8S-VALIDATION-2026-08-15.md
 docs/STAGE-FUNNEL-AND-PROCESSING.md
 docs/audit/round5-findings.md
+docs/auto-pf-calibration.md
 docs/baseline/STABLE-BASELINE-2026-09-19.md
 docs/baseline/candles-2026-09-19-1m.json.gz
 docs/chisel-client.service.example
@@ -1499,6 +1501,7 @@ lib/auth.ts
 lib/auto-backup.ts
 lib/auto-hold-time.ts
 lib/auto-indication-engine.ts
+lib/auto-pf-cache.ts
 lib/backtest-engine.ts
 lib/backup-system.ts
 lib/base-connection-credentials.ts
