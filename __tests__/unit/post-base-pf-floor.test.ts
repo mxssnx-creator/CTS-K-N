@@ -24,7 +24,7 @@ function records(seed: number, count: number): string[] {
   return out
 }
 
-const MIN = { base: 1.1, main: 1.1, real: 1.1, live: 1.1 } as const
+const MIN = { base: 1.1, main: 1.1, real: 1.1, live: 1.1, end: 1.1 } as const
 
 describe("post-Base admission respects the stage PF floor", () => {
   test("every admitted row has positionCostRatio at or above its stage minimum", () => {

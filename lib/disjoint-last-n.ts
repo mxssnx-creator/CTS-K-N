@@ -7,7 +7,7 @@ export function normalizeStageAutoPfRatio(value: unknown): number {
     throw new Error("Auto PF ratio must be a whole number from 1 to 10");
   return ratio;
 }
-export const LAST_N_STAGES = ["base", "main", "real", "live"] as const
+export const LAST_N_STAGES = ["base", "main", "real", "live", "end"] as const
 export type LastNStage = typeof LAST_N_STAGES[number]
 /** One Short or Last window: a count and the condition its results must meet. Count 0 omits the block. */
 export interface StageCountOption {
@@ -306,6 +306,35 @@ export function ongoingStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy 
   }
 }
 
+/** Short count of the End stage: the last Last-N evaluation before execution. */
+export const END_STAGE_SHORT = 20
+
+/**
+ * The End stage (after Live, before execution): Short 20 on the positive condition, the ongoing Long
+ * counts, and no Last block. It is the final gate a lane passes before its orders are executed.
+ */
+export function endStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy {
+  const ongoing = ongoingStageLastNGrid()
+  const grid = normalizeGrid({
+    long: [...ongoing.long],
+    short: [END_STAGE_SHORT],
+    minimal: [0],
+    shortPolarity: ["positive"],
+    minimalPolarity: ["positive"],
+    shortOptions: [{ count: END_STAGE_SHORT, polarity: "positive" }],
+  })
+  return {
+    long: grid.long[0],
+    short: END_STAGE_SHORT,
+    minimal: 0,
+    shortPolarity: "positive",
+    minimalPolarity: "positive",
+    ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
+    grid,
+    longMode: "both",
+  }
+}
+
 /** The Long count of the Base lane a lane path started from, or null when the path has no Base lane. */
 export function stageLastNBaseLong(setKey: string): number | null {
   const match = /#lastn-base:l(\d+):s\d+[pn]:m\d+[pn]:a\d+/.exec(String(setKey))
@@ -356,13 +385,17 @@ export function ensureProcessingStageLastN(
   autoPfRatio: number = DEFAULT_AUTO_PF_RATIO,
   mode: DefaultLastNGridMode = resolveDefaultLastNGridMode(),
 ): StageBlockPolicies {
-  if (usesIndependentLastNLanes(policies) || mode === "off") return policies
+  if (mode === "off") return policies
+  // Settings saved before the End stage existed gain it; every other stage is left as saved.
+  if (usesIndependentLastNLanes(policies)) return policies.end ? policies : { ...policies, end: endStageBlockPolicy(autoPfRatio) }
   const next: StageBlockPolicies = {}
   for (const stage of LAST_N_STAGES) {
     next[stage] = mode === "legacy"
       ? defaultStageBlockPolicy(autoPfRatio, "legacy")
       : stage === "base"
         ? defaultStageBlockPolicy(autoPfRatio, mode)
+        : stage === "end"
+          ? endStageBlockPolicy(autoPfRatio)
         : mode === "full"
           ? fullStageBlockPolicy(stage, autoPfRatio)
           : ongoingStageBlockPolicy(autoPfRatio)

@@ -3644,9 +3644,11 @@ export class StrategyCoordinator {
     const blocks = options.stage && !this._coordinationSettings.lastNLaneChoices
       ? this._coordinationSettings.lastNBlocks?.[options.stage]
       : undefined
-    const windows = await readStrategySetWindowBatch(this.connectionId, keysToRead, window,blocks)
+    // A block's PF floor starts at this stage's own minimum; without it a block could qualify at ~1.0.
+    const stageMinimum = options.stage ? this.METRICS[options.stage]?.minProfitFactor : undefined
+    const windows = await readStrategySetWindowBatch(this.connectionId, keysToRead, window, blocks, stageMinimum)
     if (blocks && windows.size < setKeys.length) {
-      const emptyWindow = derivePosWindowStats([], window, blocks)
+      const emptyWindow = derivePosWindowStats([], window, blocks, stageMinimum)
       for (const key of setKeys) if (!windows.has(key)) windows.set(key, emptyWindow)
     }
     // A connection that trades live judges its Sets on what the exchange
@@ -3670,6 +3672,7 @@ export class StrategyCoordinator {
       this._coordinationSettings.liveOutcomeMinCloses,
       exchangeCounts,
       blocks,
+      stageMinimum,
     )
     for (const [setKey, exchangeWindow] of exchangeWindows) windows.set(setKey, exchangeWindow)
     for (const [setKey, count] of exchangeCounts) {
@@ -4032,6 +4035,13 @@ export class StrategyCoordinator {
       confidence: 0.65,       // advisory only
       description: "Every REAL row that passes the Live PF/DDT gate is ready for direct mirroring",
     },
+    end: {
+      maxDrawdownTime: 240,
+      maxDrawdownRatio: DDR_DEFAULT_MAX,
+      minProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS.end,
+      confidence: 0.8,        // advisory only
+      description: "Last-N End stage: LIVE-validated Sets with profitFactor >= end-threshold + DDT <= maxDrawdownTime",
+    },
   }
 
   /**
@@ -4107,6 +4117,8 @@ export class StrategyCoordinator {
       this.METRICS.main.minProfitFactor = mainPF
       this.METRICS.real.minProfitFactor = realPF
       this.METRICS.live.minProfitFactor = livePF
+      // End is never looser than Live: the pipeline stays one-way strict.
+      this.METRICS.end.minProfitFactor = Math.max(livePF, normalizeMainTradeStagePfRatio("end", s.endProfitFactor))
 
       // ── Stage minimum position-count thresholds ────────────────────────────
       // "0" means "coordinator default applies" (hardened in loadStageThreshold).
@@ -4181,6 +4193,7 @@ export class StrategyCoordinator {
             main: stageLastNChoices(lastNBlocks, "main"),
             real: stageLastNChoices(lastNBlocks, "real"),
             live: stageLastNChoices(lastNBlocks, "live"),
+            end: stageLastNChoices(lastNBlocks, "end"),
           }
         : undefined
       this._liveConfigLossGateEnabled = liveConfigLossPolicy(s as Record<string, unknown>).enabled

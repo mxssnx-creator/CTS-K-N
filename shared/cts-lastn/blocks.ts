@@ -20,7 +20,8 @@ export function* blockPolicies():Generator<Readonly<BlockPolicy>> {
       yield Object.freeze({long,short,minimal,shortPolarity,minimalPolarity});
 }
 export interface BlockPrefix { n:number; gp:Float64Array; gl:Float64Array; unknown:Uint32Array }
-export function blockPrefix(values:ArrayLike<number|null>,limit=95):BlockPrefix {
+/** Defaults to every supplied value: a fixed cap silently disabled auto calibration for policies needing more. */
+export function blockPrefix(values:ArrayLike<number|null>,limit=values.length):BlockPrefix {
   if(!Number.isSafeInteger(limit)||limit<0)throw new Error('Invalid block retention');
   const n=Math.min(values.length,limit),gp=new Float64Array(n+1),gl=new Float64Array(n+1),unknown=new Uint32Array(n+1);
   for(let i=0;i<n;i++){

@@ -9,7 +9,7 @@ import {
  * The value migration 110 wrote (2026-10-07). Frozen here so this historic
  * migration never moves when the current defaults change.
  */
-const MIGRATION_110_TARGET: Readonly<Record<MainTradeStage, number>> = { base: 1.1, main: 1.1, real: 1.1, live: 1.1 }
+const MIGRATION_110_TARGET: Readonly<Record<Exclude<MainTradeStage, "end">, number>> = { base: 1.1, main: 1.1, real: 1.1, live: 1.1 }
 
 /**
  * Operator decision 2026-10-07: the stage PF defaults (Base, Main, Real,
@@ -23,7 +23,7 @@ const MIGRATION_110_TARGET: Readonly<Record<MainTradeStage, number>> = { base: 1
  */
 
 /** The stage whose PF threshold a settings field holds (migration 101's matcher), or null. */
-export function stagePfThresholdStage(field: string, parent = ""): MainTradeStage | null {
+export function stagePfThresholdStage(field: string, parent = ""): Exclude<MainTradeStage, "end"> | null {
   const compactField = field.toLowerCase().replace(/[^a-z0-9]/g, "")
   const compactParent = parent.toLowerCase().replace(/[^a-z0-9]/g, "")
   if (compactField.includes("block") || compactParent.includes("block")) return null

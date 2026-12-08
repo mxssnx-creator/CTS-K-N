@@ -68,13 +68,14 @@ export const MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT = 1.3
 /** The stage default before 2026-10-07; migration 110 moves stored copies of it. */
 export const PREVIOUS_MAIN_TRADE_STAGE_PF_DEFAULT = 1.3
 
-export type MainTradeStage = "base" | "main" | "real" | "live"
+export type MainTradeStage = "base" | "main" | "real" | "live" | "end"
 
 export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = {
   base: MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
   main: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
   real: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
   live: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
+  end: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
 }
 
 function finite(value: unknown, fallback: number): number {
