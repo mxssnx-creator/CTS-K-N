@@ -31,18 +31,17 @@ describe("named Last-N lane configurations", () => {
   })
 
   test("lane counts per stage: flat grid per config", () => {
-    expect(lanesPerStage("scalar")).toEqual([1, 1, 1, 1, 1])
-    expect(lanesPerStage("legacy")).toEqual([400, 400, 400, 400, 400])
-    expect(lanesPerStage("ongoing")).toEqual([400, 150, 150, 150, 6])
+    expect(lanesPerStage("scalar")).toEqual([1, 1, 1, 1])
+    expect(lanesPerStage("legacy")).toEqual([400, 400, 400, 400])
+    expect(lanesPerStage("ongoing")).toEqual([400, 150, 150, 150])
     // Last at Base judged like Main (none, or 1-4 on negatives only): 5 Long x 8 Short x 5 Last
-    expect(lanesPerStage("base-last-main")).toEqual([200, 150, 150, 150, 6])
+    expect(lanesPerStage("base-last-main")).toEqual([200, 150, 150, 150])
     // no Last block at Base: 5 Long x 8 Short x 1
-    expect(lanesPerStage("base-no-last")).toEqual([40, 150, 150, 150, 6])
+    expect(lanesPerStage("base-no-last")).toEqual([40, 150, 150, 150])
     // "no Short" adds one Short option; the all-empty lane (no Long, Short or Last) is never a lane
-    expect(lanesPerStage("short0")).toEqual([450, 179, 179, 179, 6])
-    expect(lanesPerStage("base-last-main-short0")).toEqual([225, 179, 179, 179, 6])
-    expect(lanesPerStage("compact")).toEqual([32, 75, 75, 75, 3])
-    // End is the fixed Short-20 gate: its Long options are the Base lane's own Longs (plus none), not the study grid.
+    expect(lanesPerStage("short0")).toEqual([450, 179, 179, 179])
+    expect(lanesPerStage("base-last-main-short0")).toEqual([225, 179, 179, 179])
+    expect(lanesPerStage("compact")).toEqual([32, 75, 75, 75])
   })
 
   test("a Base lane's own Long is the only Long its ongoing lanes use, plus no Long", () => {
@@ -77,8 +76,8 @@ describe("named Last-N lane configurations", () => {
     expect(lasts).toEqual(new Set(["0", "1n", "2n", "3n", "4n"]))
   })
 
-  test("short0 adds exactly the no-Short options to every stage except End (fixed Short 20)", () => {
-    for (const stage of LAST_N_STAGES.filter(value => value !== "end")) {
+  test("short0 adds exactly the no-Short options to every stage", () => {
+    for (const stage of LAST_N_STAGES) {
       const key = (policy: BlockPolicy) => blockPolicyKey(policy)
       const base = new Set(stageLastNChoices(laneConfigPolicies("ongoing"), stage).map(key))
       const withNone = stageLastNChoices(laneConfigPolicies("short0"), stage)
@@ -111,24 +110,32 @@ describe("named Last-N lane configurations", () => {
 })
 
 describe("the shipped default is one of the named configurations", () => {
-  test("an empty setting resolves to the operator ranges on every stage (5 December 2026)", () => {
+  test("an empty setting resolves to the Exec-aware default ranges on every stage", () => {
     const resolved = ensureProcessingStageLastN({}, 4, "full")
     const lanes = (stage: (typeof LAST_N_STAGES)[number]) => stageLastNChoices(resolved, stage)
-    // Base: Long 10-50, Short 0/4/8/12/16 (4 and 8 also negative), Last 0 or 1-5 negative only.
-    expect(new Set(lanes("base").map(policy => policy.long))).toEqual(new Set([10, 20, 30, 40, 50]))
-    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(
-      new Set(["0p", "4p", "8p", "12p", "16p", "4n", "8n"]),
-    )
+    // Base: Long 10-60 step 10, Short 6/9/12 on positive results, Last 0 or 1-5 on negative results.
+    expect(new Set(lanes("base").map(policy => policy.long))).toEqual(new Set([10, 20, 30, 40, 50, 60]))
+    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["6p", "9p", "12p"]))
     expect(new Set(lanes("base").map(policy => policy.minimal === 0 ? "0" : `${policy.minimal}${policy.minimalPolarity[0]}`)))
       .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
-    // Main: no Long; the Short and Last ranges.
-    expect(stageLongMode(resolved, "main")).toBe("none")
-    expect(new Set(lanes("main").map(policy => policy.long))).toEqual(new Set([0]))
-    // Real and Exec/Live: Long from the Base lane or none, no Short, the Last range.
-    for (const stage of ["real", "live"] as const) {
-      expect(stageLongMode(resolved, stage)).toBe("both")
+    expect(lanes("base")).toHaveLength(6 * 3 * 6)
+    // Main and Real: no Long, no Short, Last 0-5 (the empty lane is not a lane).
+    for (const stage of ["main", "real"] as const) {
+      expect(stageLongMode(resolved, stage)).toBe("none")
+      expect(new Set(lanes(stage).map(policy => policy.long))).toEqual(new Set([0]))
       expect(new Set(lanes(stage).map(policy => policy.short))).toEqual(new Set([0]))
+      expect(lanes(stage)).toHaveLength(5)
     }
+    // Exec (the live stage): no Long, Short 10 on positive results with two wins, Last 0-5. It runs last, before execution.
+    expect(stageLongMode(resolved, "live")).toBe("none")
+    expect(lanes("live")).toHaveLength(6)
+    for (const lane of lanes("live")) {
+      expect(lane.long).toBe(0)
+      expect(lane.short).toBe(10)
+      expect(lane.shortPolarity).toBe("positive")
+      expect(lane.shortMinWins).toBe(2)
+    }
+    expect(LAST_N_STAGES).toEqual(["base", "main", "real", "live"])
   })
 
   test("the legacy mode is the all-stage 400-lane grid", () => {

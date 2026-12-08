@@ -1,3 +1,11 @@
+## 2026-12-08 — End stage removed; Exec carries the last Last-N evaluation
+
+- Stages are Base, Main, Real, Exec (`live`). `end`, `endProfitFactor`, the End PF default and `endStageBlockPolicy` are gone; a saved `end` entry is ignored on load.
+- Window floors (`shared/cts-lastn/blocks.ts`): Long clears 1.25, Short and Last clear 1.15, or the stage minimum when that is higher. A negative Last now needs losses divided by gains to clear its floor (it only needed a net loss before).
+- Full default lanes: Base Long 10–60 step 10 × Short 6/9/12 (positive) × Last 0 or 1–5 negative = 108. Main and Real: no Long, no Short, Last 0–5 (5 lanes). Exec: no Long, Short 10 positive with at least two wins (`shortMinWins`), Last 0–5 (6 lanes). Compact keeps Long 10/30 and Short 9/12.
+- The Strategy tab offers Short 6, 9 and 10 and a "Short minimum wins" field per stage.
+- Not shown: higher realized PF. The 3-day simulations had a negative end stage at every exit RR; these floors tighten what is admitted and do not by themselves make results positive.
+
 ## 2026-12-08 — Live Axis definition tested causally: no positive setting
 
 The live Axis (`expandAxisSets`) works per parent Set: `prev` gates on the mean PositionCost ratio of the Set's last `prev` closed results (fixed gate `PREVIOUS_POSITION_MIN_PF_RATIO`, 1.1), and `last` tags the Set positive or negative from the mean of its last `last` closed results. `deriveAxisTrades`, which the historic backtests and the simulator use, models something else (positives counted in a window, with a consecutive-loss pause). Neither the simulator's Axis family nor its figures describe the live Axis.

@@ -19,7 +19,6 @@ import {
   DEFAULT_STAGE_LAST_N_LONG,
   LAST_N_STAGES,
   ONGOING_STAGE_MINIMAL_OPTIONS,
-  endStageBlockPolicy,
   ONGOING_STAGE_SHORT_OPTIONS,
   stageBlockPolicies,
   type LastNStage,
@@ -131,7 +130,6 @@ export function laneConfigPolicies(name: LaneConfigName, autoPfRatio: number = D
   }
   // End is the final gate before execution: the fixed Short-20 policy, not the study grid.
   // Scalar and legacy stay flat by definition (one grid for every stage).
-  if (name !== "scalar" && name !== "legacy") raw.end = endStageBlockPolicy(autoPfRatio)
   return stageBlockPolicies(raw)
 }
 

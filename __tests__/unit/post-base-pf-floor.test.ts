@@ -25,7 +25,7 @@ function records(seed: number, count: number): string[] {
   return out
 }
 
-// The shipped stage minimums (base 1.2; main, real, live and end 1.3), not a flat test value.
+// The shipped stage minimums (base 1.2; main, real and live 1.3), not a flat test value.
 const MIN = MAIN_TRADE_STAGE_PF_DEFAULTS
 
 describe("post-Base admission respects the stage PF floor", () => {

@@ -7,7 +7,8 @@ export function normalizeStageAutoPfRatio(value: unknown): number {
     throw new Error("Auto PF ratio must be a whole number from 1 to 10");
   return ratio;
 }
-export const LAST_N_STAGES = ["base", "main", "real", "live", "end"] as const
+/** Exec is the `live` stage: its Last-N evaluation is the final one before execution. */
+export const LAST_N_STAGES = ["base", "main", "real", "live"] as const
 export type LastNStage = typeof LAST_N_STAGES[number]
 /** One Short or Last window: a count and the condition its results must meet. Count 0 omits the block. */
 export interface StageCountOption {
@@ -97,6 +98,8 @@ export function stageBlockPolicies(raw: unknown): StageBlockPolicies {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Last-N block policies")
   const policies: StageBlockPolicies = {}
   for (const [name, candidate] of Object.entries(value)) {
+    // Settings saved while a separate End stage existed: its evaluation now runs inside Exec, so the key is dropped.
+    if (name === "end") continue
     const stage = LAST_N_STAGES.find(item => item === name)
     if (!stage) throw new Error("Unknown Last-N stage")
     const policy = candidate as StageBlockPolicy
@@ -134,6 +137,8 @@ export function usesIndependentLastNLanes(policies: StageBlockPolicies): boolean
 
 /** Independent Long counts used when a stage has no explicit grid. */
 export const DEFAULT_STAGE_LAST_N_LONG = Object.freeze([10, 20, 30, 40, 50])
+/** Base Long counts of the full default: 10-60 step 10. */
+export const FULL_STAGE_LAST_N_LONG = Object.freeze([10, 20, 30, 40, 50, 60])
 
 /**
  * How an empty Last-N setting is processed. The mode names the Base (processing) lane grid; Main, Real
@@ -193,7 +198,7 @@ export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off">
   if (mode === "compact") {
     return {
       long: [10, 30],
-      short: [12, 16],
+      short: [9, 12],
       minimal: [1, 3],
       shortPolarity: ["positive", "negative"],
       minimalPolarity: ["positive", "negative"],
@@ -204,17 +209,13 @@ export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off">
   return rangeGrid(STAGE_SHORT_RANGE_OPTIONS, STAGE_LAST_RANGE_OPTIONS)
 }
 
-/** Short range (operator, 5 December 2026): 0-16 step 4 on positive results; 4 and 8 also on negative results. 0 omits the block. */
+/** Base Short range (operator, December 2026): 6, 9 and 12 on positive results (Base always carries a Short window). */
 export const STAGE_SHORT_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
-  { count: 0, polarity: "positive" },
-  { count: 4, polarity: "positive" },
-  { count: 8, polarity: "positive" },
+  { count: 6, polarity: "positive" },
+  { count: 9, polarity: "positive" },
   { count: 12, polarity: "positive" },
-  { count: 16, polarity: "positive" },
-  { count: 4, polarity: "negative" },
-  { count: 8, polarity: "negative" },
 ])
-/** Last range (operator, 5 December 2026): 0-5 step 1, on negative results only. 0 omits the block. */
+/** Last range: 0 omits the block (positive); 1-5 are judged on negative results (loss side must clear the floor). */
 export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
   { count: 0, polarity: "positive" },
   { count: 1, polarity: "negative" },
@@ -223,12 +224,16 @@ export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.free
   { count: 4, polarity: "negative" },
   { count: 5, polarity: "negative" },
 ])
-/** Real and Exec/Live carry no Short block. */
+/** Main and Real carry no Short block. */
 export const STAGE_NO_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([{ count: 0, polarity: "positive" }])
+/** Exec: one Short window of 10 on positive results, which must hold at least two wins. */
+export const EXEC_STAGE_SHORT = 10
+export const EXEC_STAGE_SHORT_MIN_WINS = 2
+export const EXEC_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([{ count: EXEC_STAGE_SHORT, polarity: "positive" }])
 
 function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: readonly StageCountOption[]): StageBlockGrid {
   return {
-    long: [...DEFAULT_STAGE_LAST_N_LONG],
+    long: [...FULL_STAGE_LAST_N_LONG],
     short: [...new Set(shortOptions.map(option => option.count))],
     minimal: [...new Set(minimalOptions.map(option => option.count))],
     shortPolarity: ["positive", "negative"],
@@ -239,22 +244,25 @@ function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: re
 }
 
 /**
- * The full-mode policy of a continuing stage (operator ranges, 5 December 2026):
- *   Main        no Long (longMode "none"); Short 0-16 step 4 with 4 and 8 also negative; Last 0-5 negative only
- *   Real, Exec  Long is the Base lane's own count or none (longMode "both"); no Short; Last 0-5 negative only
+ * The full-mode policy of a continuing stage:
+ *   Main, Real  no Long and no Short (longMode "none"); Last 0-5 (1-5 on negative results)
+ *   Exec        no Long; Short 10 positive with at least two wins; Last 0-5. Its evaluation is the last one before execution.
  */
 export function fullStageBlockPolicy(stage: Exclude<LastNStage, "base">, autoPfRatio?: number): StageBlockPolicy {
-  const shortOptions = stage === "main" ? STAGE_SHORT_RANGE_OPTIONS : STAGE_NO_SHORT_OPTIONS
+  const exec = stage === "live"
+  const shortOptions = exec ? EXEC_STAGE_SHORT_OPTIONS : STAGE_NO_SHORT_OPTIONS
   const grid = rangeGrid(shortOptions, STAGE_LAST_RANGE_OPTIONS)
   return {
-    long: grid.long[0],
+    long: 0,
     short: shortOptions[0].count,
-    minimal: 0,
+    // Scalar placeholder (a policy needs one nonempty window); the grid decides which lanes run.
+    minimal: exec ? 0 : 1,
     shortPolarity: "positive",
     minimalPolarity: "positive",
+    ...(exec ? { shortMinWins: EXEC_STAGE_SHORT_MIN_WINS } : {}),
     ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
-    grid,
-    longMode: stage === "main" ? "none" : "both",
+    grid: { ...grid, long: [0] },
+    longMode: "none",
   }
 }
 
@@ -297,35 +305,6 @@ export function ongoingStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy 
   return {
     long: grid.long[0],
     short: grid.short[0],
-    minimal: 0,
-    shortPolarity: "positive",
-    minimalPolarity: "positive",
-    ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
-    grid,
-    longMode: "both",
-  }
-}
-
-/** Short count of the End stage: the last Last-N evaluation before execution. */
-export const END_STAGE_SHORT = 20
-
-/**
- * The End stage (after Live, before execution): Short 20 on the positive condition, the ongoing Long
- * counts, and no Last block. It is the final gate a lane passes before its orders are executed.
- */
-export function endStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy {
-  const ongoing = ongoingStageLastNGrid()
-  const grid = normalizeGrid({
-    long: [...ongoing.long],
-    short: [END_STAGE_SHORT],
-    minimal: [0],
-    shortPolarity: ["positive"],
-    minimalPolarity: ["positive"],
-    shortOptions: [{ count: END_STAGE_SHORT, polarity: "positive" }],
-  })
-  return {
-    long: grid.long[0],
-    short: END_STAGE_SHORT,
     minimal: 0,
     shortPolarity: "positive",
     minimalPolarity: "positive",
@@ -386,16 +365,13 @@ export function ensureProcessingStageLastN(
   mode: DefaultLastNGridMode = resolveDefaultLastNGridMode(),
 ): StageBlockPolicies {
   if (mode === "off") return policies
-  // Settings saved before the End stage existed gain it; every other stage is left as saved.
-  if (usesIndependentLastNLanes(policies)) return policies.end ? policies : { ...policies, end: endStageBlockPolicy(autoPfRatio) }
+  if (usesIndependentLastNLanes(policies)) return policies
   const next: StageBlockPolicies = {}
   for (const stage of LAST_N_STAGES) {
     next[stage] = mode === "legacy"
       ? defaultStageBlockPolicy(autoPfRatio, "legacy")
       : stage === "base"
         ? defaultStageBlockPolicy(autoPfRatio, mode)
-        : stage === "end"
-          ? endStageBlockPolicy(autoPfRatio)
         : mode === "full"
           ? fullStageBlockPolicy(stage, autoPfRatio)
           : ongoingStageBlockPolicy(autoPfRatio)
@@ -418,7 +394,7 @@ export function stageLastNChoices(policies: StageBlockPolicies, stage: LastNStag
   const origin = LAST_N_STAGES.slice(0, LAST_N_STAGES.indexOf(stage) + 1).reverse().find(item => policies[item])
   const policy = origin ? policies[origin] : undefined
   if (!policy) return []
-  const { grid, autoPfRatio } = policy
+  const { grid, autoPfRatio, shortMinWins } = policy
   const sizes = stageWindowSizes(policies, policy)
   const choices = new Map<string, BlockPolicy>()
   // (count, condition) pairs: explicit options when the grid has them, otherwise count x condition.
@@ -431,7 +407,7 @@ export function stageLastNChoices(policies: StageBlockPolicies, stage: LastNStag
   for (const long of sizes.long) for (const [short, shortPolarity] of shortPairs) {
     for (const [minimal, minimalPolarity] of minimalPairs) {
       if (long + short + minimal === 0) continue
-      const choice = { long, short, minimal, shortPolarity, minimalPolarity, autoPfRatio }
+      const choice: BlockPolicy = { long, short, minimal, shortPolarity, minimalPolarity, autoPfRatio, ...(short > 0 && shortMinWins ? { shortMinWins } : {}) }
       choices.set(blockPolicyKey(choice), choice)
     }
   }
