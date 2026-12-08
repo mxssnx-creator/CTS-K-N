@@ -564,6 +564,22 @@ async function main(): Promise<void> {
   const tradeCandidates = candidates.filter((t) => t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs)
   const preCandidates = candidates.filter((t) => t.entryTime < tradeStartMs).length
   const preAdmitted = gated.admitted.filter((t) => t.entryTime < tradeStartMs).length
+  // Opt-in audit dump (SIM_DUMP_TRADES=1): every candidate and the Base-admitted
+  // set, so the post-Base PF can be re-derived per trade outside the sim.
+  if (process.env.SIM_DUMP_TRADES === "1") {
+    const pick = (t: BacktestTrade) => ({
+      symbol: t.symbol, type: t.type, direction: t.direction, rule: t.rule,
+      entryTime: t.entryTime, exitTime: t.exitTime, entryPrice: t.entryPrice,
+      netPct: t.netPct, grossPct: t.grossPct, profitFactor: t.profitFactor, reason: t.reason,
+    })
+    mkdirSync(outDir, { recursive: true })
+    writeFileSync(join(outDir, "trade-window-trades.json"), JSON.stringify({
+      positionCostPct, baseGate: BACKTEST_BASE_GATE, tradeStartMs, tradeEndMs,
+      candidates: candidates.map(pick),
+      admittedAll: gated.admitted.map(pick),
+      booked: booked.map(pick),
+    }))
+  }
 
   const lastNStarted = Date.now()
   const lastNPolicies = ensureProcessingStageLastN({}, DEFAULT_AUTO_PF_RATIO)
