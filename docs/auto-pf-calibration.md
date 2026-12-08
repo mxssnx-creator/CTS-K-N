@@ -4,7 +4,7 @@ Scope: Last-N block decisions that carry `autoPfRatio` (whole number 1–10, def
 
 ## Floor
 
-- The floor starts at the stage's own PF minimum (Base 1.2, Main/Real/Live/End 1.3 by default), never below 1.000001.
+- The floor starts at the stage's own PF minimum (Base 1.2, Main/Real/Live 1.3 by default), never below 1.000001. Each window also has its own floor: Long at least 1.25, Short and a negative Last at least 1.15; a higher stage minimum wins.
 - Auto calibration adds `min(0.2, surplus × ratio / 6)`. The surplus is the weaker of two 12-close windows beyond the block (`AUTO_PF_CALIBRATION = 24`) above the stage minimum.
 - A block whose classic PF is below the floor cannot qualify, at any stage.
 
@@ -53,7 +53,7 @@ Changing the value clears the held floors, so the new pause applies from the nex
 ## Not changed here
 
 - Negative-polarity blocks require the loss side to reach the floor (`gl >= gp × minPf`). Stable-13/14 required only `net < 0`. This came in with #587. A net-only variant was run on the selection and out-of-sample windows at RR 2: the end stage changed by one to two trades (PF 0.907 to 0.911 and 0.715 to 0.719), so the current rule is kept.
-- The named lane configurations give End its fixed Short-20 policy. The `scalar` and `legacy` configurations stay flat by definition.
+- There is no End stage. Exec (the `live` stage) carries the last Last-N evaluation before execution: Short 10 on positive results holding at least two wins, Last 0–5. Saved settings that still contain an `end` entry load with it dropped.
 
 ## Work-out for each CTS project
 
@@ -63,6 +63,6 @@ Apply the same change in every CTS repository that runs Last-N blocks. Each step
 2. Add `autoPfRecalcSamples` (default 12, clamp 1–500) to the coordinator settings, the settings route and the Strategy UI. Check: the route normalises the value and the slider round-trips.
 3. Key each held calibration by connection, Set, policy count and stage minimum. Keep paper and venue rings apart. Check: two Sets calibrate independently.
 4. Make `blockPrefix` keep every supplied value by default. Check: a 123-close prefix reports `n = 123`.
-5. If the project has an End stage: give it metrics, load `endProfitFactor` and let the strategies route accept `end`. Check: `expandLastNLanes` does not throw for End.
+5. If the project has an End stage: remove it and run its evaluation inside Exec. Check: saved settings with an `end` key still load.
 6. Run the four checks above, plus the post-Base lineage floor test.
 7. Regenerate and verify the recreation manifests, typecheck, run the unit suite, then push, open a draft PR, and merge once CI is green.

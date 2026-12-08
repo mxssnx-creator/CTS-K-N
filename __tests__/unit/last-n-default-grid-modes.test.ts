@@ -2,7 +2,6 @@ import {
   DEFAULT_LAST_N_MAX_CHILDREN,
   LAST_N_MAX_CHILDREN_LIMIT,
   LAST_N_STAGES,
-  endStageBlockPolicy,
   ensureProcessingStageLastN,
   lanePoliciesForParent,
   normalizeLastNMaxChildren,
@@ -25,26 +24,24 @@ describe("default Last-N grid modes", () => {
     expect(resolveDefaultLastNGridMode("whatever")).toBe("full")
   })
 
-  test("full (operator ranges): Base 210 lanes (Long 10-50 x Short 0/4/8/12/16 and 4n/8n x Last 0 or 1-5 negative), Main 41 with no Long, Real and Exec 11 per parent (own Long or none, no Short); compact: 32 Base lanes; legacy: 400 everywhere", () => {
+  test("full: Base 108 lanes (Long 10-60 x Short 6/9/12 x Last 0 or 1-5), Main and Real 5 with no Long or Short, Exec 6 (Short 10, two wins); compact: 32 Base lanes; legacy: 400 everywhere", () => {
     const full = ensureProcessingStageLastN({}, 4, "full")
     const compact = ensureProcessingStageLastN({}, 4, "compact")
     const legacy = ensureProcessingStageLastN({}, 4, "legacy")
-    expect(stageLastNChoices(full, "base")).toHaveLength(210)
+    expect(stageLastNChoices(full, "base")).toHaveLength(108)
     expect(stageLastNChoices(compact, "base")).toHaveLength(32)
     for (const stage of LAST_N_STAGES) expect(stageLastNChoices(legacy, stage)).toHaveLength(400)
-    // Main has no Long: 7 Short options x 6 Last options, minus the empty lane (no block at all) = 41.
-    expect(stageLastNChoices(full, "main")).toHaveLength(41)
-    expect(stageLongMode(full, "main")).toBe("none")
-    // Real and Exec: each Base Long once plus "no Long", no Short, 6 Last options, minus the empty lane = 35 stage-wide.
-    for (const stage of ["real", "live"] as const) {
-      expect(stageLastNChoices(full, stage)).toHaveLength(35)
-      expect(stageLongMode(full, stage)).toBe("both")
+    for (const stage of ["main", "real"] as const) {
+      expect(stageLastNChoices(full, stage)).toHaveLength(5)
+      expect(stageLongMode(full, stage)).toBe("none")
     }
-    // Per parent: Main keeps the parent's full set (41); Real and Exec keep the parent's Long or none (11).
+    expect(stageLastNChoices(full, "live")).toHaveLength(6)
+    expect(stageLongMode(full, "live")).toBe("none")
+    // No Long to inherit: every parent keeps the stage's whole set.
     const baseLong = stageLastNChoices(full, "base")[0].long
-    expect(lanePoliciesForParent(stageLastNChoices(full, "main"), stageLongMode(full, "main"), baseLong)).toHaveLength(41)
-    for (const stage of ["real", "live"] as const) {
-      expect(lanePoliciesForParent(stageLastNChoices(full, stage), stageLongMode(full, stage), baseLong)).toHaveLength(11)
+    for (const stage of ["main", "real", "live"] as const) {
+      const all = stageLastNChoices(full, stage)
+      expect(lanePoliciesForParent(all, stageLongMode(full, stage), baseLong)).toHaveLength(all.length)
     }
     // The compact opt-in keeps its own downstream grid: 3 Long x 5 Short x 5 Last per stage, 50 per parent.
     for (const stage of ["main", "real", "live"] as const) {
@@ -90,12 +87,12 @@ describe("default Last-N grid modes", () => {
         grid: { long: [20], short: [12], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] },
       },
     } as any
-    // "off" returns the input untouched; the other modes keep every explicit stage and only fill a missing End.
+    // "off" returns the input untouched; the other modes keep every explicit stage and only add the stages that are missing.
     expect(ensureProcessingStageLastN(explicit, 4, "off")).toBe(explicit)
     for (const mode of ["full", "lean", "compact"] as const) {
       const result = ensureProcessingStageLastN(explicit, 4, mode)
       expect(result.base).toBe(explicit.base)
-      expect(result.end).toEqual(endStageBlockPolicy(4))
+      expect(result.end).toBeUndefined()
     }
   })
 

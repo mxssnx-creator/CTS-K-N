@@ -22,9 +22,11 @@ test('all requested signed combinations are distinct and agree with an independe
         const a=values.slice(offset,offset+n),gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);
         assert.equal(r[name].gp,gp);assert.equal(r[name].gl,gl);assert.equal(r[name].count,n);
       }
-      const positive=(a:number[])=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gp>gl&&(gl===0||gp/gl>=1.1)};
+      const positive=(a:number[],floor:number)=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gp>gl&&(gl===0||gp/gl>=floor)};
+      // Windows: Long clears 1.25, Short and a negative Last clear 1.15 (a configured 1.1 is lower, so the window floors apply).
+      const negativeLast=(a:number[])=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gl>gp&&gl>=gp*1.15};
       const long=values.slice(p.short+p.minimal,p.short+p.minimal+p.long),short=values.slice(p.minimal,p.minimal+p.short),minimal=values.slice(0,p.minimal);
-      const pass=positive(long)&&(p.shortPolarity==='positive'?positive(short):positive(short.map(value=>-value)))&&(p.minimalPolarity==='positive'?minimal.reduce((a,b)=>a+b,0)>0:minimal.reduce((a,b)=>a+b,0)<0);
+      const pass=positive(long,1.25)&&(p.shortPolarity==='positive'?positive(short,1.15):positive(short.map(value=>-value),1.15))&&(p.minimalPolarity==='positive'?minimal.reduce((a,b)=>a+b,0)>0:negativeLast(minimal));
       assert.equal(r.state==='qualified',pass);
     }
   }
@@ -55,4 +57,14 @@ test('a complete winning calibration window uses the weaker half and cap', () =>
   assert.ok(Math.abs(floor([...winning, ...winning]) - 1.200001) < 1e-8);
   assert.ok(Math.abs(floor([...winning, ...mixed]) - 1.1333336667) < 1e-8);
   assert.equal(floor([...winning, ...mixed.slice(1)]), 1.000001);
+});
+
+test('a Short window needs its minimum wins on top of its PF floor',()=>{
+  const p={long:0,short:10,minimal:0,shortPolarity:'positive' as const,minimalPolarity:'positive' as const};
+  const oneWin=[8,...Array(9).fill(-0.1)],twoWins=[4,4,...Array(8).fill(-0.1)];
+  assert.equal(evaluateBlocks(blockPrefix(oneWin),p,1.1).state,'qualified');
+  assert.equal(evaluateBlocks(blockPrefix(oneWin),{...p,shortMinWins:2},1.1).state,'failed');
+  assert.equal(evaluateBlocks(blockPrefix(twoWins),{...p,shortMinWins:2},1.1).state,'qualified');
+  assert.equal(evaluateBlocks(blockPrefix(twoWins),{...p,shortMinWins:2},1.1).short.wins,2);
+  assert.notEqual(blockPolicyKey(p),blockPolicyKey({...p,shortMinWins:2}));
 });

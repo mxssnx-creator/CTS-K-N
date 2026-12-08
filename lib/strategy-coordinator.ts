@@ -4039,13 +4039,6 @@ export class StrategyCoordinator {
       confidence: 0.65,       // advisory only
       description: "Every REAL row that passes the Live PF/DDT gate is ready for direct mirroring",
     },
-    end: {
-      maxDrawdownTime: 240,
-      maxDrawdownRatio: DDR_DEFAULT_MAX,
-      minProfitFactor: MAIN_TRADE_STAGE_PF_DEFAULTS.end,
-      confidence: 0.8,        // advisory only
-      description: "Last-N End stage: LIVE-validated Sets with profitFactor >= end-threshold + DDT <= maxDrawdownTime",
-    },
   }
 
   /**
@@ -4121,8 +4114,6 @@ export class StrategyCoordinator {
       this.METRICS.main.minProfitFactor = mainPF
       this.METRICS.real.minProfitFactor = realPF
       this.METRICS.live.minProfitFactor = livePF
-      // End is never looser than Live: the pipeline stays one-way strict.
-      this.METRICS.end.minProfitFactor = Math.max(livePF, normalizeMainTradeStagePfRatio("end", s.endProfitFactor))
 
       // ── Stage minimum position-count thresholds ────────────────────────────
       // "0" means "coordinator default applies" (hardened in loadStageThreshold).
@@ -4197,7 +4188,6 @@ export class StrategyCoordinator {
             main: stageLastNChoices(lastNBlocks, "main"),
             real: stageLastNChoices(lastNBlocks, "real"),
             live: stageLastNChoices(lastNBlocks, "live"),
-            end: stageLastNChoices(lastNBlocks, "end"),
           }
         : undefined
       this._liveConfigLossGateEnabled = liveConfigLossPolicy(s as Record<string, unknown>).enabled

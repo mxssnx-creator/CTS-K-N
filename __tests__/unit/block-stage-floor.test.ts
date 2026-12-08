@@ -2,10 +2,10 @@ import { derivePosWindowStats, strategyOutcomeRecord } from "@/lib/pos-history"
 import { blockPrefix, type BlockPolicy } from "@/shared/cts-lastn/blocks"
 
 // Alternating +1.05 % and -1 % closes: every window has gross profit / gross loss = 1.05.
-function alternatingRecords(count: number): string[] {
+function alternatingRecords(count: number, win = 1.05): string[] {
   const out: string[] = []
   for (let i = 0; i < count; i++) {
-    const move = i % 2 === 0 ? 1.05 : -1
+    const move = i % 2 === 0 ? win : -1
     const record = strategyOutcomeRecord({ pnl: move, pnlPct: move, positionCostPct: 0.1, drawdownMinutes: 5 })
     if (record) out.push(record)
   }
@@ -24,14 +24,29 @@ describe("block PF floor starts at the stage minimum", () => {
   })
 
   test("the same block qualifies when its PF clears the stage minimum", () => {
-    const stats = derivePosWindowStats(alternatingRecords(10), 10, LONG_ONLY, 1.02)
+    const stats = derivePosWindowStats(alternatingRecords(10, 1.4), 10, LONG_ONLY, 1.02)
     expect(stats.blockDecision?.minPf).toBe(1.02)
     expect(stats.blockDecision?.state).toBe("qualified")
     expect(stats.hasSignal).toBe(true)
   })
 
+  test("a Long window must clear 1.25 even under a lower stage minimum", () => {
+    const stats = derivePosWindowStats(alternatingRecords(10, 1.2), 10, LONG_ONLY, 1.02)
+    expect(stats.blockDecision?.state).toBe("failed")
+  })
+
+  test("a Short window must clear 1.15 and hold its wins", () => {
+    const short: BlockPolicy = { long: 0, short: 10, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
+    expect(derivePosWindowStats(alternatingRecords(10, 1.2), 10, short, 1.02).blockDecision?.state).toBe("qualified")
+    expect(derivePosWindowStats(alternatingRecords(10, 1.1), 10, short, 1.02).blockDecision?.state).toBe("failed")
+    // 1 win in 10 is not enough when two are required, even at a high PF.
+    const oneWin = ["8", ...Array(9).fill("-0.1")].map(v => strategyOutcomeRecord({ pnl: Number(v), pnlPct: Number(v), positionCostPct: 0.1, drawdownMinutes: 5 })!)
+    expect(derivePosWindowStats(oneWin, 10, { ...short, shortMinWins: 2 }, 1.02).blockDecision?.state).toBe("failed")
+    expect(derivePosWindowStats(oneWin, 10, short, 1.02).blockDecision?.state).toBe("qualified")
+  })
+
   test("without a stage minimum the floor is the engine's one-epsilon default", () => {
-    const stats = derivePosWindowStats(alternatingRecords(10), 10, LONG_ONLY)
+    const stats = derivePosWindowStats(alternatingRecords(10, 1.4), 10, LONG_ONLY)
     expect(stats.blockDecision?.minPf).toBeCloseTo(1.000001, 9)
     expect(stats.blockDecision?.state).toBe("qualified")
   })

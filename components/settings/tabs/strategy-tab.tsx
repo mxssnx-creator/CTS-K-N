@@ -107,7 +107,7 @@ function PresetOptimizerSlider({
   )
 }
 
-const SHORT_COUNT_CHOICES = [0, 4, 8, 12, 16, 20, 24]
+const SHORT_COUNT_CHOICES = [0, 4, 6, 8, 9, 10, 12, 16, 20, 24]
 const LAST_COUNT_CHOICES = [0, 1, 2, 3, 4, 5]
 
 /** Short or Last choices as explicit (count, condition) pairs; a count of 0 omits the block. */
@@ -190,6 +190,16 @@ function LastNGridFields({ stage, policy, onChange }: {
           ariaPrefix={`${stageLabel} Short`} choices={SHORT_COUNT_CHOICES}
           options={countOptionsOf(grid.short, grid.shortPolarity, grid.shortOptions)}
           onChange={shortOptions => onChange({ ...policy, grid: { ...grid, shortOptions } })} />
+        <label className="flex items-center gap-2 text-sm">
+          Short window minimum wins (0 = none)
+          <input type="number" min={0} max={200} step={1} className="w-20 rounded-md border bg-background p-1"
+            aria-label={`${stageLabel} Short minimum wins`} value={policy.shortMinWins ?? 0}
+            onChange={event => {
+              const wins = Math.max(0, Math.min(200, Math.floor(Number(event.target.value) || 0)))
+              const { shortMinWins: _previous, ...rest } = policy
+              onChange(wins > 0 ? { ...rest, shortMinWins: wins } : rest)
+            }} />
+        </label>
         <CountOptionToggles label="Last window (+ positive results, − negative results; Omit = no Last block)"
           ariaPrefix={`${stageLabel} Last`} choices={LAST_COUNT_CHOICES}
           options={countOptionsOf(grid.minimal, grid.minimalPolarity, grid.minimalOptions)}
