@@ -1,6 +1,7 @@
 import type { LastNStage } from "@/lib/disjoint-last-n"
 import { passesDrawdownRatio } from "@/lib/drawdown-ratio"
 import { derivePosWindowStats, measuredLastNNetPercent, type PosWindowStats } from "@/lib/pos-history"
+import { autoPfFloorFor } from "@/lib/auto-pf-cache"
 import {
   AUTO_PF_CALIBRATION,
   blockPrefix,
@@ -8,6 +9,7 @@ import {
   settledBlockProfitFactorFloor,
   evaluateBlocks,
   type BlockPolicy,
+  type BlockPrefix,
 } from "@/shared/cts-lastn/blocks"
 
 export interface StageLastNLane {
@@ -32,7 +34,14 @@ export function stageLastNRetention(choices: readonly BlockPolicy[]): number {
 }
 
 /** Parse each exact tape once. Sign alternatives share aggregate window reads. */
-export function prepareStageLastNTape(records: string[], profitFactorFloor = settledBlockProfitFactorFloor) {
+export function prepareStageLastNTape(
+  records: string[],
+  stageMinimum?: number | ((prefix: BlockPrefix, policy: BlockPolicy) => number),
+  calibrationKey?: string,
+) {
+  const floorOf = typeof stageMinimum === "function"
+    ? stageMinimum
+    : (prefix: BlockPrefix, policy: BlockPolicy) => settledBlockProfitFactorFloor(prefix, policy, stageMinimum)
   const values = records.map(measuredLastNNetPercent)
   const prefix = blockPrefix(values, values.length)
   const aggregates = new Map<number, PosWindowStats>()
@@ -43,7 +52,16 @@ export function prepareStageLastNTape(records: string[], profitFactorFloor = set
     const floorKey = required * 11 + (policy.autoPfRatio ?? 0)
     let minPf = floors.get(floorKey)
     if (minPf === undefined) {
-      minPf = profitFactorFloor(prefix, policy)
+      const calibrate = () => floorOf(prefix, policy)
+      // Auto PF is held per Set and stage floor, independent of every other Set (lib/auto-pf-cache).
+      minPf = calibrationKey !== undefined && policy.autoPfRatio !== undefined
+        ? autoPfFloorFor(
+            `${calibrationKey}|${required}:${policy.autoPfRatio}|${typeof stageMinimum === "number" ? stageMinimum : ""}`,
+            records.length,
+            required + AUTO_PF_CALIBRATION,
+            calibrate,
+          )
+        : calibrate()
       floors.set(floorKey, minPf)
     }
     const decision = evaluateBlocks(prefix, policy, minPf)

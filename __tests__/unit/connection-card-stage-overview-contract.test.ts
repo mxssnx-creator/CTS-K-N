@@ -88,6 +88,6 @@ describe("connection card stage overview contract", () => {
     // The copy renders the engine constant, so it cannot drift from it.
     expect(settings).toContain("selectable range 0.80–2.30 in 0.02 steps; default {MAIN_TRADE_BASE_PF_RATIO_DEFAULT.toFixed(2)}")
     expect(ratios).toContain("MAIN_TRADE_BASE_PF_RATIO_MIN = 0.8")
-    expect(ratios).toContain("MAIN_TRADE_BASE_PF_RATIO_DEFAULT = 1.1")
+    expect(ratios).toContain("MAIN_TRADE_BASE_PF_RATIO_DEFAULT = 1.2")
   })
 })

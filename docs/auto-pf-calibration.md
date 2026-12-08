@@ -1,0 +1,68 @@
+# Auto PF calibration per Set
+
+Scope: Last-N block decisions that carry `autoPfRatio` (whole number 1–10, default 4).
+
+## Floor
+
+- The floor starts at the stage's own PF minimum (Base 1.2, Main/Real/Live/End 1.3 by default), never below 1.000001.
+- Auto calibration adds `min(0.2, surplus × ratio / 6)`. The surplus is the weaker of two 12-close windows beyond the block (`AUTO_PF_CALIBRATION = 24`) above the stage minimum.
+- A block whose classic PF is below the floor cannot qualify, at any stage.
+
+## Independence
+
+Each Set calibrates its own floor. The key is the connection, the Set (or the live venue ring), the block policy's required count and ratio, and the stage minimum. No Set's floor reads another Set's ring.
+
+Paper and venue (exchange) rings for the same Set key are calibrated separately, because they are separate evidence.
+
+## Pause by closes
+
+1. The floor is calculated once the Set's ring holds the minimal samples: `required + 24` closes.
+2. It is then held until `autoPfRecalcSamples` further closes have settled (default 12, range 1–500).
+3. A ring that shrank (reset or trimmed) recalculates at once.
+
+Block decisions still evaluate every close against the live ring. Only the floor is held, so the cost of calibration follows the number of new results, not the number of evaluations.
+
+## Setting
+
+`autoPfRecalcSamples` is stored with the other coordination settings:
+
+- The coordinator reads it from the global settings overlaid by the connection settings, and applies it to `lib/auto-pf-cache.ts`.
+- `app/api/settings/route.ts` normalises it on save and supplies the default.
+- The Strategy tab exposes it as a slider next to the exchange-results threshold.
+
+Changing the value clears the held floors, so the new pause applies from the next evaluation.
+
+## Code map
+
+| Concern | Location |
+|---|---|
+| Held calibration, pause, normalisation | `lib/auto-pf-cache.ts` |
+| Block floor with stage minimum and key | `lib/pos-history.ts` `derivePosWindowStats(records, window, blocks, stageMinimum, calibrationKey)` |
+| Shared Set window reads | `lib/pos-history.ts` `getStrategySetWindowBatch` (key `connection:set`) |
+| Exchange Set window reads | `lib/live-set-outcomes.ts` `getLiveSetWindowBatch` (key `live:connection:set`) |
+| Lineage tape (Last-N lanes) | `lib/stage-last-n-lineage.ts` `prepareStageLastNTape(records, stageMinimum, calibrationKey)` |
+| Coordinator tapes | `lib/strategy-coordinator.ts` (`paper:` and `venue:` keys) |
+| Blocks default length | `shared/cts-lastn/blocks.ts` `blockPrefix` keeps every supplied value |
+
+## Verification
+
+- `__tests__/unit/auto-pf-recalc-pause.test.ts`: default and clamping; no hold below the minimum; calibrate once, hold, recalculate at the span; independent Sets; shrink recalculates; the held floor differs from a recalculated one, and each matches an uncached calibration.
+- `__tests__/unit/block-stage-floor.test.ts`: a block at classic PF 1.05 fails under a 1.2 minimum; the floor never sits below the stage minimum; `blockPrefix` keeps all values.
+- `__tests__/unit/post-base-pf-floor.test.ts`: every admitted lineage row meets its stage minimum on the ratio.
+
+## Not changed here
+
+- Negative-polarity blocks require the loss side to reach the floor (`gl >= gp × minPf`). Stable-13/14 required only `net < 0`. This came in with #587 and is left for an explicit decision.
+- The named lane configurations give End its fixed Short-20 policy. The `scalar` and `legacy` configurations stay flat by definition.
+
+## Work-out for each CTS project
+
+Apply the same change in every CTS repository that runs Last-N blocks. Each step has a test or a check.
+
+1. Pass the stage minimum into every block window reader: the derivation, the shared Set window read, the exchange window read and the lineage tape. Check: a block at PF just above 1.0 fails under a stage minimum of 1.2.
+2. Add `autoPfRecalcSamples` (default 12, clamp 1–500) to the coordinator settings, the settings route and the Strategy UI. Check: the route normalises the value and the slider round-trips.
+3. Key each held calibration by connection, Set, policy count and stage minimum. Keep paper and venue rings apart. Check: two Sets calibrate independently.
+4. Make `blockPrefix` keep every supplied value by default. Check: a 123-close prefix reports `n = 123`.
+5. If the project has an End stage: give it metrics, load `endProfitFactor` and let the strategies route accept `end`. Check: `expandLastNLanes` does not throw for End.
+6. Run the four checks above, plus the post-Base lineage floor test.
+7. Regenerate and verify the recreation manifests, typecheck, run the unit suite, then push, open a draft PR, and merge once CI is green.

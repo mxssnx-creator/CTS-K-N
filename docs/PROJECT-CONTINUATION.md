@@ -1,3 +1,13 @@
+## 2026-12-08 — Per-Set auto PF calibration and stage floor
+
+Canonical `/workspace/CTS-K-N`, branch `claude/post-stage-pf-floor` (PR 602). Block evaluation now starts its floor at the stage's own PF minimum on every window reader, not only on the lineage tape. Blocks at a classic PF just above 1.0 no longer qualify under Base 1.2 or the downstream 1.3.
+
+Auto PF is calibrated independently for each Set and policy. It is calculated once the ring holds `required + 24` closes, then held for `autoPfRecalcSamples` further closes (default 12, range 1–500, Strategy tab). Block decisions still use the live ring on every close. The design and the checklist for the other CTS projects are in [auto-pf-calibration.md](auto-pf-calibration.md).
+
+End stage: its metrics, `endProfitFactor` setting and route acceptance are wired. Named lane configurations give End its fixed Short-20 policy. `blockPrefix` keeps every supplied value by default, so auto calibration is no longer silently disabled above 95 closes.
+
+Open: negative-polarity blocks still require the loss side to reach the floor (since #587). Stable-13/14 required only a negative net. Left for an explicit decision.
+
 ## 2026-12-01 — Last-N short 12–24 and every Last sign
 
 Canonical `/workspace/CTS-K-N` is main `3a43e22` ([PR 595](https://github.com/mxssnx-creator/CTS-K-N/pull/595)), from `3cb5595`. The verified pre-edit checkpoint is `/workspace/backups/CTS-K-N/20261201T131925Z-before-lastn-short-12-24`. Empty or scalar Last-N settings now process base, main, real and live. Short counts are 12, 16, 20 and 24. Last is each count 1–5 crossed with both signs. Long stays 10, 20, 30, 40 and 50. An explicit grid is not rewritten. The catalog is 1,040 signed policies (13 × 4 × 5 × 2 × 2). The default stage grid is 400 choices.

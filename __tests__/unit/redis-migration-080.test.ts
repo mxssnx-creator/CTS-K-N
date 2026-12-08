@@ -225,7 +225,7 @@ describe("migrations 080–107 exact Set indexes and current engine defaults", (
       })
       expect(await client.hget("connection_settings:conn-ledger", "posCountsVolumeRatio")).toBe("3")
       // Every stage receives the current system default (1.10).
-      expect(await client.hget("connection_settings:conn-ledger", "baseProfitFactor")).toBe("1.1")
+      expect(await client.hget("connection_settings:conn-ledger", "baseProfitFactor")).toBe("1.2")
       expect(await client.hget("connection_settings:conn-ledger", "mainProfitFactor")).toBe("1.1")
       expect(await client.hget("connection_settings:conn-ledger", "realProfitFactor")).toBe("1.1")
       expect(await client.hget("connection_settings:conn-ledger", "liveProfitFactor")).toBe("1.1")
@@ -398,33 +398,33 @@ describe("migrations 080–107 exact Set indexes and current engine defaults", (
       await expect(migrations.runMigrations()).resolves.toMatchObject({ success: true, version: 111 })
 
       // Base has its own 0.80 floor; downstream stages retain 1.02.
-      expect(await client.hget("connection:conn-stage-floor", "baseProfitFactor")).toBe("1.1")
-      expect(await client.hget("connection:conn-stage-floor", "base_min_profit_factor")).toBe("1.1")
+      expect(await client.hget("connection:conn-stage-floor", "baseProfitFactor")).toBe("1.2")
+      expect(await client.hget("connection:conn-stage-floor", "base_min_profit_factor")).toBe("1.2")
       expect(await client.hget("connection:conn-stage-floor", "mainProfitFactor")).toBe("1.02")
       expect(JSON.parse(String(
         await client.hget("connection:conn-stage-floor", "connection_settings"),
       ))).toMatchObject({
-        baseProfitFactor: 1.1,
+        baseProfitFactor: 1.2,
         mainProfitFactor: 1.02,
         strategies: {
           main: {
-            base: { min_profit_factor: 1.1 },
+            base: { min_profit_factor: 1.2 },
             main: { min_profit_factor: 1.02 },
           },
         },
       })
-      expect(await client.hget("connection_settings:conn-stage-floor", "baseProfitFactor")).toBe("1.1")
-      expect(await client.hget("connection_settings:conn-stage-floor", "base_min_profit_factor")).toBe("1.1")
+      expect(await client.hget("connection_settings:conn-stage-floor", "baseProfitFactor")).toBe("1.2")
+      expect(await client.hget("connection_settings:conn-stage-floor", "base_min_profit_factor")).toBe("1.2")
       expect(await client.hget("connection_settings:conn-stage-floor", "mainProfitFactor")).toBe("1.02")
       expect(JSON.parse(String(
         await client.hget("connection_settings:conn-stage-floor", "strategies"),
       ))).toMatchObject({
         main: {
-          base: { min_profit_factor: 1.1 },
+          base: { min_profit_factor: 1.2 },
           main: { min_profit_factor: 1.02 },
         },
         preset: {
-          base: { min_profit_factor: 1.1 },
+          base: { min_profit_factor: 1.2 },
         },
       })
       expect(JSON.parse(String(await client.get("indications:signal")))).toMatchObject({
@@ -512,7 +512,7 @@ describe("migrations 080–107 exact Set indexes and current engine defaults", (
         await client.hget("connection_settings:conn-v90", "strategies"),
       ))).toMatchObject({
         main: {
-          base: { enabled: true, is_enabled: true, min_profit_factor: 1.1 },
+          base: { enabled: true, is_enabled: true, min_profit_factor: 1.2 },
           main: { enabled: true, is_enabled: true, min_profit_factor: 1.4 },
         },
         preset: {
@@ -718,16 +718,16 @@ describe("migrations 080–107 exact Set indexes and current engine defaults", (
       await expect(migrations.runMigrations()).resolves.toMatchObject({ success: true, version: 111 })
 
       expect(await client.get("_schema_version")).toBe("111")
-      expect(await client.hget("connection:conn-v99", "baseProfitFactor")).toBe("1.1")
+      expect(await client.hget("connection:conn-v99", "baseProfitFactor")).toBe("1.2")
       expect(await client.hget("connection:conn-v99", "mainProfitFactor")).toBe("1.4")
-      expect(await client.hget("connection_settings:conn-v99", "baseProfitFactor")).toBe("1.1")
+      expect(await client.hget("connection_settings:conn-v99", "baseProfitFactor")).toBe("1.2")
       expect(await client.hget("connection_settings:conn-v99", "realProfitFactor")).toBe("1.1")
       expect(JSON.parse(String(await client.hget("connection:conn-v99", "connection_settings"))))
         .toMatchObject({
-          baseProfitFactor: 1.1,
+          baseProfitFactor: 1.2,
           mainTradePfRatioSemantics: "position-cost-net-v3",
           strategies: {
-            main: { base: { min_profit_factor: 1.1 } },
+            main: { base: { min_profit_factor: 1.2 } },
             preset: { live: { min_profit_factor: 1.1 } },
           },
         })
@@ -796,8 +796,8 @@ describe("migrations 080–107 exact Set indexes and current engine defaults", (
       expect(await client.hget("app_settings", "blockOnlyEnabled")).toBe("false")
       expect(await client.hget("app_settings", "liveEvalPosCount")).toBe("12")
       expect(await client.hgetall("connection_settings:operator-stage")).toMatchObject({
-        baseProfitFactor: "1.1",
-        base_min_profit_factor: "1.1",
+        baseProfitFactor: "1.2",
+        base_min_profit_factor: "1.2",
         blockOnlyEnabled: "true",
         realEvalPosCount: "20",
         blockRowRealEvalPosCount: "20",
@@ -812,8 +812,8 @@ describe("migrations 080–107 exact Set indexes and current engine defaults", (
       expect(JSON.parse(String(
         await client.hget("connection_settings:operator-stage", "coordination_settings"),
       ))).toMatchObject({
-        baseProfitFactor: 1.1,
-        base_min_profit_factor: 1.1,
+        baseProfitFactor: 1.2,
+        base_min_profit_factor: 1.2,
         blockOnlyEnabled: true,
         realEvalPosCount: 20,
         blockRowRealEvalPosCount: 20,

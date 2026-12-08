@@ -7,7 +7,7 @@ export function normalizeStageAutoPfRatio(value: unknown): number {
     throw new Error("Auto PF ratio must be a whole number from 1 to 10");
   return ratio;
 }
-export const LAST_N_STAGES = ["base", "main", "real", "live"] as const
+export const LAST_N_STAGES = ["base", "main", "real", "live", "end"] as const
 export type LastNStage = typeof LAST_N_STAGES[number]
 /** One Short or Last window: a count and the condition its results must meet. Count 0 omits the block. */
 export interface StageCountOption {
@@ -193,21 +193,68 @@ export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off">
   if (mode === "compact") {
     return {
       long: [10, 30],
-      short: [12, 20],
+      short: [12, 16],
       minimal: [1, 3],
       shortPolarity: ["positive", "negative"],
       minimalPolarity: ["positive", "negative"],
     }
   }
-  // full (default, operator rule of 3 December 2026): Last is none, or 1-4 on NEGATIVE results only, at every stage
-  // (Base included: `base-last-main` in the lane study). 5 Long x 8 Short x 5 Last = 200 Base lanes per Set.
+  // full (default, operator ranges of 5 December 2026): the Base grid crosses Long 10-50 with the Short and Last
+  // ranges below. Main, Real and Exec/Live use `fullStageBlockPolicy`, which narrows each stage's own grid.
+  return rangeGrid(STAGE_SHORT_RANGE_OPTIONS, STAGE_LAST_RANGE_OPTIONS)
+}
+
+/** Short range (operator, 5 December 2026): 0-16 step 4 on positive results; 4 and 8 also on negative results. 0 omits the block. */
+export const STAGE_SHORT_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
+  { count: 0, polarity: "positive" },
+  { count: 4, polarity: "positive" },
+  { count: 8, polarity: "positive" },
+  { count: 12, polarity: "positive" },
+  { count: 16, polarity: "positive" },
+  { count: 4, polarity: "negative" },
+  { count: 8, polarity: "negative" },
+])
+/** Last range (operator, 5 December 2026): 0-5 step 1, on negative results only. 0 omits the block. */
+export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
+  { count: 0, polarity: "positive" },
+  { count: 1, polarity: "negative" },
+  { count: 2, polarity: "negative" },
+  { count: 3, polarity: "negative" },
+  { count: 4, polarity: "negative" },
+  { count: 5, polarity: "negative" },
+])
+/** Real and Exec/Live carry no Short block. */
+export const STAGE_NO_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([{ count: 0, polarity: "positive" }])
+
+function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: readonly StageCountOption[]): StageBlockGrid {
   return {
     long: [...DEFAULT_STAGE_LAST_N_LONG],
-    short: [...SHORT_COUNTS],
-    minimal: [0, 1, 2, 3, 4],
+    short: [...new Set(shortOptions.map(option => option.count))],
+    minimal: [...new Set(minimalOptions.map(option => option.count))],
     shortPolarity: ["positive", "negative"],
     minimalPolarity: ["positive", "negative"],
-    minimalOptions: ONGOING_STAGE_MINIMAL_OPTIONS.map(option => ({ ...option })),
+    shortOptions: shortOptions.map(option => ({ ...option })),
+    minimalOptions: minimalOptions.map(option => ({ ...option })),
+  }
+}
+
+/**
+ * The full-mode policy of a continuing stage (operator ranges, 5 December 2026):
+ *   Main        no Long (longMode "none"); Short 0-16 step 4 with 4 and 8 also negative; Last 0-5 negative only
+ *   Real, Exec  Long is the Base lane's own count or none (longMode "both"); no Short; Last 0-5 negative only
+ */
+export function fullStageBlockPolicy(stage: Exclude<LastNStage, "base">, autoPfRatio?: number): StageBlockPolicy {
+  const shortOptions = stage === "main" ? STAGE_SHORT_RANGE_OPTIONS : STAGE_NO_SHORT_OPTIONS
+  const grid = rangeGrid(shortOptions, STAGE_LAST_RANGE_OPTIONS)
+  return {
+    long: grid.long[0],
+    short: shortOptions[0].count,
+    minimal: 0,
+    shortPolarity: "positive",
+    minimalPolarity: "positive",
+    ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
+    grid,
+    longMode: stage === "main" ? "none" : "both",
   }
 }
 
@@ -250,6 +297,35 @@ export function ongoingStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy 
   return {
     long: grid.long[0],
     short: grid.short[0],
+    minimal: 0,
+    shortPolarity: "positive",
+    minimalPolarity: "positive",
+    ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
+    grid,
+    longMode: "both",
+  }
+}
+
+/** Short count of the End stage: the last Last-N evaluation before execution. */
+export const END_STAGE_SHORT = 20
+
+/**
+ * The End stage (after Live, before execution): Short 20 on the positive condition, the ongoing Long
+ * counts, and no Last block. It is the final gate a lane passes before its orders are executed.
+ */
+export function endStageBlockPolicy(autoPfRatio?: number): StageBlockPolicy {
+  const ongoing = ongoingStageLastNGrid()
+  const grid = normalizeGrid({
+    long: [...ongoing.long],
+    short: [END_STAGE_SHORT],
+    minimal: [0],
+    shortPolarity: ["positive"],
+    minimalPolarity: ["positive"],
+    shortOptions: [{ count: END_STAGE_SHORT, polarity: "positive" }],
+  })
+  return {
+    long: grid.long[0],
+    short: END_STAGE_SHORT,
     minimal: 0,
     shortPolarity: "positive",
     minimalPolarity: "positive",
@@ -309,14 +385,20 @@ export function ensureProcessingStageLastN(
   autoPfRatio: number = DEFAULT_AUTO_PF_RATIO,
   mode: DefaultLastNGridMode = resolveDefaultLastNGridMode(),
 ): StageBlockPolicies {
-  if (usesIndependentLastNLanes(policies) || mode === "off") return policies
+  if (mode === "off") return policies
+  // Settings saved before the End stage existed gain it; every other stage is left as saved.
+  if (usesIndependentLastNLanes(policies)) return policies.end ? policies : { ...policies, end: endStageBlockPolicy(autoPfRatio) }
   const next: StageBlockPolicies = {}
   for (const stage of LAST_N_STAGES) {
     next[stage] = mode === "legacy"
       ? defaultStageBlockPolicy(autoPfRatio, "legacy")
       : stage === "base"
         ? defaultStageBlockPolicy(autoPfRatio, mode)
-        : ongoingStageBlockPolicy(autoPfRatio)
+        : stage === "end"
+          ? endStageBlockPolicy(autoPfRatio)
+        : mode === "full"
+          ? fullStageBlockPolicy(stage, autoPfRatio)
+          : ongoingStageBlockPolicy(autoPfRatio)
   }
   return stageBlockPolicies(next)
 }

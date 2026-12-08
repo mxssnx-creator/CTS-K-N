@@ -845,14 +845,53 @@ function orderNotionalUsd(
  * from the remaining budget so repeated Block/DCA/direct calls cannot stack
  * beyond the same safety ceiling.
  */
+/**
+ * Short-lived answers of the exposure ceiling for the engine's pre-check only. Every row of a symbol asks the same
+ * question (the ceiling of one connection x symbol x direction slot), and each answer costs an authoritative venue
+ * position read and a volume calculation (100-200 ms): with hundreds of rows per symbol a Live pass spent most of
+ * its time re-reading an unchanged slot. `placeLiveOrder` never uses the cache, so the final boundary before an
+ * order stays fresh; a placement or an order attempt on the slot drops its entry at once.
+ */
+const exposureCeilingCache = new Map<string, { at: number; value: { maxNotionalUsd: number; currentNotionalUsd: number } }>()
+const EXPOSURE_CEILING_CACHE_MAX = 512
+function exposureCeilingCacheKey(input: PlaceLiveOrderInput, symbol: string): string {
+  const direction = String(input.positionDirection || input.side || "").trim().toLowerCase()
+  return `${input.connectionId}|${symbol}|${direction}`
+}
+export function invalidateLiveExposureCeilingCache(connectionId: string, symbol?: string): void {
+  const prefix = symbol ? `${connectionId}|${String(symbol).trim().toUpperCase()}|` : `${connectionId}|`
+  for (const key of exposureCeilingCache.keys()) if (key.startsWith(prefix)) exposureCeilingCache.delete(key)
+}
+
 export async function resolveLiveOrderExposureCeiling(
   input: PlaceLiveOrderInput,
   connection: ExchangeConnection | any,
   connector: any,
   symbol: string,
   marketPrice: number,
+  options: { cacheMs?: number } = {},
 ): Promise<{ maxNotionalUsd: number; currentNotionalUsd: number }> {
   if (input.reduceOnly === true) return { maxNotionalUsd: 0, currentNotionalUsd: 0 }
+  const cacheMs = Math.max(0, Number(options.cacheMs) || 0)
+  if (cacheMs > 0) {
+    const key = exposureCeilingCacheKey(input, symbol)
+    const hit = exposureCeilingCache.get(key)
+    if (hit && Date.now() - hit.at < cacheMs) return hit.value
+    const value = await resolveLiveOrderExposureCeilingUncached(input, connection, connector, symbol, marketPrice)
+    if (exposureCeilingCache.size >= EXPOSURE_CEILING_CACHE_MAX) exposureCeilingCache.clear()
+    exposureCeilingCache.set(key, { at: Date.now(), value })
+    return value
+  }
+  return resolveLiveOrderExposureCeilingUncached(input, connection, connector, symbol, marketPrice)
+}
+
+async function resolveLiveOrderExposureCeilingUncached(
+  input: PlaceLiveOrderInput,
+  connection: ExchangeConnection | any,
+  connector: any,
+  symbol: string,
+  marketPrice: number,
+): Promise<{ maxNotionalUsd: number; currentNotionalUsd: number }> {
 
   const explicit = Number(input.maxExecutionNotionalUsd)
   const isAuthorizedVst = isAuthorizedMaintenanceVstSoakExposure(input)
@@ -2352,6 +2391,7 @@ export async function persistLiveOrderPosition(input: {
 }
 
 export async function placeLiveOrder(input: PlaceLiveOrderInput): Promise<any> {
+  invalidateLiveExposureCeilingCache(String(input.connectionId || ""), String(input.symbol || ""))
   const maintenance = getRuntimeMaintenanceState()
   if (
     maintenance.active &&

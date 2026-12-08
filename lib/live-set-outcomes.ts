@@ -383,6 +383,7 @@ export async function getLiveSetWindowBatch(
   minCloses = DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
   knownCounts?: Map<string, number>,
   blocks?:BlockPolicy,
+  stageMinimum?: number,
 ): Promise<Map<string, PosWindowStats>> {
   const out = new Map<string, PosWindowStats>()
   const counts = knownCounts || await getLiveSetClosedCounts(connectionId, setKeys)
@@ -395,11 +396,12 @@ export async function getLiveSetWindowBatch(
   if (eligible.length === 0) return out
   const winN = Math.min(RING_CAP, Math.max(1, Math.floor(blocks?blockRequired(blocks)+(blocks.autoPfRatio===undefined?0:AUTO_PF_CALIBRATION):window)))
   const windows = await readExactSetOutcomeRings(eligible.map(([key]) => key), winN,
-    key => liveSetRingKey(connectionId, key), records => derivePosWindowStats(records, winN, blocks))
+    key => liveSetRingKey(connectionId, key),
+    (records, setKey) => derivePosWindowStats(records, winN, blocks, stageMinimum, `live:${connectionId}:${setKey}`))
   for (const [key, stats] of windows) if (stats.count > 0) {
     out.set(key, { ...stats, outcomeSource: "exchange", exchangeCloses: counts.get(key) })
   }
-  const empty = derivePosWindowStats([], winN, blocks)
+  const empty = derivePosWindowStats([], winN, blocks, stageMinimum)
   for (const [setKey, count] of eligible) if (!out.has(setKey)) {
     out.set(setKey, { ...empty, outcomeSource: "exchange", exchangeCloses: count,
       ...(empty.blockDecision && { blockDecision: { ...empty.blockDecision, state: "unknown" } }) })

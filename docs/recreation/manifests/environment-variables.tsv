@@ -356,6 +356,7 @@ KILO_REQUIRE_RUNTIME_ENV	test-or-operator-tool	no	no	1	scripts/kilo-deploy-prefl
 KV_REST_API_TOKEN	application-runtime	yes	yes	11	.env.example,__tests__/unit/main-live-trade-readiness.test.ts,app/api/settings/database-status/route.ts,custom-worker.ts,lib/real-trade-gates.ts,lib/redis-db.ts,lib/startup-validation.ts,scripts/inspect-redis-retention.ts,scripts/kilo-deploy-preflight.mjs,scripts/kilo-deploy.mjs,scripts/preview-redis-harness.mjs
 KV_REST_API_URL	application-runtime	no	yes	14	.env.example,__tests__/unit/engine-state-mirror.test.ts,__tests__/unit/main-live-trade-readiness.test.ts,__tests__/unit/redis-connection-identity.test.ts,__tests__/unit/redis-secondary-indexes.test.ts,app/api/settings/database-status/route.ts,custom-worker.ts,lib/real-trade-gates.ts,lib/redis-db.ts,lib/startup-validation.ts,scripts/inspect-redis-retention.ts,scripts/kilo-deploy-preflight.mjs,scripts/kilo-deploy.mjs,scripts/preview-redis-harness.mjs
 KV_URL	application-runtime	yes	yes	21	.env.example,__tests__/integration/paper-lifecycle-70-symbols.test.ts,__tests__/support/per-file-redis-reset.ts,__tests__/unit/engine-state-mirror.test.ts,__tests__/unit/main-live-trade-readiness.test.ts,__tests__/unit/redis-connection-identity.test.ts,__tests__/unit/redis-secondary-indexes.test.ts,app/api/settings/database-status/route.ts,custom-worker.ts,lib/real-trade-gates.ts,lib/redis-db.ts,lib/startup-validation.ts,scripts/audit-live-position-ledgers.mjs,scripts/backup-local-redis.mjs,scripts/inspect-redis-retention.ts,scripts/kilo-deploy-preflight.mjs,scripts/kilo-deploy.mjs,scripts/preview-redis-harness.mjs,scripts/rebuild-live-order-counters.mjs,scripts/redis-memory-governor.mjs,scripts/repair-live-position-ledgers.mjs
+LASTN_STAGE_PF	test-or-operator-tool	no	no	1	scripts/regression/last-n-stage-market-replay.ts
 LIVE_DISPATCH_PER_CYCLE	test-or-operator-tool	no	no	1	__tests__/unit/requested-regressions.test.ts
 LIVE_ORDER_CONNECTION_IDS	application-runtime	no	yes	6	.env.example,__tests__/unit/main-live-trade-readiness.test.ts,__tests__/unit/mainnet-read-only-migration.test.ts,__tests__/unit/system-inject-credentials.test.ts,__tests__/unit/x01-explicit-authorization.test.ts,lib/real-trade-gates.ts
 LIVE_ORDER_SMOKE_MAX_NOTIONAL_USDT	application-runtime	no	no	1	lib/live-order-smoke.ts
@@ -529,11 +530,14 @@ SIGNAL_PERFORMANCE_CACHE_MS	application-runtime	no	no	1	lib/signal-indication.ts
 SIGNAL_PROBE_CONCURRENCY	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIGNAL_PROBE_SYMBOL	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIGNAL_PROBE_TIMEOUT_MS	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
+SIM_CONNECTION_ID	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_DUMP_TRADES	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_END	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_OUT_DIR	test-or-operator-tool	no	no	2	scripts/simulate-last-6h.ts,scripts/simulate-trade-window.ts
 SIM_PLAN	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_ROLE	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_SYMBOLS	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_TP_RR	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_WORKER_HEAP_MB	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_WORKER_SYMBOLS	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SOAK_ADMIN_SECRET	test-or-operator-tool	yes	no	1	scripts/verify-prod-soak.mjs

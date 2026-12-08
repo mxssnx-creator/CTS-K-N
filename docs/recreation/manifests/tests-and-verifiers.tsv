@@ -74,6 +74,7 @@ unit	__tests__/unit/api-stats-fetcher.test.ts
 unit	__tests__/unit/auth-runtime-secret.test.ts
 unit	__tests__/unit/authoritative-snapshot-cache.test.ts
 unit	__tests__/unit/auto-indication-settings-route.test.ts
+unit	__tests__/unit/auto-pf-recalc-pause.test.ts
 unit	__tests__/unit/axis-default-engages.test.ts
 unit	__tests__/unit/backtest-result-accounting.test.ts
 unit	__tests__/unit/balanced-config-selection.test.ts
@@ -105,6 +106,7 @@ unit	__tests__/unit/block-recovery-only.test.ts
 unit	__tests__/unit/block-row-eval-window.test.ts
 unit	__tests__/unit/block-settings-migration.test.ts
 unit	__tests__/unit/block-shared-lane-stacking.test.ts
+unit	__tests__/unit/block-stage-floor.test.ts
 unit	__tests__/unit/blocked-reason-visibility.test.ts
 unit	__tests__/unit/boot-keeps-operator-symbol-count.test.ts
 unit	__tests__/unit/bots-backtest.test.ts
@@ -277,6 +279,7 @@ unit	__tests__/unit/indication-configuration-counts.test.ts
 unit	__tests__/unit/indication-connection-selection.test.ts
 unit	__tests__/unit/indication-lane-identity.test.ts
 unit	__tests__/unit/indication-outcome-cost-basis.test.ts
+unit	__tests__/unit/indication-results-large-batch.test.ts
 unit	__tests__/unit/indication-set-type-coordination.test.ts
 unit	__tests__/unit/indication-set-write-pressure.test.ts
 unit	__tests__/unit/indication-window-bound.test.ts
@@ -410,6 +413,7 @@ unit	__tests__/unit/position-flow-calculations.test.ts
 unit	__tests__/unit/position-hold-time.test.ts
 unit	__tests__/unit/position-index-established-with-hash.test.ts
 unit	__tests__/unit/positions-stats-route.test.ts
+unit	__tests__/unit/post-base-pf-floor.test.ts
 unit	__tests__/unit/post-entry-audit-retry.test.ts
 unit	__tests__/unit/post-fill-snapshot-refresh.test.ts
 unit	__tests__/unit/prehistoric-base-history-backfill.test.ts
@@ -549,6 +553,7 @@ unit	__tests__/unit/stable-baseline-2026-09-19.test.ts
 unit	__tests__/unit/stage-audit-fixes.test.ts
 unit	__tests__/unit/stage-funnel-contract.test.ts
 unit	__tests__/unit/stage-pf-default-migration.test.ts
+unit	__tests__/unit/stage-pf-floor-invariants.test.ts
 unit	__tests__/unit/stage-profit-factor-save.test.ts
 unit	__tests__/unit/stage-row-snapshot.test.ts
 unit	__tests__/unit/stale-control-sweep.test.ts

@@ -112,7 +112,7 @@ describe("migration 100 Direct-Trade scopes and operational PF thresholds", () =
       expect(JSON.parse(String(
         await client.hget("connection_settings:bingx-custom-v100", "connection_settings"),
       ))).toMatchObject({
-        profitFactorMin: { base: 1.1, main: 1.1, real: 1.1, live: 1.1 },
+        profitFactorMin: { base: 1.2, main: 1.1, real: 1.1, live: 1.1 },
         measured: { profitFactor: 0.5 },
       })
     } finally {
@@ -191,14 +191,14 @@ describe("migration 100 Direct-Trade scopes and operational PF thresholds", () =
         })
       expect(await client.hget("system:database:coordination:performance", "schema_version")).toBe("110")
       expect(await client.hget("system:database:coordination:performance", "direct_trade_effective_volume_ratio")).toBe("0.2")
-      expect(await client.hget("app_settings", "baseProfitFactor")).toBe("1.1")
+      expect(await client.hget("app_settings", "baseProfitFactor")).toBe("1.2")
       expect(await client.hget("app_settings", "mainProfitFactor")).toBe("1.12")
       expect(await client.hget("app_settings", "profitFactorMinPreset")).toBe("1.02")
       expect(JSON.parse(String(await client.hget("app_settings", "connection_settings"))))
         .toMatchObject({
           profitFactorMin: { base: 1.02, main: 1.14, real: 2.3, live: 1.1 },
           measured: { profitFactor: 0.5 },
-          baseProfitFactor: 1.1,
+          baseProfitFactor: 1.2,
           blockOnlyEnabled: true,
           realEvalPosCount: 20,
           blockRowRealEvalPosCount: 20,

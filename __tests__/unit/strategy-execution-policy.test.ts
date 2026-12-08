@@ -1,5 +1,6 @@
 import {
   classifyStrategyExecutionFamily,
+  isStrategySetExecutionEnabled,
   hasAnyStrategyExecutionVariantEnabled,
   isStrategyExecutionFamilyEnabled,
   normalizeStrategyExecutionPolicy,
@@ -13,6 +14,7 @@ describe("strategy execution family policy", () => {
       trailingEnabled: true,
       blockEnabled: true,
       dcaEnabled: false,
+      signalEnabled: true,
     })
     expect(normalizeStrategyExecutionPolicy({ variantDcaEnabled: true })).toMatchObject({
       dcaEnabled: true,
@@ -83,5 +85,23 @@ describe("shared trailing switch resolver", () => {
       expect(resolveTrailingSwitch(settings, true)).toBe(expected)
       expect(normalizeStrategyExecutionPolicy(settings).trailingEnabled).toBe(expected)
     }
+  })
+
+  test("signalEnabled is the master switch for the independent Signal lane", () => {
+    const signalRow = { variant: "default", indicationType: "signal", signalRisk: { sourceId: "bitfinex" } }
+    const mainRow = { variant: "default", indicationType: "main" }
+    const axisRow = { variant: "default", indicationType: "main", axisWindows: { direction: "long", last: 1 }, posCountsVolumeRatio: 1 }
+    expect(normalizeStrategyExecutionPolicy({})).toMatchObject({ signalEnabled: true })
+    expect(normalizeStrategyExecutionPolicy({ signalEnabled: false })).toMatchObject({ signalEnabled: false })
+    expect(normalizeStrategyExecutionPolicy({ signal_enabled: "false" })).toMatchObject({ signalEnabled: false })
+
+    const signalOff = normalizeStrategyExecutionPolicy({ signalEnabled: false, normalEnabled: false, trailingEnabled: false })
+    expect(isStrategySetExecutionEnabled(signalRow, signalOff)).toBe(false)
+    expect(isStrategySetExecutionEnabled(mainRow, signalOff)).toBe(false)
+    expect(isStrategyExecutionFamilyEnabled("signal", signalOff)).toBe(false)
+    expect(isStrategySetExecutionEnabled(axisRow, signalOff)).toBe(true)
+
+    const signalOn = normalizeStrategyExecutionPolicy({ normalEnabled: false, trailingEnabled: false })
+    expect(isStrategySetExecutionEnabled(signalRow, signalOn)).toBe(true)
   })
 })

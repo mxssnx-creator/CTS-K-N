@@ -271,6 +271,41 @@ describe("live-order-service integration accounting", () => {
     }
   })
 
+  test("the engine pre-check may reuse a ceiling answer briefly; an uncached call and a placement attempt stay fresh", async () => {
+    const { resolveLiveOrderExposureCeiling, invalidateLiveExposureCeilingCache } = await import("@/lib/live-order-service")
+    const priorConfirmation = process.env.BINGX_VST_SOAK_CONFIRM
+    process.env.BINGX_VST_SOAK_CONFIRM = "I understand Prod-VST places authenticated orders with virtual funds"
+    let held = "0.5"
+    const connector = {
+      getBalance: jest.fn(async () => ({ success: true, balance: 10_000, equity: 10_000 })),
+      getEnvironmentInfo: jest.fn(() => ({ environment: "prod-vst", baseUrl: "https://open-api-vst.bingx.com", isDemo: true, usesVirtualFunds: true })),
+      getPositions: jest.fn(async () => [{ symbol: "BTC-USDT", positionSide: "LONG", positionAmt: held, entryPrice: "100" }]),
+      getLastPositionsSnapshotStatus: jest.fn(() => ({ ok: true, at: Date.now() })),
+    }
+    const input = {
+      connectionId: "bingx-vst-soak-cache", symbol: "BTCUSDT", side: "long" as const, positionDirection: "long" as const, quantity: 1, connector,
+      connection: { exchange: "bingx", is_testnet: "1" }, maxExecutionNotionalUsd: 150, safetyPayload: { confirmLiveOrderPlacement: true },
+    }
+    const ask = (options?: { cacheMs?: number }) =>
+      resolveLiveOrderExposureCeiling(input, { exchange: "bingx", is_testnet: "1" }, connector, "BTCUSDT", 100, options)
+    try {
+      // 200 rows of one slot in the same pass read the venue once
+      await expect(ask({ cacheMs: 5_000 })).resolves.toEqual({ maxNotionalUsd: 100, currentNotionalUsd: 50 })
+      for (let row = 0; row < 199; row++) await ask({ cacheMs: 5_000 })
+      expect(connector.getPositions).toHaveBeenCalledTimes(1)
+      // the position changes: a cached answer is stale until the slot is touched, an uncached one never is
+      held = "1.0"
+      await expect(ask({ cacheMs: 5_000 })).resolves.toEqual({ maxNotionalUsd: 100, currentNotionalUsd: 50 })
+      await expect(ask()).resolves.toEqual({ maxNotionalUsd: 50, currentNotionalUsd: 100 })
+      invalidateLiveExposureCeilingCache("bingx-vst-soak-cache", "BTCUSDT")
+      await expect(ask({ cacheMs: 5_000 })).resolves.toEqual({ maxNotionalUsd: 50, currentNotionalUsd: 100 })
+    } finally {
+      invalidateLiveExposureCeilingCache("bingx-vst-soak-cache")
+      if (priorConfirmation === undefined) delete process.env.BINGX_VST_SOAK_CONFIRM
+      else process.env.BINGX_VST_SOAK_CONFIRM = priorConfirmation
+    }
+  })
+
   test("Direct-Trade live order reconciles exchange-only acknowledgements before recording the fill", async () => {
     const { placeLiveOrder } = await import("@/lib/live-order-service")
     const connector = {

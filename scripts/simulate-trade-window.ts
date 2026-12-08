@@ -81,7 +81,7 @@ const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 const START_BALANCE = 1000
 const STAKE = START_BALANCE * 0.01
-const CONNECTION_ID = "sim-trade-window"
+const CONNECTION_ID = process.env.SIM_CONNECTION_ID || "sim-trade-window"
 const PAGE_MINUTES = 500
 const DCA_ENTRIES: DcaBacktestEntry[] = ["momentum", "mean_reversion", "breakout", "relative"]
 const FAMILIES = ["normal", "axis", "block", "trailing", "dca"] as const
@@ -231,9 +231,15 @@ function protectionFor(
   priceAt: Map<number, number>,
 ) {
   const { type, profitFactor, row } = input
-  const protection = (type === "trend"
+  const base = (type === "trend"
     ? coordinator.deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, positionCostPct)
     : null) ?? coordinator.deriveProtectionFromProfitFactor(profitFactor, positionCostPct)
+  // Experiment knob (simulation only): SIM_TP_RR raises the take-profit to at least
+  // that multiple of the stop-loss. 0 keeps the engine's protection unchanged.
+  const rr = Number(process.env.SIM_TP_RR) || 0
+  const protection = rr > 0
+    ? { ...base, takeProfitPct: Math.max(base.takeProfitPct, rr * base.stopLossPct) }
+    : base
   const entryTime = Number(row?.timestamp)
   const direction = String(row?.metadata?.direction ?? row?.direction ?? "").toLowerCase()
   const metadata = row?.metadata || {}
@@ -558,6 +564,22 @@ async function main(): Promise<void> {
   const tradeCandidates = candidates.filter((t) => t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs)
   const preCandidates = candidates.filter((t) => t.entryTime < tradeStartMs).length
   const preAdmitted = gated.admitted.filter((t) => t.entryTime < tradeStartMs).length
+  // Opt-in audit dump (SIM_DUMP_TRADES=1): every candidate and the Base-admitted
+  // set, so the post-Base PF can be re-derived per trade outside the sim.
+  if (process.env.SIM_DUMP_TRADES === "1") {
+    const pick = (t: BacktestTrade) => ({
+      symbol: t.symbol, type: t.type, direction: t.direction, rule: t.rule,
+      entryTime: t.entryTime, exitTime: t.exitTime, entryPrice: t.entryPrice,
+      netPct: t.netPct, grossPct: t.grossPct, profitFactor: t.profitFactor, reason: t.reason,
+    })
+    mkdirSync(outDir, { recursive: true })
+    writeFileSync(join(outDir, "trade-window-trades.json"), JSON.stringify({
+      positionCostPct, baseGate: BACKTEST_BASE_GATE, tradeStartMs, tradeEndMs,
+      candidates: candidates.map(pick),
+      admittedAll: gated.admitted.map(pick),
+      booked: booked.map(pick),
+    }))
+  }
 
   const lastNStarted = Date.now()
   const lastNPolicies = ensureProcessingStageLastN({}, DEFAULT_AUTO_PF_RATIO)

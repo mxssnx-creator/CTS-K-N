@@ -61,6 +61,12 @@ const DEFAULTS: Record<StratRow["strategy_type"], Omit<StratRow, "strategy_type"
     max_drawdown_time: 240,
     max_positions: 0,
   },
+  end: {
+    is_enabled: true,
+    min_profit_factor: MAIN_TRADE_STAGE_PF_DEFAULTS.end,
+    max_drawdown_time: 240,
+    max_positions: 0,
+  },
 }
 
 export const dynamic = "force-dynamic"
@@ -130,7 +136,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     for (const strat of strategies) {
       const type = strat.strategy_type
-      if (!["base", "main", "real", "live"].includes(type)) continue
+      if (!["base", "main", "real", "live", "end"].includes(type)) continue
       const d = DEFAULTS[type]
       const pf = normalizeMainTradeStagePfRatio(type, strat.min_profit_factor)
       const ddtMin = Number(strat.max_drawdown_time ?? d.max_drawdown_time)
@@ -150,6 +156,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (type === "main") flat.mainProfitFactor = pfStr
       if (type === "real") flat.realProfitFactor = pfStr
       if (type === "live") flat.liveProfitFactor = pfStr
+      if (type === "end") flat.endProfitFactor = pfStr
       if (Number.isFinite(ddtMin) && ddtMin > 0 && type !== "base") {
         const hrs = String(Math.max(1, Math.min(72, ddtMin / 60)))
         if (type === "main") flat.maxDrawdownTimeMainHours = hrs

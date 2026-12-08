@@ -1,4 +1,5 @@
-import {AUTO_PF_CALIBRATION,LAST_N_OUTCOME_RING_CAP,blockPrefix,blockRequired,settledBlockProfitFactorFloor,evaluateBlocks,type BlockPolicy} from "@/shared/cts-lastn/blocks";
+import {AUTO_PF_CALIBRATION,LAST_N_OUTCOME_RING_CAP,blockPolicyKey,blockPrefix,blockRequired,settledBlockProfitFactorFloor,evaluateBlocks,type BlockPolicy} from "@/shared/cts-lastn/blocks";
+import { autoPfFloorFor } from "@/lib/auto-pf-cache";
 import { stageLastNAncestors } from "@/lib/disjoint-last-n"
 import { scriptedLaneClosedCounts, type LaneCloseHits } from "@/lib/lane-closed-counts"
 /**
@@ -659,12 +660,28 @@ export async function getPosHistoryBatch(
  * is up to ~2h and the DDT *threshold* is a per-stage time ceiling, not a
  * position count.)
  */
-export function derivePosWindowStats(records: string[], window: number, blocks?: BlockPolicy): PosWindowStats {
+export function derivePosWindowStats(
+  records: string[],
+  window: number,
+  blocks?: BlockPolicy,
+  stageMinimum?: number,
+  calibrationKey?: string,
+): PosWindowStats {
   if (blocks) {
     const required = blockRequired(blocks)
     const retention = required + (blocks.autoPfRatio === undefined ? 0 : AUTO_PF_CALIBRATION)
     const prefix = blockPrefix((records ?? []).slice(0, retention).map(measuredLastNNetPercent), retention)
-    const minPf = settledBlockProfitFactorFloor(prefix, blocks)
+    // The block floor starts at the stage's own PF minimum, so a block can never qualify below it.
+    const calibrate = () => settledBlockProfitFactorFloor(prefix, blocks, stageMinimum)
+    // Auto PF is calibrated once per Set and policy, then held until enough new closes arrive (lib/auto-pf-cache).
+    const minPf = calibrationKey !== undefined && blocks.autoPfRatio !== undefined
+      ? autoPfFloorFor(
+          `${calibrationKey}|${blockPolicyKey(blocks)}|${stageMinimum ?? ""}`,
+          (records ?? []).length,
+          retention,
+          calibrate,
+        )
+      : calibrate()
     const decision = evaluateBlocks(prefix, blocks, minPf)
     const aggregate = derivePosWindowStats(records, required)
     let state = decision.state
@@ -1816,17 +1833,18 @@ export async function getStrategySetWindowBatch(
   setKeys: string[],
   window = 12,
   blocks?:BlockPolicy,
+  stageMinimum?: number,
 ): Promise<Map<string, PosWindowStats>> {
   const winN = Math.max(1, Math.floor(blocks ? blockRequired(blocks) + (blocks.autoPfRatio === undefined ? 0 : AUTO_PF_CALIBRATION) : window))
   return readExactSetOutcomeRings(setKeys, winN, key => strategySetResultRingKey(connectionId, key),
-    rows => derivePosWindowStats(rows, Math.min(RING_CAP, winN), blocks))
+    (rows, setKey) => derivePosWindowStats(rows, Math.min(RING_CAP, winN), blocks, stageMinimum, `${connectionId}:${setKey}`))
 }
 
 export async function readExactSetOutcomeRings<T>(
   setKeys: readonly string[],
   retention: number,
   ringKey: (setKey: string) => string,
-  project: (records: string[]) => T,
+  project: (records: string[], setKey: string) => T,
   strict = false,
 ): Promise<Map<string, T>> {
   const unique = Array.from(new Set(setKeys.map(String).filter(Boolean)))
@@ -1852,7 +1870,7 @@ export async function readExactSetOutcomeRings<T>(
           throw new Error("Incomplete exact Set outcome ring read")
         }
         const rows = Array.isArray(records) ? records : []
-        out.set(setKey, project(rows))
+        out.set(setKey, project(rows, setKey))
       })
       if (start + batchSize < unique.length) await yieldLedgerBatch()
     }

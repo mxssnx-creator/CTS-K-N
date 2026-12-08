@@ -1,0 +1,53 @@
+import { derivePosWindowStats, strategyOutcomeRecord } from "@/lib/pos-history"
+import { blockPrefix, type BlockPolicy } from "@/shared/cts-lastn/blocks"
+
+// Alternating +1.05 % and -1 % closes: every window has gross profit / gross loss = 1.05.
+function alternatingRecords(count: number): string[] {
+  const out: string[] = []
+  for (let i = 0; i < count; i++) {
+    const move = i % 2 === 0 ? 1.05 : -1
+    const record = strategyOutcomeRecord({ pnl: move, pnlPct: move, positionCostPct: 0.1, drawdownMinutes: 5 })
+    if (record) out.push(record)
+  }
+  return out
+}
+
+const LONG_ONLY: BlockPolicy = { long: 10, short: 0, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
+const AUTO_LONG_ONLY: BlockPolicy = { ...LONG_ONLY, autoPfRatio: 4 }
+
+describe("block PF floor starts at the stage minimum", () => {
+  test("a block with classic PF 1.05 fails under a 1.2 stage minimum", () => {
+    const stats = derivePosWindowStats(alternatingRecords(10), 10, LONG_ONLY, 1.2)
+    expect(stats.blockDecision?.minPf).toBe(1.2)
+    expect(stats.blockDecision?.state).toBe("failed")
+    expect(stats.hasSignal).toBe(false)
+  })
+
+  test("the same block qualifies when its PF clears the stage minimum", () => {
+    const stats = derivePosWindowStats(alternatingRecords(10), 10, LONG_ONLY, 1.02)
+    expect(stats.blockDecision?.minPf).toBe(1.02)
+    expect(stats.blockDecision?.state).toBe("qualified")
+    expect(stats.hasSignal).toBe(true)
+  })
+
+  test("without a stage minimum the floor is the engine's one-epsilon default", () => {
+    const stats = derivePosWindowStats(alternatingRecords(10), 10, LONG_ONLY)
+    expect(stats.blockDecision?.minPf).toBeCloseTo(1.000001, 9)
+    expect(stats.blockDecision?.state).toBe("qualified")
+  })
+
+  test("auto calibration starts from the stage minimum, never below it", () => {
+    // 34 closes = 10 required + 24 calibration; every window has PF 1.05, below the 1.2 minimum,
+    // so the calibrated floor stays exactly at the stage minimum.
+    const stats = derivePosWindowStats(alternatingRecords(34), 10, AUTO_LONG_ONLY, 1.2)
+    expect(stats.blockDecision?.minPf).toBeCloseTo(1.2, 9)
+    expect(stats.blockDecision?.state).toBe("failed")
+  })
+})
+
+describe("blockPrefix keeps every supplied value by default", () => {
+  test("values beyond the old 95-close cap stay visible", () => {
+    const values = Array.from({ length: 123 }, () => 1)
+    expect(blockPrefix(values).n).toBe(123)
+  })
+})

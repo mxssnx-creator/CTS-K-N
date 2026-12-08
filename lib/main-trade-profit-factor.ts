@@ -54,26 +54,28 @@ export const PREVIOUS_POSITION_MIN_PF_RATIO = 1.1
 // The selectable floor stays at 0.80 for Base so an operator can still widen
 // the bootstrap domain deliberately; only the DEFAULT is raised.
 export const MAIN_TRADE_BASE_PF_RATIO_MIN = 0.8
-// Operator decision (2026-10-07): every stage starts at ratio 1.10, i.e. a
-// rolling realised average of +1 × PositionCost after costs (+0.10% at a
-// 0.10% PositionCost). The former 1.30 default (2026-09-16) demanded +0.30%
-// per trade, which with the Sets' protection (stop-loss floor 0.6 %, target
-// about 0.4–0.55 %) needs a win rate of about 90 %: measured on real data no
-// indication type reached it, so no Set ever qualified. 1.10 sits on both
-// grids (Base 0.80 + 15×0.02, downstream 1.02 + 4×0.02). This is an operator
-// choice, not a default promoted from validated results.
-export const MAIN_TRADE_BASE_PF_RATIO_DEFAULT = 1.1
-export const MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT = 1.1
+// Operator decision (5 December 2026): Base defaults to 1.20 and the
+// downstream stages (Main, Real, Live) to 1.30. Both sit on their grids
+// (Base 0.80 + 20×0.02, downstream 1.02 + 14×0.02). The auto PF floor starts
+// from each stage's own minimum, so it can only raise that minimum. Warning:
+// the 1.30 default of 2026-09-16 demanded +0.30% per trade, which with the
+// Sets' protection (stop-loss floor 0.6 %, target about 0.4–0.55 %) needed a
+// win rate of about 90 %; measured on real data no indication type reached it,
+// so no Set qualified. The 2026-10-07 decision returned to 1.10 for that reason.
+// This is an operator choice, not a default promoted from validated results.
+export const MAIN_TRADE_BASE_PF_RATIO_DEFAULT = 1.2
+export const MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT = 1.3
 /** The stage default before 2026-10-07; migration 110 moves stored copies of it. */
 export const PREVIOUS_MAIN_TRADE_STAGE_PF_DEFAULT = 1.3
 
-export type MainTradeStage = "base" | "main" | "real" | "live"
+export type MainTradeStage = "base" | "main" | "real" | "live" | "end"
 
 export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = {
   base: MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
   main: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
   real: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
   live: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
+  end: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
 }
 
 function finite(value: unknown, fallback: number): number {

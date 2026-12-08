@@ -81,6 +81,7 @@ __tests__/unit/api-stats-fetcher.test.ts
 __tests__/unit/auth-runtime-secret.test.ts
 __tests__/unit/authoritative-snapshot-cache.test.ts
 __tests__/unit/auto-indication-settings-route.test.ts
+__tests__/unit/auto-pf-recalc-pause.test.ts
 __tests__/unit/axis-default-engages.test.ts
 __tests__/unit/backtest-result-accounting.test.ts
 __tests__/unit/balanced-config-selection.test.ts
@@ -112,6 +113,7 @@ __tests__/unit/block-recovery-only.test.ts
 __tests__/unit/block-row-eval-window.test.ts
 __tests__/unit/block-settings-migration.test.ts
 __tests__/unit/block-shared-lane-stacking.test.ts
+__tests__/unit/block-stage-floor.test.ts
 __tests__/unit/blocked-reason-visibility.test.ts
 __tests__/unit/boot-keeps-operator-symbol-count.test.ts
 __tests__/unit/bots-backtest.test.ts
@@ -284,6 +286,7 @@ __tests__/unit/indication-configuration-counts.test.ts
 __tests__/unit/indication-connection-selection.test.ts
 __tests__/unit/indication-lane-identity.test.ts
 __tests__/unit/indication-outcome-cost-basis.test.ts
+__tests__/unit/indication-results-large-batch.test.ts
 __tests__/unit/indication-set-type-coordination.test.ts
 __tests__/unit/indication-set-write-pressure.test.ts
 __tests__/unit/indication-window-bound.test.ts
@@ -417,6 +420,7 @@ __tests__/unit/position-flow-calculations.test.ts
 __tests__/unit/position-hold-time.test.ts
 __tests__/unit/position-index-established-with-hash.test.ts
 __tests__/unit/positions-stats-route.test.ts
+__tests__/unit/post-base-pf-floor.test.ts
 __tests__/unit/post-entry-audit-retry.test.ts
 __tests__/unit/post-fill-snapshot-refresh.test.ts
 __tests__/unit/prehistoric-base-history-backfill.test.ts
@@ -556,6 +560,7 @@ __tests__/unit/stable-baseline-2026-09-19.test.ts
 __tests__/unit/stage-audit-fixes.test.ts
 __tests__/unit/stage-funnel-contract.test.ts
 __tests__/unit/stage-pf-default-migration.test.ts
+__tests__/unit/stage-pf-floor-invariants.test.ts
 __tests__/unit/stage-profit-factor-save.test.ts
 __tests__/unit/stage-row-snapshot.test.ts
 __tests__/unit/stale-control-sweep.test.ts
@@ -1312,6 +1317,7 @@ docs/REMOTE-TAILSCALE-PULL-AGENT.md
 docs/SPECIAL-VST-7D-8S-VALIDATION-2026-08-15.md
 docs/STAGE-FUNNEL-AND-PROCESSING.md
 docs/audit/round5-findings.md
+docs/auto-pf-calibration.md
 docs/baseline/STABLE-BASELINE-2026-09-19.md
 docs/baseline/candles-2026-09-19-1m.json.gz
 docs/chisel-client.service.example
@@ -1495,6 +1501,7 @@ lib/auth.ts
 lib/auto-backup.ts
 lib/auto-hold-time.ts
 lib/auto-indication-engine.ts
+lib/auto-pf-cache.ts
 lib/backtest-engine.ts
 lib/backup-system.ts
 lib/base-connection-credentials.ts
@@ -2008,6 +2015,7 @@ lib/trade-protection-contract.ts
 lib/trade-simulation/gate-explain.ts
 lib/trade-simulation/last-n-stage-score.test.ts
 lib/trade-simulation/last-n-stage-score.ts
+lib/trade-simulation/last-n-window-order.test.ts
 lib/trade-simulation/ledger.ts
 lib/trading-pair-keys.ts
 lib/trading-round-trip-cost.cjs
@@ -2314,6 +2322,11 @@ shared/cts-relate/policy.ts
 shared/cts-relate/recovery.ts
 shared/cts-reversal/reversal.test.ts
 shared/cts-reversal/reversal.ts
+shared/cts-trend-breakout/README.md
+shared/cts-trend-breakout/candidates.json
+shared/cts-trend-breakout/replay.mjs
+shared/cts-trend-breakout/signals.mjs
+shared/cts-trend-breakout/signals.test.mjs
 shared/cts-volume/README.md
 shared/cts-volume/package.json
 shared/cts-volume/ratios.test.ts

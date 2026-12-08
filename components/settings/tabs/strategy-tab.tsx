@@ -15,6 +15,7 @@ import {
   type StageBlockPolicy,
   type StageCountOption,
 } from "@/lib/disjoint-last-n"
+import { AUTO_PF_RECALC_SAMPLES_MAX, AUTO_PF_RECALC_SAMPLES_MIN, DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
 import { DEFAULT_LIVE_EXPOSURE_CAPS, LIVE_EXPOSURE_CAP_RANGE, normalizeLiveExposureCaps } from "@/lib/live-exposure-caps"
 import { type Polarity } from "@/shared/cts-lastn/blocks"
 import {VolumeRatioSliders} from "@/shared/cts-volume/sliders.tsx"
@@ -369,6 +370,15 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
             value={[normalizeLiveOutcomeMinCloses(settings.liveOutcomeMinCloses)]}
             onValueChange={([count]) => handleSettingChange("liveOutcomeMinCloses", count)} />
           <p className="text-xs text-muted-foreground">While a connection trades live, every stage (Base, Main, Real, Block, Live) evaluates a Set with at least this many settled real closes on those exchange results only: venue fills, fees and PnL. Pseudo and paper results never enter that window. A Set with fewer real closes is still qualified by its simulated history, so new Sets can reach their first trade.</p>
+          <Separator />
+          <Label htmlFor="auto-pf-recalc-samples">
+            Recalculate a Set's auto PF floor every {normalizeAutoPfRecalcSamples(settings.autoPfRecalcSamples)} new closes (default {DEFAULT_AUTO_PF_RECALC_SAMPLES})
+          </Label>
+          <Slider id="auto-pf-recalc-samples" aria-label="New closes before a Set's auto PF floor is recalculated"
+            min={AUTO_PF_RECALC_SAMPLES_MIN} max={AUTO_PF_RECALC_SAMPLES_MAX} step={1}
+            value={[normalizeAutoPfRecalcSamples(settings.autoPfRecalcSamples)]}
+            onValueChange={([count]) => handleSettingChange("autoPfRecalcSamples", count)} />
+          <p className="text-xs text-muted-foreground">Each Set calibrates its own auto PF floor once it has the minimal closes, then holds it until this many further closes have settled. Block decisions still use the live ring every close.</p>
         </CardContent>
       </Card>
       <Card>

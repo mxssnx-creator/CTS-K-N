@@ -20,7 +20,8 @@ export function* blockPolicies():Generator<Readonly<BlockPolicy>> {
       yield Object.freeze({long,short,minimal,shortPolarity,minimalPolarity});
 }
 export interface BlockPrefix { n:number; gp:Float64Array; gl:Float64Array; unknown:Uint32Array }
-export function blockPrefix(values:ArrayLike<number|null>,limit=95):BlockPrefix {
+/** Defaults to every supplied value: a fixed cap silently disabled auto calibration for policies needing more. */
+export function blockPrefix(values:ArrayLike<number|null>,limit=values.length):BlockPrefix {
   if(!Number.isSafeInteger(limit)||limit<0)throw new Error('Invalid block retention');
   const n=Math.min(values.length,limit),gp=new Float64Array(n+1),gl=new Float64Array(n+1),unknown=new Uint32Array(n+1);
   for(let i=0;i<n;i++){
@@ -45,9 +46,11 @@ export function calibratedBlockFloor(pre:BlockPrefix, required:number, minimum:n
   return minimum + Math.min(.2, surplus * ratio / 6);
 }
 
-export function settledBlockProfitFactorFloor(pre:BlockPrefix, policy:BlockPolicy):number {
-  return policy.autoPfRatio === undefined ? MIN_SETTLED_PF
-    : calibratedBlockFloor(pre, blockRequired(policy), MIN_SETTLED_PF, policy.autoPfRatio);
+/** The block floor starts at the stage's own minimum (never below 1.000001) and the auto calibration adds on top. */
+export function settledBlockProfitFactorFloor(pre:BlockPrefix, policy:BlockPolicy, stageMinimum:number = MIN_SETTLED_PF):number {
+  const minimum = Number.isFinite(stageMinimum) ? Math.max(MIN_SETTLED_PF, stageMinimum) : MIN_SETTLED_PF;
+  return policy.autoPfRatio === undefined ? minimum
+    : calibratedBlockFloor(pre, blockRequired(policy), minimum, policy.autoPfRatio);
 }
 
 export interface BlockResult { offset:number; requested:number; count:number; gp:number; gl:number; net:number; pf:number|null; state:'qualified'|'failed'|'insufficient'|'unknown' }

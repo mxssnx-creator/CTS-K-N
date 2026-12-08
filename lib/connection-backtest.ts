@@ -15,7 +15,7 @@
  * BOT_FEES), not the PositionCost sizing setting.
  */
 import { BOT_FEES } from "@/lib/bots/backtest"
-import { movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { MAIN_TRADE_BASE_PF_RATIO_DEFAULT, movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
 import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import {
   simulateExits,
@@ -248,7 +248,9 @@ export function backtestTradesForSymbol(input: {
 }
 
 /** The coordinator's Base gate (strategy-coordinator: prevPosMinCount 5, prevPosWindow 25, stage PF 1.10). */
-export const BACKTEST_BASE_GATE = { minCount: 5, window: 25, stagePf: 1.1 } as const
+// The engine's Base stage minimum (the same default the coordinator uses), so the
+// sim's Base admits exactly what the engine's Base admits.
+export const BACKTEST_BASE_GATE = { minCount: 5, window: 25, stagePf: MAIN_TRADE_BASE_PF_RATIO_DEFAULT } as const
 
 /**
  * Admit a candidate only when the engine's Base gate would at its entry: its

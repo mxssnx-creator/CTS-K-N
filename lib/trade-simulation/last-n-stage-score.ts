@@ -145,7 +145,7 @@ function scanPolicies(
     const floorKey = required * 11 + (policy.autoPfRatio ?? 0)
     let floor = floors.get(floorKey)
     if (floor === undefined) {
-      floor = settledBlockProfitFactorFloor(prefix, policy)
+      floor = settledBlockProfitFactorFloor(prefix, policy, stagePf)
       floors.set(floorKey, floor)
     }
     const decision = evaluateBlocks(prefix, policy, floor)
@@ -160,6 +160,14 @@ function scanPolicies(
     states[i] = windowPf >= floor && ratio / required >= stagePf ? "qualified" : "rejected"
   }
   return states
+}
+
+/** Insert a close at its exit-time position (ties keep arrival order). */
+export function insertCloseByExit<T extends { exitTime: number }>(closes: T[], close: T): void {
+  let index = closes.length
+  while (index > 0 && closes[index - 1].exitTime > close.exitTime) index--
+  if (index === closes.length) closes.push(close)
+  else closes.splice(index, 0, close)
 }
 
 function toNewest(rows: readonly { netPct: number }[]): number[] {
@@ -263,6 +271,8 @@ export function scoreLastNStageWindow(input: {
 
   for (const list of groups.values()) {
     list.sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
+    // Closes are kept in exit-time order (the order they became known), so the
+    // newest-N window is the N most recent exits, not the N latest entries.
     const closes: Array<{ exitTime: number; netPct: number; passed: boolean[] }> = []
     for (const trade of list) {
       const visible: typeof closes = []
@@ -314,7 +324,7 @@ export function scoreLastNStageWindow(input: {
           for (const cellIndex of seenLong) addPass(cellAcc[stageIndex].long[cellIndex], trade.netPct, input.stakeUsd)
         }
       }
-      closes.push({ exitTime: trade.exitTime, netPct: trade.netPct, passed })
+      insertCloseByExit(closes, { exitTime: trade.exitTime, netPct: trade.netPct, passed })
     }
     for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
       const ownRows = stageIndex === 0 ? closes : closes.filter(close => close.passed[stageIndex - 1])

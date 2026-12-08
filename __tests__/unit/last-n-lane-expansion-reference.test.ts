@@ -142,7 +142,7 @@ function reference(
   const tape = (key: string) => {
     if (!tapeOf.has(key)) {
       const rows = rings.get(key)
-      tapeOf.set(key, rows ? (rows.length > 0 ? prepareStageLastNTape(rows.slice(0, retention)) : () => ({ state: "unknown" as const })) : null)
+      tapeOf.set(key, rows ? (rows.length > 0 ? prepareStageLastNTape(rows.slice(0, retention), metrics.minProfitFactor) : () => ({ state: "unknown" as const })) : null)
     }
     return tapeOf.get(key) ?? undefined
   }

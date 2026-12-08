@@ -1,11 +1,15 @@
 import { scanRedisKeys } from "./redis-scan"
 import { directTradeKeyspace } from "./direct-trade-keyspace"
 import {
-  MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
-  MAIN_TRADE_STAGE_PF_DEFAULTS,
   PREVIOUS_MAIN_TRADE_STAGE_PF_DEFAULT,
   type MainTradeStage,
 } from "./main-trade-profit-factor"
+
+/**
+ * The value migration 110 wrote (2026-10-07). Frozen here so this historic
+ * migration never moves when the current defaults change.
+ */
+const MIGRATION_110_TARGET: Readonly<Record<Exclude<MainTradeStage, "end">, number>> = { base: 1.1, main: 1.1, real: 1.1, live: 1.1 }
 
 /**
  * Operator decision 2026-10-07: the stage PF defaults (Base, Main, Real,
@@ -19,7 +23,7 @@ import {
  */
 
 /** The stage whose PF threshold a settings field holds (migration 101's matcher), or null. */
-export function stagePfThresholdStage(field: string, parent = ""): MainTradeStage | null {
+export function stagePfThresholdStage(field: string, parent = ""): Exclude<MainTradeStage, "end"> | null {
   const compactField = field.toLowerCase().replace(/[^a-z0-9]/g, "")
   const compactParent = parent.toLowerCase().replace(/[^a-z0-9]/g, "")
   if (compactField.includes("block") || compactParent.includes("block")) return null
@@ -55,7 +59,7 @@ export function lowerStagePfDefaults(document: Record<string, any>, parent = "",
     if (blockScope) continue
     const stage = stagePfThresholdStage(field, parent)
     if (!stage || !isPreviousDefault(value)) continue
-    const next = MAIN_TRADE_STAGE_PF_DEFAULTS[stage]
+    const next = MIGRATION_110_TARGET[stage]
     document[field] = typeof value === "string" ? String(next) : next
     changed = true
   }
@@ -69,7 +73,7 @@ async function lowerHash(client: any, key: string): Promise<boolean> {
     if (typeof value !== "string") continue
     const stage = stagePfThresholdStage(field)
     if (stage && isPreviousDefault(value)) {
-      patch[field] = String(MAIN_TRADE_STAGE_PF_DEFAULTS[stage])
+      patch[field] = String(MIGRATION_110_TARGET[stage])
       continue
     }
     if (!value.trim().startsWith("{")) continue
@@ -113,7 +117,7 @@ async function lowerDirectTradeState(client: any, key: string): Promise<boolean>
   if (!state || typeof state !== "object" || Array.isArray(state)) return false
   if ((Number(state.fullHistoryPfDefaultsVersion) || 0) >= 3) return false
   for (const field of ["minProfitFactor", "minRecentProfitFactor"]) {
-    if (isPreviousDefault(state[field])) state[field] = MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT
+    if (isPreviousDefault(state[field])) state[field] = MIGRATION_110_TARGET.main
   }
   state.fullHistoryPfDefaultsVersion = 3
   const ttl = await client.ttl(key)
@@ -154,7 +158,7 @@ export async function migrateStagePfDefaults(client: any): Promise<number> {
     if (await client.type(key) === "string" && await lowerDirectTradeState(client, key)) directStatesUpdated++
   }
   await client.hset("system:database:coordination:performance", {
-    stage_pf_default: String(MAIN_TRADE_STAGE_PF_DEFAULTS.main),
+    stage_pf_default: String(MIGRATION_110_TARGET.main),
     stage_pf_previous_default: String(PREVIOUS_MAIN_TRADE_STAGE_PF_DEFAULT),
     stage_pf_documents_updated: String(updated),
     stage_pf_direct_trade_states_updated: String(directStatesUpdated),

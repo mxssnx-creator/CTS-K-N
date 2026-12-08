@@ -328,3 +328,28 @@ Halving the Base lanes did not move the pass time (−1.3 % p50): on the synthet
 cost is the per-symbol Set and indication work, not lane count. The expected gain from fewer Base lanes did not show;
 the rule is adopted for the operator's specification, not for speed. No paper positions open on this tape (stage PF
 floors have hard minimums), so the verifier's "lifecycle not exercised" exit 1 is unchanged.
+
+## 10. Post-Base and post-stage PF: what holds, what a stage ramp measured
+
+Code check: a lane is returned only when its window holds exactly the closes its policy needs, its PositionCost ratio is
+at or above that stage's floor, its realised PF exceeds one and its DDT is within the stage limit
+(`selectStageLastNWindow`; pinned by `stage-pf-floor-invariants.test.ts`, which also pins that a higher floor only removes
+lanes). Base-valid, then Main, Real and Live process only these; rejected and awaiting-history Sets are neither counted as
+processing nor passed on (`docs/STAGE-FUNNEL-AND-PROCESSING.md`). A realised-PF-at-the-stage-floor requirement was tried
+and changed nothing on window C (identical results), so it was not added.
+
+Why the PF after the stages looked flat: all stages default to the same floor (1.10) and judge the same tape, so Main,
+Real and Exec admit exactly what Base-valid admitted. A rising ramp makes each stage select (pooled A–D, `ongoing`,
+out-of-sample, 0.15 % cost, stage floors Base/Main/Real/Live):
+
+| Floors | Base | Main | Real | Exec | Exec orders | Pooled PF | Net/order | PF per window A / B / C / D |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1.10 all (default) | 0.584 | 0.589 | 0.589 | 0.589 | 2,566 | 0.589 | −0.211 | 0.614 / 0.545 / 0.552 / 0.657 |
+| 1.10 / 1.15 / 1.20 / 1.25 | 0.584 | 0.598 | 0.624 | 0.605 | 1,544 | 0.605 | −0.208 | 0.609 / 0.548 / 0.578 / 0.713 |
+| 1.10 / 1.20 / 1.30 / 1.40 | 0.584 | 0.626 | 0.610 | 0.631 | 690 | 0.631 | −0.207 | 0.644 / 0.572 / 0.431 / 0.869 |
+| 1.30 all | 0.536 | 0.547 | 0.547 | 0.547 | 151 | 0.547 | −0.289 | 0.690 / 0.428 / 0.231 / 0.978 |
+
+A ramp does raise PF stage by stage (0.584 to 0.631) at a fraction of the orders, but net per order stays about equal
+and negative, one window (C) gets worse, and it fails the study's pre-registered order-count rule (690 against 2,566).
+Every variant is below the unfiltered tape (0.637). The default stays at the operator's 1.10; the settings already
+accept a ramp (stage thresholds are made non-decreasing), so a ramp is an operator choice, not a measured improvement.

@@ -2,6 +2,7 @@ import {
   DEFAULT_LAST_N_MAX_CHILDREN,
   LAST_N_MAX_CHILDREN_LIMIT,
   LAST_N_STAGES,
+  endStageBlockPolicy,
   ensureProcessingStageLastN,
   lanePoliciesForParent,
   normalizeLastNMaxChildren,
@@ -24,22 +25,32 @@ describe("default Last-N grid modes", () => {
     expect(resolveDefaultLastNGridMode("whatever")).toBe("full")
   })
 
-  test("full: 200 Base lanes (Last none or 1-4 negative only), then the 50-lane ongoing grid per parent; compact: 32 Base lanes; legacy: 400 everywhere", () => {
+  test("full (operator ranges): Base 210 lanes (Long 10-50 x Short 0/4/8/12/16 and 4n/8n x Last 0 or 1-5 negative), Main 41 with no Long, Real and Exec 11 per parent (own Long or none, no Short); compact: 32 Base lanes; legacy: 400 everywhere", () => {
     const full = ensureProcessingStageLastN({}, 4, "full")
     const compact = ensureProcessingStageLastN({}, 4, "compact")
     const legacy = ensureProcessingStageLastN({}, 4, "legacy")
-    expect(stageLastNChoices(full, "base")).toHaveLength(200)
+    expect(stageLastNChoices(full, "base")).toHaveLength(210)
     expect(stageLastNChoices(compact, "base")).toHaveLength(32)
     for (const stage of LAST_N_STAGES) expect(stageLastNChoices(legacy, stage)).toHaveLength(400)
+    // Main has no Long: 7 Short options x 6 Last options, minus the empty lane (no block at all) = 41.
+    expect(stageLastNChoices(full, "main")).toHaveLength(41)
+    expect(stageLongMode(full, "main")).toBe("none")
+    // Real and Exec: each Base Long once plus "no Long", no Short, 6 Last options, minus the empty lane = 35 stage-wide.
+    for (const stage of ["real", "live"] as const) {
+      expect(stageLastNChoices(full, stage)).toHaveLength(35)
+      expect(stageLongMode(full, stage)).toBe("both")
+    }
+    // Per parent: Main keeps the parent's full set (41); Real and Exec keep the parent's Long or none (11).
+    const baseLong = stageLastNChoices(full, "base")[0].long
+    expect(lanePoliciesForParent(stageLastNChoices(full, "main"), stageLongMode(full, "main"), baseLong)).toHaveLength(41)
+    for (const stage of ["real", "live"] as const) {
+      expect(lanePoliciesForParent(stageLastNChoices(full, stage), stageLongMode(full, stage), baseLong)).toHaveLength(11)
+    }
+    // The compact opt-in keeps its own downstream grid: 3 Long x 5 Short x 5 Last per stage, 50 per parent.
     for (const stage of ["main", "real", "live"] as const) {
-      // Stage-wide list: each Base Long once, plus "no Long", x 5 Short options x 5 Last options.
-      expect(stageLastNChoices(full, stage)).toHaveLength(6 * 5 * 5)
       expect(stageLastNChoices(compact, stage)).toHaveLength(3 * 5 * 5)
-      // Per parent: the Base lane's own Long or none.
-      for (const policies of [full, compact]) {
-        const baseLong = stageLastNChoices(policies, "base")[0].long
-        expect(lanePoliciesForParent(stageLastNChoices(policies, stage), stageLongMode(policies, stage), baseLong)).toHaveLength(50)
-      }
+      const compactBaseLong = stageLastNChoices(compact, "base")[0].long
+      expect(lanePoliciesForParent(stageLastNChoices(compact, stage), stageLongMode(compact, stage), compactBaseLong)).toHaveLength(50)
     }
   })
 
@@ -54,7 +65,7 @@ describe("default Last-N grid modes", () => {
     expect(new Set(base.map(policy => policy.short))).toEqual(new Set([12, 16, 20, 24]))
     expect(new Set(base.map(policy => policy.shortPolarity))).toEqual(new Set(["positive", "negative"]))
     for (const stage of ["main", "real", "live"] as const) {
-      expect(stageLastNChoices(lean, stage)).toEqual(stageLastNChoices(full, stage))
+      // Lean keeps the previous ongoing grid downstream (the operator ranges apply to the full default only).
       const baseLong = base[0].long
       expect(lanePoliciesForParent(stageLastNChoices(lean, stage), stageLongMode(lean, stage), baseLong)).toHaveLength(50)
     }
@@ -79,17 +90,24 @@ describe("default Last-N grid modes", () => {
         grid: { long: [20], short: [12], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] },
       },
     } as any
-    for (const mode of ["full", "lean", "compact", "off"] as const) {
-      expect(ensureProcessingStageLastN(explicit, 4, mode)).toBe(explicit)
+    // "off" returns the input untouched; the other modes keep every explicit stage and only fill a missing End.
+    expect(ensureProcessingStageLastN(explicit, 4, "off")).toBe(explicit)
+    for (const mode of ["full", "lean", "compact"] as const) {
+      const result = ensureProcessingStageLastN(explicit, 4, mode)
+      expect(result.base).toBe(explicit.base)
+      expect(result.end).toEqual(endStageBlockPolicy(4))
     }
   })
 
-  test("the compact grid's Long and Short choices are a subset of the full grid's", () => {
+  test("the compact grid's Long and Short counts are drawn from the full grid's ranges", () => {
     const full = stageLastNChoices(ensureProcessingStageLastN({}, 4, "full"), "base")
     const compact = stageLastNChoices(ensureProcessingStageLastN({}, 4, "compact"), "base")
-    const key = (p: { long: number; short: number; shortPolarity: string }) => `${p.long}|${p.short}|${p.shortPolarity}`
-    const fullKeys = new Set(full.map(key))
-    for (const policy of compact) expect(fullKeys.has(key(policy))).toBe(true)
+    const longs = new Set(full.map(policy => policy.long))
+    const shorts = new Set(full.map(policy => policy.short))
+    for (const policy of compact) {
+      expect(longs.has(policy.long)).toBe(true)
+      expect(shorts.has(policy.short)).toBe(true)
+    }
   })
 })
 
