@@ -1,3 +1,9 @@
+## 2026-12-09 — 3-day sims on the Exec-aware defaults (RR 2, 30 symbols)
+
+- Selection window (12-02 to 12-05): Base 811 passed, PF 0.846; Main 549, PF 0.988; Real 538, PF 0.992; Exec 538 trades, net -0.19 USD, PF 0.992. The previous grid had Exec at 879 trades, PF 0.907. Fewer trades and a higher PF, still below 1.
+- Later window (12-06 to 12-09, not the earlier out-of-sample window): Exec 174 trades, net -4.73 USD, PF 0.506. Not positive.
+- Conclusion: the stricter floors lift the selection-window PF but do not produce PF above 1 out of sample. No claim of high PF is supported.
+
 ## 2026-12-08 — End stage removed; Exec carries the last Last-N evaluation
 
 - Stages are Base, Main, Real, Exec (`live`). `end`, `endProfitFactor`, the End PF default and `endStageBlockPolicy` are gone; a saved `end` entry is ignored on load.
