@@ -38,9 +38,9 @@ export const RANGE_INDICATION_PROFILES: readonly RangeIndicationProfile[] = [
   { band: "short", density: "intense", rsiPeriod: 5, rsiLevel: 10, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 0.5, stopLossPct: 1.2, holdBars: 30, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
 ]
 
-/** One strategy config per band. The 30-symbol book showed intense taking the same trades as thin. */
+/** Every config is processed. Last-N minimum PF and maximum drawdown time decide which ones go forward. */
 export function effectiveRangeProfiles(): RangeIndicationProfile[] {
-  return RANGE_INDICATION_PROFILES.filter((profile) => profile.density === "thin")
+  return [...RANGE_INDICATION_PROFILES]
 }
 
 export function effectiveProfile(band: RangeBand): RangeIndicationProfile | undefined {

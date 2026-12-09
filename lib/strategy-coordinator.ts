@@ -11647,8 +11647,7 @@ export class StrategyCoordinator {
                   configSetKey,
                   strategySetKey: set.setKey,
                   strategyRange: set.strategyRange,
-                  autoHoldComparable: (!set.variant || set.variant === "default") && !set.axisWindows &&
-                    set.indicationType !== "special" && set.indicationType !== "signal",
+                  autoHoldComparable: set.indicationType !== "special" && set.indicationType !== "signal",
                   parentSetKey: set.parentSetKey || set.setKey.split("#")[0],
                   specialPositionPlan: bestEntry.specialPositionPlan,
                   ...(profile && {

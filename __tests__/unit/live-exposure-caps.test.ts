@@ -44,9 +44,10 @@ describe("live exposure caps", () => {
     expect(applyLiveExposureCaps(rows, { ...DEFAULT_LIVE_EXPOSURE_CAPS, perSymbol: 2 }).kept).toHaveLength(2)
   })
 
-  test("settings are clamped into 0..2 (0 = no limit) and read from camel, snake and nested forms", () => {
+  test("settings are clamped into 0..32 (0 = no limit) and read from camel, snake and nested forms", () => {
     expect(normalizeLiveExposureCaps(undefined)).toEqual(DEFAULT_LIVE_EXPOSURE_CAPS)
-    expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: 0, liveMaxPositionsPerDirection: 9 })).toMatchObject({ perSymbol: 0, perDirection: 2 })
+    expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: 0, liveMaxPositionsPerDirection: 9 })).toMatchObject({ perSymbol: 0, perDirection: 9 })
+    expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: 100 })).toMatchObject({ perSymbol: 32 })
     expect(normalizeLiveExposureCaps({ liveMaxPositionsPerSymbol: -3 })).toMatchObject({ perSymbol: DEFAULT_LIVE_EXPOSURE_CAPS.perSymbol })
     expect(normalizeLiveExposureCaps({ live_max_positions_per_config: "2", live_max_positions_per_indication: "abc" }))
       .toMatchObject({ perConfig: 2, perIndication: DEFAULT_LIVE_EXPOSURE_CAPS.perIndication })

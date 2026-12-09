@@ -161,7 +161,7 @@ export function resolveDefaultLastNGridMode(value: unknown = process.env.STRATEG
 }
 
 /** Most qualified children one parent may pass to the next stage; 0 means no limit. */
-export const LAST_N_MAX_CHILDREN_LIMIT = 64
+export const LAST_N_MAX_CHILDREN_LIMIT = 4096
 /** Default per-parent child cap: none (0 = every qualified child passes). A cap is an explicit opt-in. */
 export const DEFAULT_LAST_N_MAX_CHILDREN = 0
 export function normalizeLastNMaxChildren(value: unknown = process.env.STRATEGY_LASTN_MAX_CHILDREN): number {

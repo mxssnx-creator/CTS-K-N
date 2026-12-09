@@ -68,8 +68,11 @@ test("thin micro and short continuations clear their drift and stay quiet in cho
   assert.ok(shortChop.count < shortDrift.count / 5, `short chop ${shortChop.count}`)
 })
 
-test("each band keeps one strategy config, and a range does not collapse into main", () => {
-  assert.deepEqual(effectiveRangeProfiles().map((profile) => profile.band), ["micro", "minimum", "short"])
+test("every range config is processed and a range does not collapse into main", () => {
+  assert.equal(effectiveRangeProfiles().length, 6)
+  assert.deepEqual(effectiveRangeProfiles().map((profile) => `${profile.band}:${profile.density}`), [
+    "micro:thin", "micro:intense", "minimum:thin", "minimum:intense", "short:thin", "short:intense",
+  ])
   assert.equal(bandForLookback(4), "micro")
   assert.equal(bandForLookback(10), "minimum")
   assert.equal(bandForLookback(16), "short")

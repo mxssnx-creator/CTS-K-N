@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto"
 import { getRedisClient } from "@/lib/redis-db"
 import {
-  AUTO_HOLD_EVIDENCE_TTL_MS, AUTO_HOLD_MINUTES, AUTO_HOLD_PROOF_WINDOW, AUTO_HOLD_QUOTE_GRACE_MS, HOLD_MINUTE_MS,
-  chooseAutomaticHoldMs, positionTimestampMs, type HoldTimeTrial,
+  AUTO_HOLD_EVIDENCE_TTL_MS, AUTO_HOLD_MINUTES, AUTO_HOLD_PROOF_WINDOW, AUTO_HOLD_QUOTE_GRACE_MS, AUTO_HOLD_RECALC_PAUSE,
+  HOLD_MINUTE_MS, selectOptimalHoldMs, shouldRecalculateHold, positionTimestampMs, type HoldTimeTrial,
 } from "@/lib/position-hold-time"
 
 const CACHE_TTL_MS = 30_000
-const CACHE_LIMIT = 2_048
+const CACHE_LIMIT = 8_192
 const cache = new Map<string, { expiresAt: number; result: Promise<number | undefined> }>()
+const decisions = new Map<string, { anchorClosedAt: number; result: number | undefined }>()
 
 interface HoldScope {
   connectionId: string
@@ -46,7 +47,7 @@ export function getAutomaticHoldMs(key: string, capMs: number): Promise<number |
           if (Number.isFinite(entry.closedAt) && Number.isFinite(entry.baselineNetPct) && entry.timedNetPct) trials.push(entry)
         } catch { /* malformed evidence cannot qualify */ }
       }
-      return chooseAutomaticHoldMs(trials, capMs, now)
+      return chooseHeldMs(key, trials, capMs, now)
     } catch {
       return undefined
     }
@@ -56,6 +57,23 @@ export function getAutomaticHoldMs(key: string, capMs: number): Promise<number |
   if (cache.size > CACHE_LIMIT) {
     const oldest = cache.keys().next().value
     if (oldest !== undefined) cache.delete(oldest)
+  }
+  return result
+}
+
+/** Reuse the last decision until AUTO_HOLD_RECALC_PAUSE newer closes exist. */
+export function chooseHeldMs(key: string, trials: readonly HoldTimeTrial[], capMs: number, now: number): number | undefined {
+  const previous = decisions.get(key)
+  const newer = previous ? trials.filter(trial => trial.closedAt > previous.anchorClosedAt).length : AUTO_HOLD_RECALC_PAUSE
+  if (previous && !shouldRecalculateHold(newer)) return previous.result
+  const result = selectOptimalHoldMs(trials, capMs, now)
+  if (result !== undefined) {
+    const anchorClosedAt = trials.reduce((latest, trial) => Math.max(latest, trial.closedAt), 0)
+    decisions.set(key, { anchorClosedAt, result })
+    if (decisions.size > CACHE_LIMIT) {
+      const oldest = decisions.keys().next().value
+      if (oldest !== undefined) decisions.delete(oldest)
+    }
   }
   return result
 }

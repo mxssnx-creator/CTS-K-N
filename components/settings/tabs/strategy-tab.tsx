@@ -214,7 +214,7 @@ function LastNGridFields({ stage, policy, onChange }: {
   )
 }
 
-const MAX_CHILDREN_CHOICES = [0, 1, 2, 3, 4, 6, 8, 12, 16, 32, 64]
+const MAX_CHILDREN_CHOICES = [0, 1, 2, 3, 4, 6, 8, 12, 16, 32, 64, 128, 256, 512, 1024, 4096]
 const LIVE_CAP_FIELDS = [
   { key: "perSymbol", setting: "liveMaxPositionsPerSymbol", label: "per symbol" },
   { key: "perDirection", setting: "liveMaxPositionsPerDirection", label: "per symbol and direction" },
@@ -339,7 +339,7 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
           </select>
         </label>
         <p className="mt-1 text-xs text-muted-foreground">
-          Each parent lane keeps its best children (highest PositionCost ratio) and drops the rest, so Sets and work stop multiplying at every stage. The default is All qualified (no limit); a number is an opt-in cap.
+          Every config is processed. Last-N minimum profit factor and maximum drawdown time decide which lanes validate forward. The default here is All qualified; a number is an opt-in cap.
         </p>
         <button type="button" className="mt-3 rounded-md border px-3 py-1 text-xs"
           onClick={() => { handleSettingChange("lastNBlocks", {}); setLastNError("") }}>

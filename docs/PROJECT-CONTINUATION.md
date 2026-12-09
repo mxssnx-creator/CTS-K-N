@@ -1,3 +1,9 @@
+## 2026-12-10 — Process every config; hold time pauses between calcs
+
+Every thin and intense range config is processed. Last-N minimum profit factor and maximum drawdown time decide which of them validate forward. The Last-N child ceiling is 4,096 (0 is still no limit). A live exposure cap may be set up to 32; 0 is still no limit.
+
+Automatic max hold is calculated per strategy Set, including Axis and Block. Twelve closes can decide; twenty-four replace that when they have an answer. The choice has to beat the default cap, and it has to beat a measured no-stop path when that path was recorded. A result of 0 turns the time stop off. The same Set is not recalculated until 12 newer closes exist.
+
 ## 2026-12-10 — One strategy config per range
 
 A 30-symbol, 900-bar book kept thin Micro, Minimum and Short (drift profit factor above 2, chop trades under a fifth, drawdown under 3). Intense used the same gate and the same trades, so it is no longer a second processed config. Each family config is stamped with its range (lookback 6 and under is micro, 12 and under minimum, 20 and under short). The strategy Set key now keeps that range, including the existing low-range suffix, instead of folding it into main. The prior-bar family check no longer copies the whole close series. Volume baseline for a family order is the last 60 bars.

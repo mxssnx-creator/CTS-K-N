@@ -14235,8 +14235,7 @@ export async function executeLivePosition(
   const capMs = isDirectPosition ? directTradeHoldLimitMs(timings, realPosition.holdLimitMs)
     : effectiveHoldLimitMs(positionHoldCapMs(timings, holdRange), realPosition.holdLimitMs)
   const trialKey = timings.autoHoldTimeEnabled && executionIntent === "main" && !isSpecialPosition &&
-    !livePosition.trailingProfile && !realPosition.axisWindows && !realPosition.combinedPosCounts &&
-    (!realPosition.setVariant || realPosition.setVariant === "default")
+    !livePosition.trailingProfile
     ? holdEvidenceKey({ connectionId, setKey: livePosition.setKey, symbol: livePosition.symbol, direction: realPosition.direction,
       range: holdRange, takeProfitPct: Number(livePosition.takeProfit), stopLossPct: Number(livePosition.stopLoss),
       positionCostPct, capMs })

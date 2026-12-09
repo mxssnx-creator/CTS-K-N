@@ -5,13 +5,13 @@
  * counted four ways: per symbol, per symbol+direction, per symbol+direction+
  * indication and per base configuration (the Set key before its first "#", so
  * last-N lanes and variants of one configuration share it). Each cap is 0 (no
- * limit) or a whole number from 1 to 2.
+ * limit) or a whole number from 1 to 32.
  *
  * Default (operator, 3 December 2026): no cap of any kind here. The one limit is the identity rule itself: ONE active
  * position for each exact symbol + direction + indication + type + configuration + strategy Set. Every Last-N lane is
  * its own Set (its key carries the lane suffix), so every lane that qualifies opens its own order, and a Set that
  * already holds a position is never entered a second time. The four counts below are optional ceilings an operator
- * may switch on (1..2); 0 = no limit.
+ * may switch on (1..32); 0 = no limit.
  */
 
 export interface LiveExposureCaps {
@@ -26,7 +26,7 @@ export interface LiveExposureCaps {
 }
 
 /** 0 = no limit. */
-export const LIVE_EXPOSURE_CAP_RANGE = { min: 0, max: 2 } as const
+export const LIVE_EXPOSURE_CAP_RANGE = { min: 0, max: 32 } as const
 
 /** No ceilings: every qualified Set (every Last-N lane included) takes its own one position. */
 export const DEFAULT_LIVE_EXPOSURE_CAPS: Readonly<LiveExposureCaps> = Object.freeze({
@@ -64,7 +64,7 @@ export const LIVE_EXPOSURE_CAP_SETTING_KEYS: Readonly<Record<keyof LiveExposureC
   perConfig: "liveMaxPositionsPerConfig",
 })
 
-/** Clamp one stored cap into 0..2 (0 = no limit); anything that is not a number, or is negative, falls back to `fallback`. */
+/** Clamp one stored cap into 0..32 (0 = no limit); anything that is not a number, or is negative, falls back to `fallback`. */
 export function clampLiveExposureCap(value: unknown, fallback: number): number {
   const n = Number(value)
   if (!Number.isFinite(n) || n < 0) return fallback
@@ -82,7 +82,7 @@ function pick(source: Record<string, unknown>, ...keys: string[]): unknown {
 /**
  * Read the caps from a settings document (camelCase, snake_case or a nested
  * `liveExposureCaps` object). Anything missing or out of range falls back to
- * the default or is clamped into 0..2 (0 = no limit).
+ * the default or is clamped into 0..32 (0 = no limit).
  */
 export function normalizeLiveExposureCaps(raw: unknown): LiveExposureCaps {
   const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>

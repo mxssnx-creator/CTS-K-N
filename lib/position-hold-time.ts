@@ -83,6 +83,10 @@ export function directTradeHoldLimitMs(settings: PositionHoldTimeSettings, reque
 
 export const AUTO_HOLD_MINUTES = [5, 15, 30, 60, 90, 120, 240, 480] as const
 export const AUTO_HOLD_PROOF_WINDOW = 24
+/** Smaller window used when 24 closes are not in yet. Both halves still have to agree. */
+export const AUTO_HOLD_EARLY_WINDOW = 12
+/** Closes to collect after a decision before that Set's hold is recalculated. */
+export const AUTO_HOLD_RECALC_PAUSE = 12
 export const AUTO_HOLD_EVIDENCE_TTL_MS = 14 * 24 * 60 * HOLD_MINUTE_MS
 export const AUTO_HOLD_QUOTE_GRACE_MS = HOLD_MINUTE_MS
 
@@ -90,6 +94,8 @@ export interface HoldTimeTrial {
   closedAt: number
   baselineNetPct: number
   timedNetPct: Partial<Record<number, number>>
+  /** Result with no time stop. Present only when that path was measured. */
+  uncappedNetPct?: number
 }
 
 function holdTrialStats(values: readonly number[], stressCostPct: number) {
@@ -110,15 +116,25 @@ function holdTrialStats(values: readonly number[], stressCostPct: number) {
 }
 
 /** Both chronological halves must independently improve on the very same baseline trades. */
-export function chooseAutomaticHoldMs(trials: readonly HoldTimeTrial[], capMs: number, now: number): number | undefined {
+export function chooseAutomaticHoldMs(
+  trials: readonly HoldTimeTrial[],
+  capMs: number,
+  now: number,
+  sampleWindow = AUTO_HOLD_PROOF_WINDOW,
+): number | undefined {
+  if (sampleWindow < 8 || sampleWindow % 2 !== 0) return undefined
   const measured = trials.filter(trial => trial.closedAt > now - AUTO_HOLD_EVIDENCE_TTL_MS && trial.closedAt < now &&
-    Number.isFinite(trial.baselineNetPct)).sort((a, b) => a.closedAt - b.closedAt).slice(-AUTO_HOLD_PROOF_WINDOW)
-  if (measured.length < AUTO_HOLD_PROOF_WINDOW) return undefined
+    Number.isFinite(trial.baselineNetPct)).sort((a, b) => a.closedAt - b.closedAt).slice(-sampleWindow)
+  if (measured.length < sampleWindow) return undefined
 
-  const half = AUTO_HOLD_PROOF_WINDOW / 2
+  const half = sampleWindow / 2
   const cohorts = [measured.slice(0, half), measured.slice(half)]
   const costs = [0, 0.11] // percentage-point cost stress above the normal after-cost paper result
   const baseline = cohorts.map(group => costs.map(cost => holdTrialStats(group.map(trial => trial.baselineNetPct), cost)))
+  const uncappedReady = measured.every(trial => typeof trial.uncappedNetPct === "number" && Number.isFinite(trial.uncappedNetPct))
+  const uncapped = uncappedReady
+    ? cohorts.map(group => costs.map(cost => holdTrialStats(group.map(trial => trial.uncappedNetPct as number), cost)))
+    : undefined
   let winner: { minutes: number; drawdown: number; profitFactor: number } | undefined
   for (const minutes of AUTO_HOLD_MINUTES) {
     if (minutes * HOLD_MINUTE_MS >= capMs) break
@@ -128,9 +144,11 @@ export function chooseAutomaticHoldMs(trials: readonly HoldTimeTrial[], capMs: n
     let eligible = true
     let worstDrawdown = 0
     let weakestPf = Infinity
-    options.forEach((group, i) => group.forEach((option, j) => {
-      const control = baseline[i][j]
+    options.forEach((group, index) => group.forEach((option, costIndex) => {
+      const control = baseline[index][costIndex]
+      const open = uncapped?.[index][costIndex]
       if (option.profitFactor < 1.10 || !(option.net > Math.max(0, control.net)) || option.drawdown > control.drawdown) eligible = false
+      if (open && (!(option.net > open.net) || option.drawdown > open.drawdown)) eligible = false
       worstDrawdown = Math.max(worstDrawdown, option.drawdown)
       weakestPf = Math.min(weakestPf, option.profitFactor)
     }))
@@ -139,5 +157,26 @@ export function chooseAutomaticHoldMs(trials: readonly HoldTimeTrial[], capMs: n
       winner = { minutes, drawdown: worstDrawdown, profitFactor: weakestPf }
     }
   }
-  return winner ? winner.minutes * HOLD_MINUTE_MS : undefined
+  if (winner) return winner.minutes * HOLD_MINUTE_MS
+  if (!uncapped) return undefined
+  const openWins = uncapped.every((group, index) => group.every((option, costIndex) => {
+    const control = baseline[index][costIndex]
+    return option.profitFactor >= 1 && option.net > control.net && option.drawdown <= control.drawdown
+  }))
+  return openWins ? 0 : undefined
+}
+
+/**
+ * Full window when it already has an answer, otherwise the early window.
+ * 0 means the no-hold path beat the default cap. Undefined means keep the default cap.
+ */
+export function selectOptimalHoldMs(trials: readonly HoldTimeTrial[], capMs: number, now: number): number | undefined {
+  const full = chooseAutomaticHoldMs(trials, capMs, now, AUTO_HOLD_PROOF_WINDOW)
+  if (full !== undefined) return full
+  return chooseAutomaticHoldMs(trials, capMs, now, AUTO_HOLD_EARLY_WINDOW)
+}
+
+/** True once enough new closes have arrived to spend another calculation. */
+export function shouldRecalculateHold(samplesSinceDecision: number, pause = AUTO_HOLD_RECALC_PAUSE): boolean {
+  return samplesSinceDecision >= pause
 }
