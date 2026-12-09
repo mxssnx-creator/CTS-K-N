@@ -5,6 +5,8 @@ import {
   MAIN_TRADE_STAGE_PF_DEFAULTS,
   baseMinPfFromTakeProfit,
   nextStageMinPf,
+  effectiveStageFloors,
+  formatStagePf,
   stageThresholdsFromTakeProfit,
   mainTradePfRatioToGrossMovePct,
   mainTradeStagePfMin,
@@ -51,6 +53,14 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
     expect(higher.main).toBeGreaterThan(higher.base)
     expect(higher.real).toBeGreaterThan(higher.main)
     expect(higher.live).toBeGreaterThan(higher.real)
+    expect(effectiveStageFloors(null)).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
+    expect(effectiveStageFloors({ baseProfitFactor: 1.2, mainProfitFactor: 1.3 })).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
+    expect(effectiveStageFloors({ baseProfitFactor: 7 }).base).toBe(2)
+    const raised = effectiveStageFloors({ mainProfitFactor: 2.2 })
+    expect(raised.main).toBe(2.2)
+    expect(raised.real).toBeGreaterThan(raised.main)
+    expect(raised.live).toBeGreaterThan(raised.real)
+    expect(formatStagePf(2.331)).toBe("2.331")
   })
 
   test("enforces the systemwide PF stage floors", () => {

@@ -1,3 +1,7 @@
+## 2026-12-09 — Statistics show the evaluation floors
+
+The settings overview, the statistics Overview and Strategies tabs, the system threshold dialog, and the connection stage dialog were still showing the old 1.20 / 1.30 sliders, and the PositionCost multiple was `value / 0.1` (2.00 looked like 20× instead of 10×). They now use `effectiveStageFloors`, the same helper the engine loads. A saved slider below the take-profit formula is labeled as below the evaluation minimum. A saved 7 is ignored. Each stage card also shows its independent lane count. Default display: Base 2, Main 2.1, Real 2.21, Live 2.331.
+
 ## 2026-12-09 — Exec lane lineage
 
 A lane that requires short-window wins ends its key in `:w2`. The ancestor matcher required the old ending, so that Set was not recognized as a parent and the next stage dropped it. The matcher now accepts the win suffix. A win-rule lane and the same lengths without the rule stay different keys, and both remain on their own ancestor path.

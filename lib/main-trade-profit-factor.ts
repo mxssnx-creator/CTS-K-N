@@ -153,6 +153,53 @@ export function stageThresholdsFromTakeProfit(
   return { base, main, real, live }
 }
 
+/**
+ * The floors the engine and the statistics screens both use.
+ * The take-profit formula is the minimum. A saved slider can raise a stage
+ * only while it stays on the selectable grid (at most 2.30). A value above
+ * that grid is the old unreachable mistake and is ignored. A later stage is
+ * then lifted so the ladder stays strictly rising.
+ */
+export function effectiveStageFloors(settings?: Record<string, unknown> | null): Record<MainTradeStage, number> {
+  const source = settings ?? {}
+  const increase = source.stagePfIncreaseFactor ?? source.stage_pf_increase_factor
+  const formula = stageThresholdsFromTakeProfit(
+    source.takeProfitPositionCostRatio ?? source.takeprofit_factor,
+    source.baseTpPfFactor ?? source.base_tp_pf_factor,
+    increase,
+  )
+  const savedKey: Record<MainTradeStage, string> = {
+    base: "baseProfitFactor",
+    main: "mainProfitFactor",
+    real: "realProfitFactor",
+    live: "liveProfitFactor",
+  }
+  const stages: MainTradeStage[] = ["base", "main", "real", "live"]
+  const out: Record<MainTradeStage, number> = { ...formula }
+  let previous = 0
+  for (const stage of stages) {
+    const saved = Number(source[savedKey[stage]])
+    let value = formula[stage]
+    if (Number.isFinite(saved) && saved > value && saved <= MAIN_TRADE_PF_RATIO_MAX + 1e-9) {
+      value = Math.min(MAIN_TRADE_PF_RATIO_MAX, saved)
+    }
+    if (previous > 0 && !(value > previous)) value = nextStageMinPf(previous, increase)
+    out[stage] = value
+    previous = value
+  }
+  return out
+}
+
+/** 1.00 is zero PositionCosts. 1.10 is one. */
+export function positionCostUnits(ratio: number): number {
+  return (ratio - 1) / MAIN_TRADE_PF_RATIO_MOVE_SCALE
+}
+
+export function formatStagePf(value: number): string {
+  if (!Number.isFinite(value)) return "—"
+  return value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")
+}
+
 /** Default stage gates: TP multiple 5, 20% of it at Base, then +10% of the premium at each later stage. */
 export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = stageThresholdsFromTakeProfit()
 

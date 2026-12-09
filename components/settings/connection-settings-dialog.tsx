@@ -105,6 +105,8 @@ import {
   MAIN_TRADE_PF_RATIO_MAX,
   MAIN_TRADE_PF_RATIO_MIN,
   MAIN_TRADE_PF_RATIO_STEP,
+  MAIN_TRADE_STAGE_PF_DEFAULTS,
+  formatStagePf,
   mainTradeStagePfMin,
   normalizeMainTradeStagePfRatio,
 } from "@/lib/main-trade-profit-factor"
@@ -2402,7 +2404,7 @@ function StrategyProfileEditor({
               <div className="flex items-center justify-between">
                 <div>
                   <Label className="text-xs font-medium">Min Profit Factor</Label>
-                  <div className="text-[10px] text-muted-foreground">Minimum PF required to pass this stage</div>
+                  <div className="text-[10px] text-muted-foreground">Saved floor. Evaluation requires at least {formatStagePf(MAIN_TRADE_STAGE_PF_DEFAULTS[type])}.</div>
                 </div>
                 <span className="font-mono text-sm tabular-nums font-semibold min-w-[3rem] text-right">
                   {p.min_profit_factor.toFixed(2)}
@@ -2417,7 +2419,7 @@ function StrategyProfileEditor({
               <div className="flex justify-between text-[10px] text-muted-foreground">
                 <span>{mainTradeStagePfMin(type).toFixed(2)}</span>
                 <span className="text-muted-foreground/60">
-                  default {(type === "base" ? MAIN_TRADE_BASE_PF_RATIO_DEFAULT : MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT).toFixed(2)}
+                  eval {formatStagePf(MAIN_TRADE_STAGE_PF_DEFAULTS[type])}
                 </span>
                 <span>{MAIN_TRADE_PF_RATIO_MAX.toFixed(2)}</span>
               </div>

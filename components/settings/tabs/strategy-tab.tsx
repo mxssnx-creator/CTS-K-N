@@ -59,6 +59,7 @@ import {
   STAGE_PF_INCREASE_FACTOR_MAX,
   STAGE_PF_INCREASE_FACTOR_STEP,
   stageThresholdsFromTakeProfit,
+  formatStagePf,
   normalizeBaseTpPfFactor,
   normalizeStagePfIncreaseFactor,
 } from "@/lib/main-trade-profit-factor"
@@ -541,7 +542,7 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                     ] as const).map(([label, value]) => (
                       <div key={label} className="space-y-1">
                         <Label>{label} eval min PF</Label>
-                        <p className="text-sm font-medium tabular-nums">{value.toFixed(2)}</p>
+                        <p className="text-sm font-medium tabular-nums">{formatStagePf(value)}</p>
                         <p className="text-xs text-muted-foreground">Sets below this are not shown as passed.</p>
                       </div>
                     ))}

@@ -136,15 +136,15 @@ import { getActiveProtectionFloors, setActiveProtectionFloors, protectionFloorsF
 import {
   MAIN_TRADE_PF_RATIO_BASE,
   MAIN_TRADE_PF_RATIO_MAX,
-  stageThresholdsFromTakeProfit,
-  normalizeBaseTpPfFactor,
-  normalizeStagePfIncreaseFactor,
   MAIN_TRADE_STAGE_PF_DEFAULTS,
   PREVIOUS_POSITION_MIN_PF_RATIO,
+  stageThresholdsFromTakeProfit,
+  effectiveStageFloors,
+  normalizeBaseTpPfFactor,
+  normalizeStagePfIncreaseFactor,
   mainTradePfRatioToGrossMovePct,
   movePctToMainTradePfRatio,
   normalizeMainTradeStagePfRatio,
-  resolveCoherentStageThresholds,
   scaleMainTradePfCoordinate,
 } from "@/lib/main-trade-profit-factor"
 import {
@@ -4081,32 +4081,16 @@ export class StrategyCoordinator {
         { ...(globalS as Record<string, unknown>) },
         connS as Record<string, unknown>,
       )
-      // One coherent pipeline: each stage at least as strict as the one before,
-      // so no stage is a dead gate and none silently re-qualifies the same PF
-      // looser than an earlier stage already did. Lifted or clamped values are
-      // logged so the operator's settings are never rewritten silently.
-      // Stage minimums are 1 plus a share of the take-profit multiple, then a
-      // higher premium at each later stage. A saved absolute slider that sits
-      // below that result is lifted, so a post stage never shows a lower gate
-      // than the one the evaluation used.
-      const fromTakeProfit = stageThresholdsFromTakeProfit(
-        (s as any).takeProfitPositionCostRatio ?? (s as any).takeprofit_factor,
-        (s as any).baseTpPfFactor ?? (s as any).base_tp_pf_factor,
-        (s as any).stagePfIncreaseFactor ?? (s as any).stage_pf_increase_factor,
-      )
+      // The statistics screens call the same helper, so a post stage never
+      // shows a lower gate than the one this evaluation uses.
+      const floors = effectiveStageFloors(s)
       this._pfTakeProfit = Number((s as any).takeProfitPositionCostRatio ?? (s as any).takeprofit_factor) || 0
       this._pfBaseFactor = normalizeBaseTpPfFactor((s as any).baseTpPfFactor ?? (s as any).base_tp_pf_factor)
       this._pfIncreaseFactor = normalizeStagePfIncreaseFactor((s as any).stagePfIncreaseFactor ?? (s as any).stage_pf_increase_factor)
-      const coherent = resolveCoherentStageThresholds({
-        base: Math.max(fromTakeProfit.base, Number(s.baseProfitFactor) || 0),
-        main: Math.max(fromTakeProfit.main, Number(s.mainProfitFactor) || 0),
-        real: Math.max(fromTakeProfit.real, Number(s.realProfitFactor) || 0),
-        live: Math.max(fromTakeProfit.live, Number(s.liveProfitFactor) || 0),
-      })
-      const basePF = Math.max(fromTakeProfit.base, coherent.base)
-      const mainPF = Math.max(fromTakeProfit.main, coherent.main)
-      const realPF = Math.max(fromTakeProfit.real, coherent.real)
-      const livePF = Math.max(fromTakeProfit.live, coherent.live)
+      const basePF = floors.base
+      const mainPF = floors.main
+      const realPF = floors.real
+      const livePF = floors.live
       const rising = mainPF > basePF && realPF > mainPF && livePF > realPF
       const thresholdSignature = JSON.stringify([basePF, mainPF, realPF, livePF, rising])
       if (!rising && this._lastThresholdSignature !== thresholdSignature) {

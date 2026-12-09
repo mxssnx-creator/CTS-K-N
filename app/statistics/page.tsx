@@ -67,6 +67,7 @@ import { useExchange } from "@/lib/exchange-context"
 import { PageHeader } from "@/components/page-header"
 import { TradeHistoryTable, type TradeHistoryRow } from "@/components/dashboard/trade-history-table"
 import { FamilyPerformancePanel } from "@/components/statistics/family-performance-panel"
+import { StageFloorStats } from "@/components/statistics/stage-floor-stats"
 import { StatisticsSectionNav } from "@/components/statistics/statistics-section-nav"
 import { DeactivatedLiveConfigs } from "@/components/statistics/deactivated-live-configs"
 import {
@@ -1724,6 +1725,7 @@ export default function StatisticsPage() {
             </TabsContent>
 
             <TabsContent value="overview" className="space-y-6">
+              <StageFloorStats settings={settings} />
               {/* Enhanced Overview Stats */}
               <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
                 <Card>
@@ -2053,6 +2055,7 @@ export default function StatisticsPage() {
             <TabsContent value="strategies" className="space-y-6">
               {/* Realised per-family performance, on the same PositionCost
                   coordinate the Historic Test reports its expectation on. */}
+              <StageFloorStats settings={settings} />
               <FamilyPerformancePanel />
               <StrategyPerformanceTable strategies={strategyAnalytics} />
             </TabsContent>

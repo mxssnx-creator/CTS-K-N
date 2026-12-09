@@ -4,11 +4,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { calculateIndicationConfigurationCounts } from "@/lib/indication-configuration-counts"
-import {
-  MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
-  MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
-} from "@/lib/main-trade-profit-factor"
-import { REALIZED_PROFIT_FACTOR_MIN_DEFAULT } from "@/lib/profit-factor-defaults"
+import { StageFloorStats } from "@/components/statistics/stage-floor-stats"
+import { effectiveStageFloors } from "@/lib/main-trade-profit-factor"
 
 interface StatisticsOverviewProps {
   settings: any
@@ -32,32 +29,15 @@ export function StatisticsOverview({ settings }: StatisticsOverviewProps) {
 
   const indicationCounts = calculateIndicationConfigurationCounts(settings, undefined)
 
-  const calculateProfitFactorDistribution = () => {
-    // ── Main Trade PositionCost-ratio thresholds ───────────────────────
-    // `live` was added alongside base/main/real per spec — the four
-    // Main-Trade stages are gated independently from the Strategies
-    // tab. Preset stays distinct (separate engine, separate threshold
-    // at `presetProfitFactor`). Fallback values match the engine's
-    // own fallbacks so the overview reflects exactly what the engine
-    // gates with when settings haven't loaded yet.
-    return {
-      base: Number(settings.baseProfitFactor ?? MAIN_TRADE_BASE_PF_RATIO_DEFAULT),
-      main: Number(settings.mainProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT),
-      real: Number(settings.realProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT),
-      live: Number(settings.liveProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT),
-      preset: Number(settings.profitFactorMinPreset ?? settings.presetProfitFactor ?? REALIZED_PROFIT_FACTOR_MIN_DEFAULT),
-    }
-  }
+  const profitFactors = effectiveStageFloors(settings)
 
-  const calculateIntervalStatistics = () => {
-    return {
-      mainEngineMs: Number(settings.mainEngineIntervalMs ?? 100),
-      presetEngineMs: Number(settings.presetEngineIntervalMs ?? 100),
-      activeOrderHandlingMs: Number(settings.activeOrderHandlingIntervalMs ?? 50),
-      indicationLaneMs: Number(settings.indicationTimeoutMs ?? 250),
-      commonLaneMs: 1_000,
-      baseReentryMs: Number(settings.positionCooldownMs ?? 3_000),
-    }
+  const intervals = {
+    mainEngineMs: Number(settings.mainEngineIntervalMs ?? 100),
+    presetEngineMs: Number(settings.presetEngineIntervalMs ?? 100),
+    activeOrderHandlingMs: Number(settings.activeOrderHandlingIntervalMs ?? 50),
+    indicationLaneMs: Number(settings.indicationTimeoutMs ?? 250),
+    commonLaneMs: 1_000,
+    baseReentryMs: Number(settings.positionCooldownMs ?? 3_000),
   }
 
   const calculateDatabaseLimits = () => {
@@ -69,8 +49,6 @@ export function StatisticsOverview({ settings }: StatisticsOverviewProps) {
     }
   }
 
-  const profitFactors = calculateProfitFactorDistribution()
-  const intervals = calculateIntervalStatistics()
   const dbLimits = calculateDatabaseLimits()
 
   return (
@@ -110,34 +88,7 @@ export function StatisticsOverview({ settings }: StatisticsOverviewProps) {
         </CardContent>
       </Card>
 
-      {/* Profit Factor Requirements */}
-      <Card>
-        <CardHeader>
-          <CardTitle>PositionCost-relative PF Ratios</CardTitle>
-          <CardDescription>1.00 is neutral and 1.10 is one net PositionCost; these are not classic gross-profit/gross-loss PF labels</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 gap-4">
-            {Object.entries(profitFactors).map(([type, value]) => (
-              <div key={type} className="flex items-center justify-between p-3 border rounded-lg">
-                <div>
-                  <div className="font-medium capitalize">{type} Strategy</div>
-                  <div className="text-2xl font-bold mt-1">{value.toFixed(2)}</div>
-                </div>
-                <Badge variant="outline">
-                  {(value / 0.1).toFixed(1)}× PositionCost
-                </Badge>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 p-3 bg-muted rounded-lg">
-            <div className="text-sm font-medium mb-2">PositionCost</div>
-            <div className="text-2xl font-bold">
-              {Number(settings.positionCost ?? 0.1).toFixed(2)}%
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <StageFloorStats settings={settings} />
 
       {/* Engine Intervals & Performance */}
       <Card>
@@ -254,10 +205,16 @@ export function StatisticsOverview({ settings }: StatisticsOverviewProps) {
             </div>
             <div className="p-3 border rounded-lg">
               <div className="flex items-center justify-between mb-2">
-                <div className="text-sm font-medium">Database Size Distribution</div>
-                <Badge variant="outline">
-                  {Math.max(...Object.values(dbLimits)) - Math.min(...Object.values(dbLimits))} entry variance
+                <div className="text-sm font-medium">Real vs Live Profit Factor</div>
+                <Badge variant={profitFactors.live > profitFactors.real ? "default" : "secondary"}>
+                  +{(profitFactors.live - profitFactors.real).toFixed(3)}
                 </Badge>
+              </div>
+            </div>
+            <div className="p-3 border rounded-lg">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-medium">PositionCost</div>
+                <Badge variant="outline">{Number(settings.positionCost ?? 0.1).toFixed(2)}%</Badge>
               </div>
             </div>
           </div>

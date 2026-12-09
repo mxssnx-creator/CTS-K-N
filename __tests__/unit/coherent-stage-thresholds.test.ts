@@ -43,13 +43,11 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
     expect(t.clamped).toEqual([])
   })
 
-  test("the coordinator applies the coherent values and reports every adjustment", () => {
+  test("the coordinator applies the same evaluation floors the statistics screens show", () => {
     const src = readFileSync(resolve(process.cwd(), "lib/strategy-coordinator.ts"), "utf8")
-    expect(src).toContain("const coherent = resolveCoherentStageThresholds({")
-    expect(src).toContain("const mainPF = coherent.main")
-    expect(src).toContain("clamped (unreachable)")
-    expect(src).toContain("lifted (was looser than the stage before)")
-    // Reported once per change, not every cycle.
+    expect(src).toContain("const floors = effectiveStageFloors(s)")
+    expect(src).toContain("this.METRICS.live.minProfitFactor = livePF")
+    expect(src).toContain("stage floors are not strictly rising")
     expect(src).toContain("this._lastThresholdSignature !== thresholdSignature")
   })
 })

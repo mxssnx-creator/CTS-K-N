@@ -15,6 +15,8 @@ import {
   MAIN_TRADE_PF_RATIO_MAX,
   MAIN_TRADE_PF_RATIO_MIN,
   MAIN_TRADE_PF_RATIO_STEP,
+  effectiveStageFloors,
+  formatStagePf,
 } from "@/lib/main-trade-profit-factor"
 import { CANONICAL_FORCED_BASE_SYMBOLS } from "@/lib/forced-symbols"
 import { describeRedisMode } from "@/lib/redis-mode-label"
@@ -628,17 +630,21 @@ export function SystemTab({ settings, handleSettingChange }: SystemTabProps) {
                 <div>
                   <h4 className="text-sm font-semibold">Strategy Stage Thresholds</h4>
                   <p className="text-xs text-muted-foreground">
-                    Mirrors Strategy → Base stage promotion gates and writes the same PF, DDT, and min-position keys.
+                    A saved slider can only raise a stage. The evaluation minimum below is what
+                    Base, Main, Real and Live actually require.
                   </p>
                 </div>
 
                 <div className="grid md:grid-cols-4 gap-4">
                   {([
-                    { key: "baseProfitFactor", label: "Base Ratio", value: settings.baseProfitFactor ?? MAIN_TRADE_BASE_PF_RATIO_DEFAULT, min: MAIN_TRADE_BASE_PF_RATIO_MIN },
-                    { key: "mainProfitFactor", label: "Main Ratio", value: settings.mainProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT, min: MAIN_TRADE_PF_RATIO_MIN },
-                    { key: "realProfitFactor", label: "Real Ratio", value: settings.realProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT, min: MAIN_TRADE_PF_RATIO_MIN },
-                    { key: "liveProfitFactor", label: "Live Ratio", value: settings.liveProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT, min: MAIN_TRADE_PF_RATIO_MIN },
-                  ] as const).map((row) => (
+                    { key: "baseProfitFactor", stage: "base", label: "Base Ratio", value: settings.baseProfitFactor ?? MAIN_TRADE_BASE_PF_RATIO_DEFAULT, min: MAIN_TRADE_BASE_PF_RATIO_MIN },
+                    { key: "mainProfitFactor", stage: "main", label: "Main Ratio", value: settings.mainProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT, min: MAIN_TRADE_PF_RATIO_MIN },
+                    { key: "realProfitFactor", stage: "real", label: "Real Ratio", value: settings.realProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT, min: MAIN_TRADE_PF_RATIO_MIN },
+                    { key: "liveProfitFactor", stage: "live", label: "Live Ratio", value: settings.liveProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT, min: MAIN_TRADE_PF_RATIO_MIN },
+                  ] as const).map((row) => {
+                    const evalMin = effectiveStageFloors(settings)[row.stage]
+                    const below = Number(row.value) + 1e-9 < evalMin
+                    return (
                     <div key={row.key} className="space-y-2">
                       <div className="flex items-center justify-between">
                         <Label>{row.label}</Label>
@@ -651,8 +657,13 @@ export function SystemTab({ settings, handleSettingChange }: SystemTabProps) {
                         value={[row.value]}
                         onValueChange={([value]) => handleSettingChange(row.key, value)}
                       />
+                      <p className="text-[11px] text-muted-foreground tabular-nums">
+                        Eval min {formatStagePf(evalMin)}
+                        {below ? " · slider is below it" : ""}
+                      </p>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
 
                 <div className="grid md:grid-cols-3 gap-4">
