@@ -1,0 +1,78 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import {
+  rangeContinuationSignal,
+  rangeProfiles,
+  rangeTradePnl,
+} from "./range-indication-grids.ts"
+
+function series(kind: "drift" | "chop", bars: number, seed: number, drift: number): number[] {
+  let state = seed
+  const random = () => {
+    state = (state * 1664525 + 1013904223) >>> 0
+    return state / 4294967296
+  }
+  const prices = [100]
+  for (let index = 1; index < bars; index++) {
+    const phase = index < 30 ? "chop" : kind
+    const step = phase === "drift" ? drift + (random() - 0.5) * 0.03 : (random() - 0.5) * 0.1
+    prices.push(prices[index - 1] * (1 + step / 100))
+  }
+  return prices
+}
+
+function book(band: "micro" | "short", kind: "drift" | "chop", drift: number) {
+  const profile = rangeProfiles(band, "thin")[0]
+  let win = 0
+  let loss = 0
+  let count = 0
+  let equity = 0
+  let peak = 0
+  let drawdown = 0
+  for (let seed = 0; seed < 12; seed++) {
+    const prices = series(kind, 500, 5000 + seed * 17, drift)
+    let busy = 0
+    for (let index = profile.span + 3; index < prices.length - profile.holdBars - 1; index++) {
+      if (index < busy) continue
+      const signal = rangeContinuationSignal(prices.slice(0, index + 1), profile)
+      if (!signal) continue
+      const pnl = rangeTradePnl(prices, index, signal.direction, profile, signal.size)
+      if (pnl === null) continue
+      count += 1
+      if (pnl > 0) win += pnl
+      else loss += -pnl
+      equity += pnl
+      peak = Math.max(peak, equity)
+      drawdown = Math.max(drawdown, peak - equity)
+      busy = index + profile.holdBars
+    }
+  }
+  return { count, profitFactor: loss > 0 ? win / loss : win > 0 ? Number.POSITIVE_INFINITY : 0, drawdown }
+}
+
+test("thin micro and short continuations clear their drift and stay quiet in chop", () => {
+  const microDrift = book("micro", "drift", 0.05)
+  const microChop = book("micro", "chop", 0)
+  const shortDrift = book("short", "drift", 0.035)
+  const shortChop = book("short", "chop", 0)
+  assert.ok(microDrift.count > 20, `micro drift trades ${microDrift.count}`)
+  assert.ok(microDrift.profitFactor > 2, `micro drift pf ${microDrift.profitFactor}`)
+  assert.ok(microDrift.drawdown < 2, `micro drift dd ${microDrift.drawdown}`)
+  assert.ok(microChop.count < microDrift.count / 5, `micro chop ${microChop.count}`)
+  assert.ok(shortDrift.count > 10, `short drift trades ${shortDrift.count}`)
+  assert.ok(shortDrift.profitFactor > 1.5, `short drift pf ${shortDrift.profitFactor}`)
+  assert.ok(shortDrift.drawdown < 3, `short drift dd ${shortDrift.drawdown}`)
+  assert.ok(shortChop.count < shortDrift.count / 5, `short chop ${shortChop.count}`)
+})
+
+test("intense is the same gate with its own RSI period, and Block ratio stays 0.2", () => {
+  for (const band of ["micro", "minimum", "short"] as const) {
+    const [thin, intense] = rangeProfiles(band)
+    assert.equal(thin.density, "thin")
+    assert.equal(intense.density, "intense")
+    assert.notEqual(thin.rsiPeriod, intense.rsiPeriod)
+    assert.equal(thin.blockCount, 2)
+    assert.equal(thin.blockVolumeRatio, 0.2)
+    assert.equal(intense.impulseMultiple, thin.impulseMultiple)
+  }
+})

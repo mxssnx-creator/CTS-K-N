@@ -1,0 +1,119 @@
+/**
+ * Thin and intense settings for Micro, Minimum and Short.
+ *
+ * Stable-13's 14-day short-range scan found no configuration positive after
+ * costs. Its walk-forward that did finish positive used a wide stop, a small
+ * target, and Block count 2 at volume ratio 0.2 (net PF about 1.07, drawdown
+ * about 2.5%). Extreme RSI fades are not that result: they fire in chop.
+ * These profiles keep the continuation (three closes with a span that clears
+ * several round trips) and only let RSI agree. RSI on the wrong side of 50
+ * vetoes. Block adds the 0.2 ratio only when the span is even clearer.
+ */
+
+export type RangeBand = "micro" | "minimum" | "short"
+export type RangeDensity = "thin" | "intense"
+
+export interface RangeIndicationProfile {
+  band: RangeBand
+  density: RangeDensity
+  rsiPeriod: number
+  rsiLevel: number
+  span: number
+  impulseMultiple: number
+  trendMultiple: number
+  takeProfitPct: number
+  stopLossPct: number
+  holdBars: number
+  costPct: number
+  blockCount: number
+  blockVolumeRatio: number
+}
+
+export const RANGE_INDICATION_PROFILES: readonly RangeIndicationProfile[] = [
+  { band: "micro", density: "thin", rsiPeriod: 2, rsiLevel: 10, span: 8, impulseMultiple: 2, trendMultiple: 4, takeProfitPct: 0.22, stopLossPct: 0.55, holdBars: 12, costPct: 0.05, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "micro", density: "intense", rsiPeriod: 3, rsiLevel: 5, span: 8, impulseMultiple: 2, trendMultiple: 4, takeProfitPct: 0.22, stopLossPct: 0.55, holdBars: 12, costPct: 0.05, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "minimum", density: "thin", rsiPeriod: 2, rsiLevel: 10, span: 10, impulseMultiple: 1.2, trendMultiple: 3.5, takeProfitPct: 0.32, stopLossPct: 0.9, holdBars: 18, costPct: 0.08, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "minimum", density: "intense", rsiPeriod: 3, rsiLevel: 5, span: 10, impulseMultiple: 1.2, trendMultiple: 3.5, takeProfitPct: 0.32, stopLossPct: 0.9, holdBars: 18, costPct: 0.08, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "short", density: "thin", rsiPeriod: 3, rsiLevel: 15, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 0.5, stopLossPct: 1.2, holdBars: 30, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "short", density: "intense", rsiPeriod: 5, rsiLevel: 10, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 0.5, stopLossPct: 1.2, holdBars: 30, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
+]
+
+export function rangeProfiles(band: RangeBand, density?: RangeDensity): RangeIndicationProfile[] {
+  return RANGE_INDICATION_PROFILES.filter((profile) => profile.band === band && (density === undefined || profile.density === density))
+}
+
+/** Wilder RSI of the last close. Null until the period has a seed. */
+export function wilderRsi(closes: readonly number[], period: number): number | null {
+  if (closes.length <= period || period < 2) return null
+  let gain = 0
+  let loss = 0
+  for (let index = 1; index <= period; index++) {
+    const delta = closes[index] - closes[index - 1]
+    if (delta >= 0) gain += delta
+    else loss -= delta
+  }
+  gain /= period
+  loss /= period
+  for (let index = period + 1; index < closes.length; index++) {
+    const delta = closes[index] - closes[index - 1]
+    gain = (gain * (period - 1) + Math.max(delta, 0)) / period
+    loss = (loss * (period - 1) + Math.max(-delta, 0)) / period
+  }
+  if (loss === 0) return 100
+  return 100 - 100 / (1 + gain / loss)
+}
+
+export interface RangeSignal {
+  direction: "long" | "short"
+  size: number
+}
+
+/**
+ * One continuation for this profile, or null. Last-N is not involved:
+ * it is the stage window applied to every Set after a result exists.
+ */
+export function rangeContinuationSignal(
+  closes: readonly number[],
+  profile: RangeIndicationProfile,
+): RangeSignal | null {
+  const index = closes.length - 1
+  if (index < profile.span + 2) return null
+  const older = closes[index - 2]
+  const middle = closes[index - 1]
+  const price = closes[index]
+  if (!(older > 0) || !(middle > 0) || !(price > 0)) return null
+  const up = price > middle && middle > older
+  const down = price < middle && middle < older
+  if (!up && !down) return null
+  const direction = up ? "long" : "short"
+  const sign = up ? 1 : -1
+  const impulse = Math.abs(price - older) / older * 100
+  const trend = (price - closes[index - profile.span]) / closes[index - profile.span] * 100 * sign
+  if (impulse < profile.costPct * profile.impulseMultiple) return null
+  if (trend < profile.costPct * profile.trendMultiple) return null
+  const rsi = wilderRsi(closes, profile.rsiPeriod)
+  if (rsi !== null && ((direction === "long" && rsi < 50) || (direction === "short" && rsi > 50))) return null
+  const size = trend >= profile.costPct * (profile.trendMultiple + 1) ? 1 + profile.blockVolumeRatio : 1
+  return { direction, size }
+}
+
+/** Close-only trade. The stop is checked before the target on the same bar. */
+export function rangeTradePnl(
+  closes: readonly number[],
+  index: number,
+  direction: "long" | "short",
+  profile: RangeIndicationProfile,
+  size = 1,
+): number | null {
+  const entry = closes[index]
+  const exitAt = index + profile.holdBars
+  if (!(entry > 0) || exitAt >= closes.length) return null
+  const sign = direction === "long" ? 1 : -1
+  let pnl = (closes[exitAt] - entry) / entry * 100 * sign
+  for (let step = 1; step <= profile.holdBars; step++) {
+    const move = (closes[index + step] - entry) / entry * 100 * sign
+    if (move <= -profile.stopLossPct) { pnl = -profile.stopLossPct; break }
+    if (move >= profile.takeProfitPct) { pnl = profile.takeProfitPct; break }
+  }
+  return (pnl - profile.costPct) * size
+}

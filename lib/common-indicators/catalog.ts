@@ -309,19 +309,19 @@ export const COMMON_CATALOG = [
     }, { requiresWallClock: true }),
   entry("htfRsiMid", "momentum", "event", ["mc-rsimid"], "RSI 50 cross with the 4× trend",
     "RSI crosses 50 in the direction of the 4× timeframe trend.", {
-      period: range("Period", 14, 21, 7, 2, 200),
+      period: range("Period", 7, 21, 7, 2, 200),
     }),
 
   // ── oscillator (reversion) ────────────────────────────────────────────────────────
   entry("rsiReversion", "oscillator", "state", ["rsi-extreme", "rsi-fast", "rsi-P-L-H", "mc-rsi"], "RSI reversion",
     "RSI below the level (long) or above 100 − level (short).", {
-      period: range("Period", 2, 14, 4, 2, 200),
-      level: range("Level", 10, 30, 10, 1, 49),
+      period: range("Period", 2, 14, 2, 2, 200),
+      level: range("Level", 5, 30, 5, 1, 49),
     }),
   entry("rsiTurn", "oscillator", "event", ["mc-rsit"], "RSI turn",
     "RSI turns back out of its extreme (the confirmation bar).", {
-      period: range("Period", 2, 8, 3, 2, 200),
-      level: range("Level", 10, 30, 10, 1, 49),
+      period: range("Period", 2, 8, 2, 2, 200),
+      level: range("Level", 5, 25, 5, 1, 49),
     }),
   entry("rsiTrendFilter", "oscillator", "event", ["r-rsi2"], "RSI(2) reversion with trend",
     "Short RSI extreme taken only on the side of the slow EMA.", {

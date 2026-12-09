@@ -298,9 +298,9 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
 
   return (
     <TabsContent value="strategy" className="space-y-4">
-      <Card><CardHeader><CardTitle>Relational volume · Strategy types & Ranges</CardTitle></CardHeader><CardContent><VolumeRatioSliders  value={settings.relationalVolumeRatios} onChange={v=>handleSettingChange("relationalVolumeRatios",v)} buckets={{strategies:['normal','trailing','axis','block','dca','pause'],ranges:['main','preset','signals','direct']}}/></CardContent></Card>
+      <Card><CardHeader><CardTitle>Relational volume · Strategy types & Ranges</CardTitle></CardHeader><CardContent><VolumeRatioSliders  value={settings.relationalVolumeRatios} onChange={v=>handleSettingChange("relationalVolumeRatios",v)} buckets={{strategies:['normal','trailing','axis','block','dca'],ranges:['micro','minimum','short','main','low-range','preset','signals','direct']}}/></CardContent></Card>
 
-      <Card><CardHeader><CardTitle>Independent Last-N blocks</CardTitle></CardHeader><CardContent>
+      <Card><CardHeader><CardTitle>Stage progress · Last-N</CardTitle><CardDescription>Last-N is not a strategy type. It is the progress window of every stage, and the stages are the overall processing and evaluation path. Every Set — Normal, Axis, Block, DCA, Trailing — is judged on it, on every stage, whenever that stage runs.</CardDescription></CardHeader><CardContent>
         <label className="flex items-center justify-between text-sm">Auto PF ratio
           <select value={normalizeStageAutoPfRatio(settings.strategyAutoPfRatio)}
             onChange={event=>handleSettingChange("strategyAutoPfRatio",Number(event.target.value))}>

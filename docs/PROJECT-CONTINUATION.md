@@ -1,3 +1,7 @@
+## 2026-12-10 — Micro and Short range settings
+
+Stable-13's 14-day short-range scan had no configuration positive after costs. The walk-forward that finished positive used Block count 2 at volume ratio 0.2, a small target and a wide stop (net PF about 1.07, drawdown about 2.5%). Extreme RSI fades are not that result. Thin and intense profiles for Micro, Minimum and Short keep a three-close continuation only when the span clears several round trips, veto when RSI is on the wrong side of 50, and add the 0.2 Block ratio only on the clearer span. On the synthetic books, thin Micro and Short clear their drift with drawdown under 3 and chop trades stay under a fifth of the drift count. RSI reversion and the RSI turn now step through the shorter periods and the level-5 grid. Last-N is labeled as stage progress for every Set, not a strategy type. Pause is no longer listed as one.
+
 ## 2026-12-09 — Micro continuations
 
 Large minute-bar scans do not keep naked engulfing, pin, or inside-bar fades after costs. The one short-horizon result that still shows up is a continuation with a larger trend. Added three opt-in Common types: engulfing with the 4× trend and a range above the recent average, an inside-bar break only with that trend, and a two- or three-close impulse of at least a fraction of ATR. The close-only pattern family also has `micro_impulse` on lookbacks 4 and 6, held for 3 bars at the micro size. On a 0.10% drift it fires and the matched chop tape fires less. The mixed-family book still clears PF 2.
