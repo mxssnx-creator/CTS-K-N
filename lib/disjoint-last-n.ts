@@ -209,11 +209,15 @@ export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off">
   return rangeGrid(STAGE_SHORT_RANGE_OPTIONS, STAGE_LAST_RANGE_OPTIONS)
 }
 
-/** Base Short range (operator, December 2026): 6, 9 and 12 on positive results (Base always carries a Short window). */
+/** Base Short range. Positive (performing) counts from the shipped 6/9/12 grid, the named lane config's 15, and the Stable-15 catalog 16/20/24. */
 export const STAGE_SHORT_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
   { count: 6, polarity: "positive" },
   { count: 9, polarity: "positive" },
   { count: 12, polarity: "positive" },
+  { count: 15, polarity: "positive" },
+  { count: 16, polarity: "positive" },
+  { count: 20, polarity: "positive" },
+  { count: 24, polarity: "positive" },
 ])
 /** Last range: 0 omits the block (positive); 1-5 are judged on negative results (loss side must clear the floor). */
 export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
@@ -224,12 +228,19 @@ export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.free
   { count: 4, polarity: "negative" },
   { count: 5, polarity: "negative" },
 ])
-/** Main and Real carry no Short block. */
-export const STAGE_NO_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([{ count: 0, polarity: "positive" }])
-/** Exec: one Short window of 10 on positive results, which must hold at least two wins. */
+/** Main and Real re-check the Stable-15 ongoing performing shorts, so a forward stage is not admitted on a loss window. */
+export const FORWARD_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
+  { count: 4, polarity: "positive" },
+  { count: 8, polarity: "positive" },
+  { count: 12, polarity: "positive" },
+])
+/** Exec: those same performing shorts, plus Short 10, each needing at least two wins. */
 export const EXEC_STAGE_SHORT = 10
 export const EXEC_STAGE_SHORT_MIN_WINS = 2
-export const EXEC_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([{ count: EXEC_STAGE_SHORT, polarity: "positive" }])
+export const EXEC_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
+  ...FORWARD_STAGE_SHORT_OPTIONS.map(option => ({ ...option })),
+  { count: EXEC_STAGE_SHORT, polarity: "positive" },
+])
 
 function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: readonly StageCountOption[]): StageBlockGrid {
   return {
@@ -245,12 +256,12 @@ function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: re
 
 /**
  * The full-mode policy of a continuing stage:
- *   Main, Real  no Long and no Short (longMode "none"); Last 0-5 (1-5 on negative results)
- *   Exec        no Long; Short 10 positive with at least two wins; Last 0-5. Its evaluation is the last one before execution.
+ *   Main, Real  no Long; Short 4, 8 and 12 on positive results; Last 0-5 (1-5 on negative results)
+ *   Exec        no Long; Short 4, 8, 12 and 10 on positive results, each with at least two wins; Last 0-5. Its evaluation is the last one before execution.
  */
 export function fullStageBlockPolicy(stage: Exclude<LastNStage, "base">, autoPfRatio?: number): StageBlockPolicy {
   const exec = stage === "live"
-  const shortOptions = exec ? EXEC_STAGE_SHORT_OPTIONS : STAGE_NO_SHORT_OPTIONS
+  const shortOptions = exec ? EXEC_STAGE_SHORT_OPTIONS : FORWARD_STAGE_SHORT_OPTIONS
   const grid = rangeGrid(shortOptions, STAGE_LAST_RANGE_OPTIONS)
   return {
     long: 0,
@@ -354,10 +365,10 @@ export function defaultStageBlockPolicy(autoPfRatio?: number, mode: "full" | "le
 }
 
 /**
- * Empty or scalar Last-N settings process every stage. Base (the processing lanes) crosses Long 10-50,
- * Short 12-24 step 4 and Last 1-5 with both conditions; Main, Real and Exec/Live continue each lane with
- * the ongoing-stage grid. A stage that already has an explicit grid is left unchanged so an operator
- * selection, and tests that pin one, stay exact. Missing stages still inherit.
+ * Empty or scalar Last-N settings process every stage. Base crosses Long 10-60 step 10 with the
+ * performing Short counts (6, 9, 12, 15, 16, 20, 24, positive only) and Last none or 1-5 on negative
+ * results. Main and Real re-check Short 4, 8 and 12 on positive results. Exec adds Short 10 and requires
+ * two wins on every Short. A stage that already has an explicit grid is left unchanged.
  */
 export function ensureProcessingStageLastN(
   policies: StageBlockPolicies,

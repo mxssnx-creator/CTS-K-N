@@ -73,9 +73,9 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
   // Windows are disjoint and ordered oldest to newest: Long, then Short, then Last. A zero window bypasses its check.
-  // A positive Last needs a net gain; a negative Last needs losses divided by gains to clear its floor.
+  // A positive Last clears the same floor as Short. A negative Last needs losses divided by gains to clear that floor.
   const shortFloor=Math.max(minPf,SHORT_WINDOW_FLOOR),longFloor=Math.max(minPf,LONG_WINDOW_FLOOR);
-  const minimal=blockWindow(pre,0,p.minimal,shortFloor,p.minimalPolarity,p.minimalPolarity==='positive');
+  const minimal=blockWindow(pre,0,p.minimal,shortFloor,p.minimalPolarity,false);
   const short=blockWindow(pre,p.minimal,p.short,shortFloor,p.shortPolarity,false,p.shortMinWins??0);
   const long=blockWindow(pre,p.minimal+p.short,p.long,longFloor);
   const rows=[long,short,minimal];const state:BlockResult["state"]=rows.some(w=>w.state==='unknown')?'unknown':rows.some(w=>w.state==='insufficient')?'insufficient':rows.every(w=>w.state==='qualified')?'qualified':'failed';

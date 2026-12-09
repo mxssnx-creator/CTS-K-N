@@ -26,7 +26,7 @@ test('all requested signed combinations are distinct and agree with an independe
       // Windows: Long clears 1.25, Short and a negative Last clear 1.15 (a configured 1.1 is lower, so the window floors apply).
       const negativeLast=(a:number[])=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gl>gp&&gl>=gp*1.15};
       const long=values.slice(p.short+p.minimal,p.short+p.minimal+p.long),short=values.slice(p.minimal,p.minimal+p.short),minimal=values.slice(0,p.minimal);
-      const pass=positive(long,1.25)&&(p.shortPolarity==='positive'?positive(short,1.15):positive(short.map(value=>-value),1.15))&&(p.minimalPolarity==='positive'?minimal.reduce((a,b)=>a+b,0)>0:negativeLast(minimal));
+      const pass=positive(long,1.25)&&(p.shortPolarity==='positive'?positive(short,1.15):positive(short.map(value=>-value),1.15))&&(p.minimalPolarity==='positive'?positive(minimal,1.15):negativeLast(minimal));
       assert.equal(r.state==='qualified',pass);
     }
   }

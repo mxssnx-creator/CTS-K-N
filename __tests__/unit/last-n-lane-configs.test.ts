@@ -118,28 +118,28 @@ describe("the shipped default is one of the named configurations", () => {
   test("an empty setting resolves to the Exec-aware default ranges on every stage", () => {
     const resolved = ensureProcessingStageLastN({}, 4, "full")
     const lanes = (stage: (typeof LAST_N_STAGES)[number]) => stageLastNChoices(resolved, stage)
-    // Base: Long 10-60 step 10, Short 6/9/12 on positive results, Last 0 or 1-5 on negative results.
+    // Base: Long 10-60 step 10, performing Shorts, Last 0 or 1-5 on negative results.
     expect(new Set(lanes("base").map(policy => policy.long))).toEqual(new Set([10, 20, 30, 40, 50, 60]))
-    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["6p", "9p", "12p"]))
+    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["6p", "9p", "12p", "15p", "16p", "20p", "24p"]))
     expect(new Set(lanes("base").map(policy => policy.minimal === 0 ? "0" : `${policy.minimal}${policy.minimalPolarity[0]}`)))
       .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
-    expect(lanes("base")).toHaveLength(6 * 3 * 6)
-    // Main and Real: no Long, no Short, Last 0-5 (the empty lane is not a lane).
+    expect(lanes("base")).toHaveLength(6 * 7 * 6)
+    // Main and Real: no Long, performing Short 4/8/12, Last 0-5.
     for (const stage of ["main", "real"] as const) {
       expect(stageLongMode(resolved, stage)).toBe("none")
       expect(new Set(lanes(stage).map(policy => policy.long))).toEqual(new Set([0]))
-      expect(new Set(lanes(stage).map(policy => policy.short))).toEqual(new Set([0]))
-      expect(lanes(stage)).toHaveLength(5)
+      expect(new Set(lanes(stage).map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p"]))
+      expect(lanes(stage)).toHaveLength(18)
     }
-    // Exec (the live stage): no Long, Short 10 on positive results with two wins, Last 0-5. It runs last, before execution.
+    // Exec: no Long, Short 4/8/12/10 on positive results with two wins, Last 0-5.
     expect(stageLongMode(resolved, "live")).toBe("none")
-    expect(lanes("live")).toHaveLength(6)
+    expect(lanes("live")).toHaveLength(24)
     for (const lane of lanes("live")) {
       expect(lane.long).toBe(0)
-      expect(lane.short).toBe(10)
       expect(lane.shortPolarity).toBe("positive")
       expect(lane.shortMinWins).toBe(2)
     }
+    expect(new Set(lanes("live").map(lane => lane.short))).toEqual(new Set([4, 8, 12, 10]))
     expect(LAST_N_STAGES).toEqual(["base", "main", "real", "live"])
   })
 

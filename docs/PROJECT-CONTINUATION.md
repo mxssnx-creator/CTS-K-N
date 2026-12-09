@@ -1,3 +1,9 @@
+## 2026-12-09 — Performing Short configs from the Stable grids run on main
+
+- Empty Last-N settings on main now process the positive Short counts that the Stable-15 catalog and the named lane config actually evaluated: Base 6, 9, 12, 15, 16, 20 and 24. Main and Real re-check Short 4, 8 and 12 on positive results (the Stable-15 ongoing performing shorts) instead of a Last-only loss window. Exec keeps those three plus Short 10, and every Exec Short needs two wins.
+- A positive Last now has to clear the Short floor (1.15, or the stage minimum when that is higher). A net gain alone is no longer enough, so a qualified Last window stays above 1.
+- This is the admission rule. It does not make the next trade's outcome PF stay above 1. The Axis lookahead result on the older Stable snapshots is not restored.
+
 ## 2026-12-09 — 3-day sims on the Exec-aware defaults (RR 2, 30 symbols)
 
 - Selection window (12-02 to 12-05): Base 811 passed, PF 0.846; Main 549, PF 0.988; Real 538, PF 0.992; Exec 538 trades, net -0.19 USD, PF 0.992. The previous grid had Exec at 879 trades, PF 0.907. Fewer trades and a higher PF, still below 1.

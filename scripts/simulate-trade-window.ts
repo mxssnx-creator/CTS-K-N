@@ -18,9 +18,10 @@
  *   trailing  replayTrailing on the price path of each admitted entry
  *   dca       runDcaBacktest for each entry model (momentum, mean reversion,
  *             breakout, relative), DEFAULT_DCA_PROFILE, accumulation on
- * Main, Real and Live engine lanes are not forked. The report scores the default
- * Last-N grid on the admitted tape: every stage, Short 12–24 step 4, and each
- * Last count with both signs. That score is a paper filter, not venue orders.
+ * Main, Real and Live engine lanes are not forked. The report scores the shipped
+ * Last-N grid on the admitted tape: Base performing Shorts 6/9/12/15/16/20/24,
+ * Main and Real Short 4/8/12 positive, Exec those plus Short 10 with two wins.
+ * That score is a paper filter, not venue orders.
  *
  * Money: start balance 1000 USDT, each base entry stakes 1 % of the start
  * balance. Block scales the stake by its volume multiplier, DCA by its exposure

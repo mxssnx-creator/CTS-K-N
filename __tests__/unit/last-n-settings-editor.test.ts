@@ -36,39 +36,43 @@ beforeAll(() => {
 
 test("empty settings show the lanes the engine actually runs, with their counts", () => {
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
-  // Default grid is full: Base 108 lanes per Set (Long 10-60 x Short 6/9/12 x Last 0-5), Main and Real 5 per parent lane
-  // (no Long, no Short), Exec 6 (Short 10). Lean (no Last block at Base: 40 lanes) is an opt-in.
-  expect(base).toContain("108 lanes per Set")
+  // Default grid is full: Base 252 lanes per Set, Main and Real 18 per parent lane, Exec 24.
+  expect(base).toContain("252 lanes per Set")
   expect(section(leanGrid, "base Last-N blocks", "main Last-N blocks")).toContain("40 lanes per Set")
-  expect(section(empty, "main Last-N blocks", "real Last-N blocks")).toContain("5 lanes per parent lane")
-  expect(section(empty, "real Last-N blocks", "live Last-N blocks")).toContain("5 lanes per parent lane")
-  expect(empty.slice(empty.indexOf("Exec / Live Last-N blocks"))).toContain("6 lanes per parent lane")
+  expect(section(empty, "main Last-N blocks", "real Last-N blocks")).toContain("18 lanes per parent lane")
+  expect(section(empty, "real Last-N blocks", "live Last-N blocks")).toContain("18 lanes per parent lane")
+  expect(empty.slice(empty.indexOf("Exec / Live Last-N blocks"))).toContain("24 lanes per parent lane")
   // There is no End stage: Exec carries the last evaluation before execution.
   expect(empty).not.toMatch(/end Last-N blocks/i)
 })
 
 test("Short and Last are edited as explicit window choices, and an omitted block is a choice", () => {
   const main = section(empty, "main Last-N blocks", "real Last-N blocks")
-  for (const label of ["main Short omitted", "main Last 1 negative", "main Last 5 negative", "main Last omitted"]) {
+  for (const label of ["main Short 4 positive", "main Last 1 negative", "main Last 5 negative", "main Last omitted"]) {
     expect(main).toContain(`aria-label="${label}"`)
   }
-  // Main has no Short window; Last is judged on negative results only.
-  expect(main).toMatch(/aria-label="main Short omitted" checked=""/)
+  // Main re-checks the performing Shorts. Last is judged on negative results only.
+  expect(main).toMatch(/aria-label="main Short 4 positive" checked=""/)
+  expect(main).toMatch(/aria-label="main Short 8 positive" checked=""/)
+  expect(main).toMatch(/aria-label="main Short 12 positive" checked=""/)
+  expect(main).not.toMatch(/aria-label="main Short omitted" checked=""/)
   expect(main).not.toMatch(/aria-label="main Last 1 positive" checked=""/)
   expect(main).toMatch(/aria-label="main Last 1 negative" checked=""/)
   expect(main).toMatch(/aria-label="main Last omitted" checked=""/)
   expect(main).not.toContain("\\u2212")
-  // Exec: Short 10 on positive results with two wins.
+  // Exec: performing Shorts plus Short 10, two wins.
   const exec = empty.slice(empty.indexOf("Exec / Live Last-N blocks"))
-  expect(exec).toMatch(/aria-label="Exec \/ Live Short 10 positive" checked=""/)
+  for (const count of [4, 8, 12, 10]) {
+    expect(exec).toMatch(new RegExp(`aria-label="Exec / Live Short ${count} positive" checked=""`))
+  }
   expect(exec).toMatch(/aria-label="Exec \/ Live Short minimum wins"[^>]*value="2"/)
 })
 
-test("the Base editor: Short 6/9/12 on positive results, Last 0-5 on negative results only (the lean opt-in leaves Last out)", () => {
+test("the Base editor: performing Shorts on positive results, Last 0-5 on negative results only (the lean opt-in leaves Last out)", () => {
   const leanBase = section(leanGrid, "base Last-N blocks", "main Last-N blocks")
   expect(leanBase).not.toMatch(/aria-label="base Last 1 negative" checked=""/)
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
-  for (const count of [6, 9, 12]) {
+  for (const count of [6, 9, 12, 15, 16, 20, 24]) {
     expect(base).toMatch(new RegExp(`aria-label="base Short ${count} positive" checked=""`))
     expect(base).not.toMatch(new RegExp(`aria-label="base Short ${count} negative" checked=""`))
   }

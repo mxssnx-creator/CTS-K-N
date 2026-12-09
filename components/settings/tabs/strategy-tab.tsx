@@ -107,7 +107,7 @@ function PresetOptimizerSlider({
   )
 }
 
-const SHORT_COUNT_CHOICES = [0, 4, 6, 8, 9, 10, 12, 16, 20, 24]
+const SHORT_COUNT_CHOICES = [0, 4, 6, 8, 9, 10, 12, 15, 16, 20, 24]
 const LAST_COUNT_CHOICES = [0, 1, 2, 3, 4, 5]
 
 /** Short or Last choices as explicit (count, condition) pairs; a count of 0 omits the block. */

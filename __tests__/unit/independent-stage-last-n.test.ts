@@ -24,27 +24,28 @@ afterAll(async () => { await getRedisClient().close?.() })
 
 test("empty and scalar settings process every stage, while an explicit grid stays exact", () => {
   const filled = ensureProcessingStageLastN({}, 4, "full")
-  // Base (the processing lanes): Long 10-60 step 10, Short 6/9/12 on positive results, Last 0 or 1-5 on negative results.
+  // Base (the processing lanes): Long 10-60 step 10, performing Shorts, Last 0 or 1-5 on negative results.
   const base = stageLastNChoices(filled, "base")
-  expect(base).toHaveLength(108)
+  expect(base).toHaveLength(252)
   expect([...new Set(base.map(choice => choice.long))].sort((a, b) => a - b)).toEqual([10, 20, 30, 40, 50, 60])
-  expect([...new Set(base.map(choice => `${choice.short}${choice.shortPolarity[0]}`))].sort()).toEqual(["12p", "6p", "9p"])
+  expect([...new Set(base.map(choice => `${choice.short}${choice.shortPolarity[0]}`))].sort()).toEqual(["12p", "15p", "16p", "20p", "24p", "6p", "9p"])
   expect(new Set(base.map(choice => choice.minimal === 0 ? "0" : `${choice.minimal}${choice.minimalPolarity[0]}`)))
     .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
-  // Main and Real have no Long and no Short; Exec has Short 10 (two wins). All carry Last 0-5.
+  // Main and Real re-check performing Shorts 4/8/12. Exec adds Short 10 and two wins. All carry Last 0-5.
   for (const stage of ["main", "real"] as const) {
     const choices = stageLastNChoices(filled, stage)
-    expect(choices).toHaveLength(5)
+    expect(choices).toHaveLength(18)
     expect(stageLongMode(filled, stage)).toBe("none")
     expect(new Set(choices.map(choice => choice.long))).toEqual(new Set([0]))
-    expect(new Set(choices.map(choice => choice.short))).toEqual(new Set([0]))
+    expect(new Set(choices.map(choice => `${choice.short}${choice.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p"]))
   }
   const exec = stageLastNChoices(filled, "live")
-  expect(exec).toHaveLength(6)
-  expect(exec.every(choice => choice.long === 0 && choice.short === 10 && choice.shortMinWins === 2)).toBe(true)
+  expect(exec).toHaveLength(24)
+  expect(new Set(exec.map(choice => choice.short))).toEqual(new Set([4, 8, 12, 10]))
+  expect(exec.every(choice => choice.long === 0 && choice.shortPolarity === "positive" && choice.shortMinWins === 2)).toBe(true)
   const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }), 4, "full")
-  expect(stageLastNChoices(scalar, "base")).toHaveLength(108)
-  expect(stageLastNChoices(scalar, "live")).toHaveLength(6)
+  expect(stageLastNChoices(scalar, "base")).toHaveLength(252)
+  expect(stageLastNChoices(scalar, "live")).toHaveLength(24)
   const explicit = stageBlockPolicies({ base: { ...positive, grid: {
     long: [10, 20], short: [4, 8], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],
   } } })
@@ -69,9 +70,9 @@ test("ongoing-stage options round-trip through settings storage and reject inval
   expect(stageBlockPolicies(JSON.parse(JSON.stringify(filled)))).toEqual(filled)
   expect(stageBlockPolicies(JSON.stringify(filled))).toEqual(filled)
   const main = filled.main!
-  expect(main.grid?.shortOptions).toHaveLength(1)
+  expect(main.grid?.shortOptions).toHaveLength(3)
   expect(main.grid?.minimalOptions).toHaveLength(6)
-  expect(main.grid?.short).toEqual([0])
+  expect(main.grid?.short).toEqual([4, 8, 12])
   expect(main.grid?.minimal).toEqual([0, 1, 2, 3, 4, 5])
   expect(main.grid?.shortPolarity).toEqual(["positive"])
   expect(main.grid?.minimalPolarity).toEqual(["negative"])
@@ -109,7 +110,7 @@ test("each lane path carries its Base Long, and a parent evaluates only its own 
   expect(lanePoliciesForParent(choices, "both", 20)).toHaveLength(3)
   // Main has no Long: every lane is Long 0 and a parent keeps all of them.
   const mainChoices = stageLastNChoices(ensureProcessingStageLastN({}, 4, "full"), "main")
-  expect(lanePoliciesForParent(mainChoices, "none", 20)).toHaveLength(5)
+  expect(lanePoliciesForParent(mainChoices, "none", 20)).toHaveLength(18)
   const inherit = stageLastNChoices(stageBlockPolicies({
     base: { ...positive, grid: { long: [10, 20], short: [4], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] } },
     main: { ...positive, longMode: "inherit", grid: { long: [10], short: [4], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"] } },
@@ -125,19 +126,17 @@ test("each lane path carries its Base Long, and a parent evaluates only its own 
   expect(lanePoliciesForParent(inherit, "inherit", 99)).toEqual([])
 })
 
-test("lane keys record the exact window sizes and conditions of the ongoing grid", () => {
-  // Main has no Long: its lanes are Long 0 and carry no Short and the Last range 0-5.
+test("lane keys record the exact window sizes and conditions of the forward grid", () => {
+  // Main has no Long. Performing Shorts are 4/8/12 positive. Last 1-5 stays negative.
   const choices = lanePoliciesForParent(stageLastNChoices(ensureProcessingStageLastN({}, 4, "full"), "main"), "none", 20)
   const keys = choices.map(choice => stageLastNLaneKey("BTCUSDT:trend:long#lastn-base:l20:s12p:m2n:a4", "main", choice))
-  expect(new Set(keys).size).toBe(5)
+  expect(new Set(keys).size).toBe(18)
   for (const key of keys) {
-    // Last windows are judged on negative results only; there is no Short.
     expect(key).not.toMatch(/:m[1-5]p:/)
-    expect(key).toMatch(/#lastn-main:l0:s0p:m[0-5][pn]:a4$/)
+    expect(key).toMatch(/#lastn-main:l0:s(4|8|12)p:m[0-5][pn]:a4$/)
   }
-  expect(keys.some(key => key.endsWith("#lastn-main:l0:s0p:m1n:a4"))).toBe(true)
-  expect(keys.some(key => key.endsWith("#lastn-main:l0:s0p:m5n:a4"))).toBe(true)
-  // The Base prefix carries Long 20; the Main suffix of every lane is Long 0 (no Long at Main).
+  expect(keys.some(key => key.endsWith("#lastn-main:l0:s4p:m1n:a4"))).toBe(true)
+  expect(keys.some(key => key.endsWith("#lastn-main:l0:s12p:m5n:a4"))).toBe(true)
   expect(keys.every(key => key.split("#lastn-main:")[1].startsWith("l0:"))).toBe(true)
 })
 
