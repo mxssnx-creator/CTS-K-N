@@ -77,6 +77,13 @@ import {
   netMovePctAfterPositionCost,
   normalizeMainTradeStagePfRatio,
 } from "@/lib/main-trade-profit-factor"
+import {
+  indicationPauseDecision,
+  normalizeOptimalPauseSettings,
+  noteIndicationResolved,
+  noteIndicationValidated,
+  type OptimalPauseSettings,
+} from "@/lib/indication-optimal-pause"
 import { indicationValidatedCooldownKey } from "@/lib/indication-lane-identity"
 import {
   DEFAULT_MAIN_INDICATION_PROFILE,
@@ -939,6 +946,7 @@ export class IndicationSetsProcessor {
   private limits: IndicationSetLimits = { ...DEFAULT_LIMITS }
   private positionLimits: PositionLimits = { ...DEFAULT_POSITION_LIMITS }
   private indicationTimeoutMs: number = DEFAULT_INDICATION_TIMEOUT_MS
+  private optimalPause: OptimalPauseSettings = normalizeOptimalPauseSettings(null)
   private indicationTimeoutMsByType: Record<string, number> = {
     direction: DEFAULT_INDICATION_TIMEOUT_MS,
     move: DEFAULT_INDICATION_TIMEOUT_MS,
@@ -1202,6 +1210,7 @@ export class IndicationSetsProcessor {
         if (settings.indicationTimeoutMs) {
           this.indicationTimeoutMs = Math.max(50, Math.min(3000, Number(settings.indicationTimeoutMs)))
         }
+        this.optimalPause = normalizeOptimalPauseSettings(settings)
 
         this.directionEnabled =
           settings.directionEnabled !== false &&
@@ -2221,6 +2230,63 @@ export class IndicationSetsProcessor {
     return performanceBySet
   }
 
+  private indicationPrice(indication: any): number {
+    const price = Number(
+      indication?.price ?? indication?.close ?? indication?.metadata?.price ?? indication?.metadata?.close,
+    )
+    return Number.isFinite(price) && price > 0 ? price : 0
+  }
+
+  private pauseLane(symbol: string, candidate: IndicationCandidate): string | null {
+    const direction = resolveIndicationDirection(candidate.indication)
+    if (!direction) return null
+    const type = String(candidate.setKey.split(":")[3] || "")
+    const commonType = String(candidate.config?.indicatorType || "")
+    const name = commonType || String(candidate.indication?.metadata?.name || type || "unknown")
+    return indicationValidatedCooldownKey({
+      connectionId: this.connectionId,
+      symbol,
+      type,
+      name,
+      direction,
+      config: candidate.config,
+    })
+  }
+
+  /** Same-direction re-validation waits for its own time and price move. The other direction is a different lane. */
+  private optimalPauseAllows(symbol: string, candidate: IndicationCandidate): boolean {
+    if (!this.optimalPause.enabled) return true
+    const lane = this.pauseLane(symbol, candidate)
+    if (!lane) return true
+    return indicationPauseDecision({
+      lane,
+      now: Date.now(),
+      price: this.indicationPrice(candidate.indication),
+      settings: this.optimalPause,
+    }).allow
+  }
+
+  private rememberOptimalPause(symbol: string, candidate: IndicationCandidate): void {
+    const lane = this.pauseLane(symbol, candidate)
+    if (!lane) return
+    noteIndicationValidated({
+      lane,
+      setKey: candidate.setKey,
+      at: Date.now(),
+      price: this.indicationPrice(candidate.indication),
+      settings: this.optimalPause,
+    })
+  }
+
+  private rememberOptimalPauseOutcome(write: CompletedRealtimeOutcomeWrite): void {
+    noteIndicationResolved({
+      setKey: write.setKey,
+      won: Number(write.sample?.profit) > Number(write.sample?.loss),
+      at: Date.parse(write.sample?.closedAt) || Date.now(),
+      settings: this.optimalPause,
+    })
+  }
+
   private candidateCooldown(
     symbol: string,
     candidate: IndicationCandidate,
@@ -2286,11 +2352,13 @@ export class IndicationSetsProcessor {
 
     for (let start = 0; start < candidates.length; start += INDICATION_REDIS_BATCH_SIZE) {
       const chunk = candidates.slice(start, start + INDICATION_REDIS_BATCH_SIZE)
+        .filter((candidate) => this.optimalPauseAllows(symbol, candidate))
       const claims = chunk.map((candidate) => ({
         candidate,
         cooldown: this.candidateCooldown(symbol, candidate),
       }))
       const immediate = claims.filter((claim) => claim.cooldown === null)
+      for (const claim of immediate) this.rememberOptimalPause(symbol, claim.candidate)
       admitted.push(...immediate.map((claim) => claim.candidate))
       const guarded = claims.filter(
         (claim): claim is typeof claim & { cooldown: { key: string; timeoutMs: number } } =>
@@ -2308,7 +2376,10 @@ export class IndicationSetsProcessor {
         for (let index = 0; index < guarded.length; index++) {
           let value: any = null
           try { value = pipelineResultValue(results?.[index]) } catch { value = null }
-          if (value) admitted.push(guarded[index].candidate)
+          if (value) {
+            this.rememberOptimalPause(symbol, guarded[index].candidate)
+            admitted.push(guarded[index].candidate)
+          }
         }
       } catch {
         // Adapter-safe fallback. Atomic SET NX semantics preserve exact-lane
@@ -2327,9 +2398,11 @@ export class IndicationSetsProcessor {
           INDICATION_CANDIDATE_YIELD_INTERVAL,
           this.currentCycleShouldContinue,
         )
-        admitted.push(...fallback.filter(
+        const accepted = fallback.filter(
           (candidate): candidate is IndicationCandidate => candidate !== null,
-        ))
+        )
+        for (const candidate of accepted) this.rememberOptimalPause(symbol, candidate)
+        admitted.push(...accepted)
       }
       await yieldIndicationScheduler(false, this.currentCycleShouldContinue)
     }
@@ -3595,6 +3668,7 @@ export class IndicationSetsProcessor {
         async (write) => {
           const performance = await this.recordOutcomeSample(write.setKey, write.sample)
           this.applyCompletedOutcomePerformance(write.indication, write.outcome, performance)
+          this.rememberOptimalPauseOutcome(write)
         },
         { yieldEvery: 1 },
       )
@@ -3648,6 +3722,7 @@ export class IndicationSetsProcessor {
           chunk[index].outcome,
           performance,
         )
+        this.rememberOptimalPauseOutcome(chunk[index])
       }
       await yieldIndicationScheduler(false, this.currentCycleShouldContinue)
     }

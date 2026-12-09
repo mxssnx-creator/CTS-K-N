@@ -1,3 +1,9 @@
+## 2026-12-09 — Optimal pause per indication lane
+
+- A re-validation of the same indication, type, config and direction waits until both its time and its minimum price move have cleared. Long and short do not share that wait.
+- A win and a loss on the same direction use different gates (default 30s and 0.10% after a win, 120s and 0.40% after a loss). Once a lane has enough of its own results, it picks the time and distance pair on the settings grid that would have kept the winning re-entries and skipped the losing ones, separately for each outcome, and holds that choice for the configured sample count.
+- The settings card is Optimal Pause on the indication page.
+
 ## 2026-12-09 — Stage min PF is a share of take-profit
 
 - Base eval min is neutral 1 plus a share of the take-profit PositionCost multiple. The share is a setting from 1 to 10 in steps of 0.5; the default 2 is 20%. At the default multiple of 5 that is 2.00.

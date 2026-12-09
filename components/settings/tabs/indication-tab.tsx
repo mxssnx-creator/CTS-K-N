@@ -11,6 +11,15 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SignalIndicationSettings } from "@/components/settings/signal-indication-settings"
+import {
+  OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT,
+  OPTIMAL_PAUSE_LOSS_DISTANCE_DEFAULT,
+  OPTIMAL_PAUSE_LOSS_SECONDS_DEFAULT,
+  OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT,
+  OPTIMAL_PAUSE_TIME_CHOICES_DEFAULT,
+  OPTIMAL_PAUSE_WIN_DISTANCE_DEFAULT,
+  OPTIMAL_PAUSE_WIN_SECONDS_DEFAULT,
+} from "@/lib/indication-optimal-pause"
 
 const TREND_TIMEFRAMES = [1, 5, 15, 30]
 
@@ -68,6 +77,62 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
 
       <TabsContent value="main" className="space-y-4">
       <Card><CardHeader><CardTitle>Relational volume · Indication types</CardTitle></CardHeader><CardContent><VolumeRatioSliders overall value={settings.relationalVolumeRatios} onChange={v=>handleSettingChange("relationalVolumeRatios",v)} buckets={{indicationTypes:['direction','move','active','common','technical','trend','break','special','signal','tactic','inverse',...COMMON_CATALOG_TYPES]}}/></CardContent></Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Optimal Pause</CardTitle>
+          <CardDescription>
+            Each indication, type, config and direction waits out its own time and minimum price move before it can validate again.
+            The opposite direction is not paused. A win and a loss on the same direction keep separate gates, and each lane retunes them from its own results.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center justify-between">
+            <Label>Enable optimal pause</Label>
+            <Switch
+              checked={settings.optimalPauseEnabled !== false}
+              onCheckedChange={(checked) => handleSettingChange("optimalPauseEnabled", checked)}
+            />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Label>After a win: pause (seconds)</Label>
+              <Slider min={1} max={600} step={1} value={[settings.optimalPauseWinSeconds ?? OPTIMAL_PAUSE_WIN_SECONDS_DEFAULT]} onValueChange={([value]) => handleSettingChange("optimalPauseWinSeconds", value)} />
+              <p className="text-xs text-muted-foreground">{settings.optimalPauseWinSeconds ?? OPTIMAL_PAUSE_WIN_SECONDS_DEFAULT}s</p>
+            </div>
+            <div className="space-y-2">
+              <Label>After a win: minimum distance (%)</Label>
+              <Slider min={0.01} max={2} step={0.01} value={[settings.optimalPauseWinDistancePct ?? OPTIMAL_PAUSE_WIN_DISTANCE_DEFAULT]} onValueChange={([value]) => handleSettingChange("optimalPauseWinDistancePct", value)} />
+              <p className="text-xs text-muted-foreground">{(settings.optimalPauseWinDistancePct ?? OPTIMAL_PAUSE_WIN_DISTANCE_DEFAULT).toFixed(2)}%</p>
+            </div>
+            <div className="space-y-2">
+              <Label>After a loss: pause (seconds)</Label>
+              <Slider min={1} max={3600} step={1} value={[settings.optimalPauseLossSeconds ?? OPTIMAL_PAUSE_LOSS_SECONDS_DEFAULT]} onValueChange={([value]) => handleSettingChange("optimalPauseLossSeconds", value)} />
+              <p className="text-xs text-muted-foreground">{settings.optimalPauseLossSeconds ?? OPTIMAL_PAUSE_LOSS_SECONDS_DEFAULT}s</p>
+            </div>
+            <div className="space-y-2">
+              <Label>After a loss: minimum distance (%)</Label>
+              <Slider min={0.01} max={5} step={0.01} value={[settings.optimalPauseLossDistancePct ?? OPTIMAL_PAUSE_LOSS_DISTANCE_DEFAULT]} onValueChange={([value]) => handleSettingChange("optimalPauseLossDistancePct", value)} />
+              <p className="text-xs text-muted-foreground">{(settings.optimalPauseLossDistancePct ?? OPTIMAL_PAUSE_LOSS_DISTANCE_DEFAULT).toFixed(2)}%</p>
+            </div>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Time choices (seconds)</Label>
+              <Input value={numericListValue(settings.optimalPauseTimeChoices, [...OPTIMAL_PAUSE_TIME_CHOICES_DEFAULT])} onChange={(event) => handleSettingChange("optimalPauseTimeChoices", event.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Distance choices (%)</Label>
+              <Input value={numericListValue(settings.optimalPauseDistanceChoices, [...OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT])} onChange={(event) => handleSettingChange("optimalPauseDistanceChoices", event.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Samples before a lane retunes</Label>
+              <Slider min={4} max={200} step={1} value={[settings.optimalPauseRecalcSamples ?? OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT]} onValueChange={([value]) => handleSettingChange("optimalPauseRecalcSamples", value)} />
+              <p className="text-xs text-muted-foreground">{settings.optimalPauseRecalcSamples ?? OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT} new results, per outcome</p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
         <Tabs value={indicationMainSubTab} onValueChange={setIndicationMainSubTab}>
           <TabsList className="h-auto w-full flex-wrap justify-start">
