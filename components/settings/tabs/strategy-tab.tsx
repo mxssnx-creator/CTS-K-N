@@ -52,14 +52,18 @@ import {
   normalizeLiveOutcomeMinCloses,
 } from "@/lib/live-outcome-settings"
 import {
-  MAIN_TRADE_BASE_PF_RATIO_MIN,
-  MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
-  MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
-  MAIN_TRADE_PF_RATIO_MAX,
-  MAIN_TRADE_PF_RATIO_MIN,
-  MAIN_TRADE_PF_RATIO_STEP,
+  BASE_TP_PF_FACTOR_MIN,
+  BASE_TP_PF_FACTOR_MAX,
+  BASE_TP_PF_FACTOR_STEP,
+  STAGE_PF_INCREASE_FACTOR_MIN,
+  STAGE_PF_INCREASE_FACTOR_MAX,
+  STAGE_PF_INCREASE_FACTOR_STEP,
+  stageThresholdsFromTakeProfit,
+  normalizeBaseTpPfFactor,
+  normalizeStagePfIncreaseFactor,
 } from "@/lib/main-trade-profit-factor"
 import { REALIZED_PROFIT_FACTOR_MIN_DEFAULT } from "@/lib/profit-factor-defaults"
+import { DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO } from "@/lib/position-cost"
 import {
   POS_COUNT_VOLUME_RATIO_DEFAULT,
   POS_COUNT_VOLUME_RATIO_MAX,
@@ -221,6 +225,13 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
   const [strategySubTab, setStrategySubTab] = useState("main")
   const [strategyMainSubTab, setStrategyMainSubTab] = useState("base")
   const [lastNError, setLastNError] = useState("")
+  const stagePf = stageThresholdsFromTakeProfit(
+    settings.takeProfitPositionCostRatio ?? DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO,
+    settings.baseTpPfFactor,
+    settings.stagePfIncreaseFactor,
+  )
+  const baseTpFactor = normalizeBaseTpPfFactor(settings.baseTpPfFactor)
+  const stageIncreaseFactor = normalizeStagePfIncreaseFactor(settings.stagePfIncreaseFactor)
   // What the engine runs: empty settings resolve to the default lanes, so the editor shows (and edits) those.
   const lastNPolicies = ensureProcessingStageLastN(stageBlockPolicies(settings.lastNBlocks), normalizeStageAutoPfRatio(settings.strategyAutoPfRatio))
   const hasBaseLong = baseLongChoices(lastNPolicies).length > 0
@@ -487,96 +498,53 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                   <div className="space-y-2">
                     <h3 className="text-lg font-semibold">Main Trade PositionCost Ratios</h3>
                     <p className="text-xs text-muted-foreground">
-                      Minimum cost-relative result required at each stage.
-                      Ratio 1.00 is neutral after cost; a +0.10 ratio delta
-                      equals +1× PositionCost net. Selectable thresholds use
-                      Base Valid starts at 0.80; Main/Real/Live use 1.02–2.30
-                      in 0.02 steps. This is separate from realised Profit
-                      Factor (gross profit ÷ gross loss).
+                      Base is neutral 1 plus a share of the take-profit PositionCost multiple.
+                      Each later stage raises that premium. The numbers below are the evaluation
+                      minimums: a post stage only keeps a Set at or above its own minimum.
+                      Auto PF is calibrated per Set and then held for the sample pause.
                     </p>
                   </div>
                   <div className="grid md:grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label>Base Valid PF Threshold</Label>
+                      <Label>Base TP share (1 = 10%, default 2 = 20%)</Label>
                       <div className="flex items-center gap-4">
                         <Slider
-                          min={MAIN_TRADE_BASE_PF_RATIO_MIN}
-                          max={MAIN_TRADE_PF_RATIO_MAX}
-                          step={MAIN_TRADE_PF_RATIO_STEP}
-                          value={[settings.baseProfitFactor ?? MAIN_TRADE_BASE_PF_RATIO_DEFAULT]}
-                          onValueChange={([value]) => handleSettingChange("baseProfitFactor", value)}
+                          min={BASE_TP_PF_FACTOR_MIN}
+                          max={BASE_TP_PF_FACTOR_MAX}
+                          step={BASE_TP_PF_FACTOR_STEP}
+                          value={[baseTpFactor]}
+                          onValueChange={([value]) => handleSettingChange("baseTpPfFactor", value)}
                           className="flex-1"
                         />
-                        <span className="text-sm font-medium w-10 text-right">
-                          {(settings.baseProfitFactor ?? MAIN_TRADE_BASE_PF_RATIO_DEFAULT).toFixed(2)}
-                        </span>
+                        <span className="text-sm font-medium w-12 text-right">{baseTpFactor.toFixed(1)}</span>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        Base Total keeps every complete configuration Set.
-                        This ratio independently determines Base Valid before
-                        Main applies its own evaluation rules.
-                      </p>
                     </div>
-
                     <div className="space-y-2">
-                      <Label>Main PF Threshold</Label>
+                      <Label>Stage increase (1 = 10% of the premium, 1.20 → 1.22)</Label>
                       <div className="flex items-center gap-4">
                         <Slider
-                          min={MAIN_TRADE_PF_RATIO_MIN}
-                          max={MAIN_TRADE_PF_RATIO_MAX}
-                          step={MAIN_TRADE_PF_RATIO_STEP}
-                          value={[settings.mainProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT]}
-                          onValueChange={([value]) => handleSettingChange("mainProfitFactor", value)}
+                          min={STAGE_PF_INCREASE_FACTOR_MIN}
+                          max={STAGE_PF_INCREASE_FACTOR_MAX}
+                          step={STAGE_PF_INCREASE_FACTOR_STEP}
+                          value={[stageIncreaseFactor]}
+                          onValueChange={([value]) => handleSettingChange("stagePfIncreaseFactor", value)}
                           className="flex-1"
                         />
-                        <span className="text-sm font-medium w-10 text-right">
-                          {(settings.mainProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT).toFixed(2)}
-                        </span>
+                        <span className="text-sm font-medium w-12 text-right">{stageIncreaseFactor.toFixed(1)}</span>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        Avg PF gate to promote Base Sets into Main.
-                      </p>
                     </div>
-
-                    <div className="space-y-2">
-                      <Label>Real PF Threshold</Label>
-                      <div className="flex items-center gap-4">
-                        <Slider
-                          min={MAIN_TRADE_PF_RATIO_MIN}
-                          max={MAIN_TRADE_PF_RATIO_MAX}
-                          step={MAIN_TRADE_PF_RATIO_STEP}
-                          value={[settings.realProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT]}
-                          onValueChange={([value]) => handleSettingChange("realProfitFactor", value)}
-                          className="flex-1"
-                        />
-                        <span className="text-sm font-medium w-10 text-right">
-                          {(settings.realProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT).toFixed(2)}
-                        </span>
+                    {([
+                      ["Base", stagePf.base],
+                      ["Main", stagePf.main],
+                      ["Real", stagePf.real],
+                      ["Live", stagePf.live],
+                    ] as const).map(([label, value]) => (
+                      <div key={label} className="space-y-1">
+                        <Label>{label} eval min PF</Label>
+                        <p className="text-sm font-medium tabular-nums">{value.toFixed(2)}</p>
+                        <p className="text-xs text-muted-foreground">Sets below this are not shown as passed.</p>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        Avg PF gate to promote Main Sets into Real.
-                      </p>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label>Live PF Threshold</Label>
-                      <div className="flex items-center gap-4">
-                        <Slider
-                          min={MAIN_TRADE_PF_RATIO_MIN}
-                          max={MAIN_TRADE_PF_RATIO_MAX}
-                          step={MAIN_TRADE_PF_RATIO_STEP}
-                          value={[settings.liveProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT]}
-                          onValueChange={([value]) => handleSettingChange("liveProfitFactor", value)}
-                          className="flex-1"
-                        />
-                        <span className="text-sm font-medium w-10 text-right">
-                          {(settings.liveProfitFactor ?? MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT).toFixed(2)}
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        Avg PF gate to promote Real Sets into Live.
-                      </p>
-                    </div>
+                    ))}
                   </div>
 
                   <Separator />

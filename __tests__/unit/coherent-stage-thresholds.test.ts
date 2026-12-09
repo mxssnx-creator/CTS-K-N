@@ -6,14 +6,14 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
   test("a later stage looser than an earlier one is lifted — no dead gates", () => {
     // Production: base 1.1, downstream 1.02 made Main/Real/Live dead gates.
     const t = resolveCoherentStageThresholds({ base: 1.1, main: 1.02, real: 1.02, live: 1.02 })
-    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.3, 1.4, 1.5])
+    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 2.1, 2.22, 2.3])
     expect(t.lifted.map((l) => l.stage)).toEqual(["main", "real", "live"])
   })
 
   test("a stricter downstream stage is kept — it genuinely refines", () => {
     const t = resolveCoherentStageThresholds({ base: 1.1, main: 1.2, real: 1.3, live: 1.3 })
-    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.2, 1.3, 1.5])
-    expect(t.lifted).toEqual([{ stage: "live", configured: 1.3, effective: 1.5 }])
+    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.2, 1.3, 2.3])
+    expect(t.lifted).toEqual([{ stage: "live", configured: 1.3, effective: 2.3 }])
   })
 
   test("thresholds never decrease along the pipeline", () => {
@@ -38,7 +38,7 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
 
   test("equal thresholds are lifted one grid step so PF rises at every stage", () => {
     const t = resolveCoherentStageThresholds({ base: 1.1, main: 1.1, real: 1.1, live: 1.1 })
-    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.3, 1.4, 1.5])
+    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 2.1, 2.22, 2.3])
     expect(t.lifted.map((row) => row.stage)).toEqual(["main", "real", "live"])
     expect(t.clamped).toEqual([])
   })

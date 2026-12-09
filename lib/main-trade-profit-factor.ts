@@ -31,6 +31,8 @@
  * naked `profitFactor < 1` comparison from a mixed legacy payload.
  */
 
+import { DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO } from "@/lib/position-cost"
+
 // Neutral 1.00 remains part of the calculation domain, but selectable stage
 // admission thresholds start slightly positive at 1.02. The 0.02 grid gives
 // operators one-fifth-PositionCost resolution while retaining the invariant
@@ -74,13 +76,6 @@ export const PREVIOUS_MAIN_TRADE_STAGE_PF_DEFAULT = 1.3
 
 export type MainTradeStage = "base" | "main" | "real" | "live"
 
-export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = {
-  base: MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
-  main: MAIN_TRADE_MAIN_PF_RATIO_DEFAULT,
-  real: MAIN_TRADE_REAL_PF_RATIO_DEFAULT,
-  live: MAIN_TRADE_LIVE_PF_RATIO_DEFAULT,
-}
-
 function finite(value: unknown, fallback: number): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : fallback
@@ -90,6 +85,74 @@ function round(value: number, decimals = 8): number {
   const factor = 10 ** decimals
   return Math.round((value + Number.EPSILON) * factor) / factor
 }
+
+/** Share of the take-profit PositionCost multiple added to neutral PF 1. Factor 2 = 20%. */
+export const BASE_TP_PF_FACTOR_MIN = 1
+export const BASE_TP_PF_FACTOR_MAX = 10
+export const BASE_TP_PF_FACTOR_STEP = 0.5
+export const BASE_TP_PF_FACTOR_DEFAULT = 2
+/** Premium above 1 added at each later stage. Factor 1 = 10%, so 1.20 becomes 1.22. */
+export const STAGE_PF_INCREASE_FACTOR_MIN = 1
+export const STAGE_PF_INCREASE_FACTOR_MAX = 10
+export const STAGE_PF_INCREASE_FACTOR_STEP = 0.5
+export const STAGE_PF_INCREASE_FACTOR_DEFAULT = 1
+
+function snapFactor(value: unknown, min: number, max: number, step: number, fallback: number): number {
+  const parsed = Number(value)
+  const raw = Number.isFinite(parsed) ? parsed : fallback
+  const clamped = Math.max(min, Math.min(max, raw))
+  const steps = Math.round((clamped - min) / step + 1e-9)
+  return round(Math.min(max, min + steps * step), 2)
+}
+
+export function normalizeBaseTpPfFactor(value: unknown): number {
+  return snapFactor(value, BASE_TP_PF_FACTOR_MIN, BASE_TP_PF_FACTOR_MAX, BASE_TP_PF_FACTOR_STEP, BASE_TP_PF_FACTOR_DEFAULT)
+}
+
+export function normalizeStagePfIncreaseFactor(value: unknown): number {
+  return snapFactor(
+    value,
+    STAGE_PF_INCREASE_FACTOR_MIN,
+    STAGE_PF_INCREASE_FACTOR_MAX,
+    STAGE_PF_INCREASE_FACTOR_STEP,
+    STAGE_PF_INCREASE_FACTOR_DEFAULT,
+  )
+}
+
+function takeProfitMultiple(value: unknown): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO
+}
+
+/** Neutral 1 plus `factor/10` of the take-profit multiple. Factor 2 and TP 5 → 2.00. */
+export function baseMinPfFromTakeProfit(takeProfit: unknown, baseFactor: unknown = BASE_TP_PF_FACTOR_DEFAULT): number {
+  const raw = 1 + (normalizeBaseTpPfFactor(baseFactor) / 10) * takeProfitMultiple(takeProfit)
+  return Math.min(MAIN_TRADE_PF_RATIO_MAX, Math.max(1, round(raw, 4)))
+}
+
+/** Scale the premium above 1. Stops at the reachable ceiling instead of going past it. */
+export function nextStageMinPf(previous: unknown, increaseFactor: unknown = STAGE_PF_INCREASE_FACTOR_DEFAULT): number {
+  const current = Math.min(MAIN_TRADE_PF_RATIO_MAX, Math.max(1, finite(previous, 1)))
+  const premium = Math.max(0, current - 1)
+  const raw = 1 + premium * (1 + normalizeStagePfIncreaseFactor(increaseFactor) / 10)
+  const capped = Math.min(MAIN_TRADE_PF_RATIO_MAX, round(raw, 4))
+  return capped > current ? capped : current
+}
+
+export function stageThresholdsFromTakeProfit(
+  takeProfit: unknown = DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO,
+  baseFactor: unknown = BASE_TP_PF_FACTOR_DEFAULT,
+  increaseFactor: unknown = STAGE_PF_INCREASE_FACTOR_DEFAULT,
+): Record<MainTradeStage, number> {
+  const base = baseMinPfFromTakeProfit(takeProfit, baseFactor)
+  const main = nextStageMinPf(base, increaseFactor)
+  const real = nextStageMinPf(main, increaseFactor)
+  const live = nextStageMinPf(real, increaseFactor)
+  return { base, main, real, live }
+}
+
+/** Default stage gates: TP multiple 5, 20% of it at Base, then +10% of the premium at each later stage. */
+export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = stageThresholdsFromTakeProfit()
 
 /**
  * Clamp and snap a selectable stage threshold onto the exact

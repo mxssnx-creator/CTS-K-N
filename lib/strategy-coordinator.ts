@@ -136,6 +136,9 @@ import { getActiveProtectionFloors, setActiveProtectionFloors, protectionFloorsF
 import {
   MAIN_TRADE_PF_RATIO_BASE,
   MAIN_TRADE_PF_RATIO_MAX,
+  stageThresholdsFromTakeProfit,
+  normalizeBaseTpPfFactor,
+  normalizeStagePfIncreaseFactor,
   MAIN_TRADE_STAGE_PF_DEFAULTS,
   PREVIOUS_POSITION_MIN_PF_RATIO,
   mainTradePfRatioToGrossMovePct,
@@ -752,6 +755,8 @@ export interface StrategyEvaluation {
   failedEvaluation: number  // number of Sets that failed
   avgProfitFactor: number
   avgDrawdownTime: number
+  /** Minimum PF this stage evaluated against. Passed rows are at or above it. */
+  stageMinProfitFactor?: number
   /** Logical pipeline evaluation count, with Pos-Count fan-out collapsed per Base lineage. */
   logicalEvaluated?: number
   /** Logical rows that passed this stage's own filter, before physical fan-out. */
@@ -788,6 +793,8 @@ export interface StrategySet {
   indicationType: string
   direction: "long" | "short"
   avgProfitFactor: number
+  /** Gate this row cleared. Absent on a row that has not been stage-judged. */
+  stageMinProfitFactor?: number
   avgConfidence: number
   avgDrawdownTime: number
   /** DDR of the evaluated window (lib/drawdown-ratio.ts). */
@@ -3386,9 +3393,13 @@ export class StrategyCoordinator {
       }
       const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
+        const setTakeProfit = Number((source as { takeprofit_factor?: unknown }).takeprofit_factor)
+        const stageMin = setTakeProfit > 0
+          ? stageThresholdsFromTakeProfit(setTakeProfit, this._pfBaseFactor, this._pfIncreaseFactor)[stage]
+          : metrics.minProfitFactor
         const selection = selectStageLastNWindow(historyKeys, tapes, policy, {
           ...metrics,
-          minProfitFactor: Math.max(metrics.minProfitFactor, Number(source.blockMinimumProfitFactor) || 0),
+          minProfitFactor: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0),
         })
         if (!selection) continue
         const { stats, historySetKey } = selection
@@ -3398,6 +3409,7 @@ export class StrategyCoordinator {
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
           prevPos: stats,
           avgProfitFactor: stats.positionCostRatio,
+          stageMinProfitFactor: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0),
           avgDrawdownTime: stats.avgDDT,
           avgDrawdownRatio: stats.drawdownRatio,
           rowEntryQualified: true,
@@ -3945,6 +3957,9 @@ export class StrategyCoordinator {
   private PF_MAIN_MIN = MAIN_TRADE_STAGE_PF_DEFAULTS.main
   private PF_REAL_MIN = MAIN_TRADE_STAGE_PF_DEFAULTS.real
   private PF_LIVE_MIN = MAIN_TRADE_STAGE_PF_DEFAULTS.live
+  private _pfTakeProfit = 0
+  private _pfBaseFactor = 2
+  private _pfIncreaseFactor = 1
 
   // ���─ PF threshold settings cache (per-cycle) ─────────────────────
   // `loadAppPFThresholds()` hits Redis to pull the operator's slider
@@ -4070,16 +4085,28 @@ export class StrategyCoordinator {
       // so no stage is a dead gate and none silently re-qualifies the same PF
       // looser than an earlier stage already did. Lifted or clamped values are
       // logged so the operator's settings are never rewritten silently.
+      // Stage minimums are 1 plus a share of the take-profit multiple, then a
+      // higher premium at each later stage. A saved absolute slider that sits
+      // below that result is lifted, so a post stage never shows a lower gate
+      // than the one the evaluation used.
+      const fromTakeProfit = stageThresholdsFromTakeProfit(
+        (s as any).takeProfitPositionCostRatio ?? (s as any).takeprofit_factor,
+        (s as any).baseTpPfFactor ?? (s as any).base_tp_pf_factor,
+        (s as any).stagePfIncreaseFactor ?? (s as any).stage_pf_increase_factor,
+      )
+      this._pfTakeProfit = Number((s as any).takeProfitPositionCostRatio ?? (s as any).takeprofit_factor) || 0
+      this._pfBaseFactor = normalizeBaseTpPfFactor((s as any).baseTpPfFactor ?? (s as any).base_tp_pf_factor)
+      this._pfIncreaseFactor = normalizeStagePfIncreaseFactor((s as any).stagePfIncreaseFactor ?? (s as any).stage_pf_increase_factor)
       const coherent = resolveCoherentStageThresholds({
-        base: s.baseProfitFactor,
-        main: s.mainProfitFactor,
-        real: s.realProfitFactor,
-        live: s.liveProfitFactor,
+        base: Math.max(fromTakeProfit.base, Number(s.baseProfitFactor) || 0),
+        main: Math.max(fromTakeProfit.main, Number(s.mainProfitFactor) || 0),
+        real: Math.max(fromTakeProfit.real, Number(s.realProfitFactor) || 0),
+        live: Math.max(fromTakeProfit.live, Number(s.liveProfitFactor) || 0),
       })
-      const basePF = coherent.base
-      const mainPF = coherent.main
-      const realPF = coherent.real
-      const livePF = coherent.live
+      const basePF = fromTakeProfit.base
+      const mainPF = fromTakeProfit.main
+      const realPF = fromTakeProfit.real
+      const livePF = fromTakeProfit.live
       const thresholdSignature = JSON.stringify([coherent.lifted, coherent.clamped])
       if ((coherent.lifted.length || coherent.clamped.length)
         && this._lastThresholdSignature !== thresholdSignature) {
@@ -6885,6 +6912,7 @@ export class StrategyCoordinator {
         failedEvaluation: Math.max(0, mainBaseInputCount - mainPassedParentCount - skippedLowPos),
         avgProfitFactor: mainAvgPF,
         avgDrawdownTime: mainAvgDDT,
+        stageMinProfitFactor: this.METRICS.main.minProfitFactor,
         logicalEvaluated: mainLogicalEvaluated,
         logicalPassed:
           mainPassedParentCount +
@@ -9791,6 +9819,7 @@ export class StrategyCoordinator {
         failedEvaluation: Math.max(0, realLogicalInput - realLogicalPassed),
         avgProfitFactor: realSets.length > 0 ? realSets.reduce((s, set) => s + set.avgProfitFactor, 0) / realSets.length : 0,
         avgDrawdownTime: realSets.length > 0 ? realSets.reduce((s, set) => s + set.avgDrawdownTime, 0) / realSets.length : 0,
+        stageMinProfitFactor: this.METRICS.real.minProfitFactor,
         logicalEvaluated: realLogicalInput,
         logicalPassed: realLogicalPassed,
         rawEvaluated: realTotalEvaluated,
@@ -11685,6 +11714,7 @@ export class StrategyCoordinator {
         failedEvaluation: Math.max(0, liveEvaluated - allQualifying.length),
         avgProfitFactor: allQualifying.length > 0 ? allQualifying.reduce((s, set) => s + set.avgProfitFactor, 0) / allQualifying.length : 0,
         avgDrawdownTime: allQualifying.length > 0 ? allQualifying.reduce((s, set) => s + set.avgDrawdownTime, 0) / allQualifying.length : 0,
+        stageMinProfitFactor: this.METRICS.live.minProfitFactor,
       },
       sets: qualifying,
     }

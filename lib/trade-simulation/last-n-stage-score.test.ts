@@ -13,7 +13,7 @@ test("last signs are independent and a failed stage is not entered downstream", 
   const result = scoreLastNStageWindow({
     policies: [policy("positive"), policy("negative")],
     stages: LAST_N_STAGES,
-    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    stagePf: { base: 1.2, main: 1.22, real: 1.242, live: 1.2662 },
     positionCostPct: 0.1,
     stakeUsd: 10,
     trades: [

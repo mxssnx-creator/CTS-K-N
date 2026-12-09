@@ -1,3 +1,10 @@
+## 2026-12-09 — Stage min PF is a share of take-profit
+
+- Base eval min is neutral 1 plus a share of the take-profit PositionCost multiple. The share is a setting from 1 to 10 in steps of 0.5; the default 2 is 20%. At the default multiple of 5 that is 2.00.
+- Each later stage raises the premium above 1 by another setting, same range, default 1 (10%). 1.20 becomes 1.22. Defaults are Base 2.00, Main 2.10, Real 2.21, Live 2.30.
+- A Set that carries its own take-profit multiple is judged against that multiple, not the default. Auto PF is still calibrated per Set and then held until the configured number of new closes.
+- A passed Main, Real or Live row stores the minimum it was judged against. The settings page shows those evaluation minimums.
+
 ## 2026-12-09 — Base negative Shorts, rising stage PF, no lane cap
 
 - Base Long stays 10–60 step 10. Base Short also runs 4, 8 and 12 on negative results, beside the positive Shorts already on main. That is 360 Base lanes per Set.
