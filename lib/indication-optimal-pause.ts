@@ -20,6 +20,8 @@ export const OPTIMAL_PAUSE_LOSS_DISTANCE_DEFAULT = 0.4
 export const OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT = 24
 export const OPTIMAL_PAUSE_TIME_CHOICES_DEFAULT = [15, 30, 60, 120, 300] as const
 export const OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT = [0.05, 0.1, 0.2, 0.4, 0.8] as const
+/** How hard local noise must be cleared. 1.5 means a noisier tape than the base model. */
+export const OPTIMAL_PAUSE_INTERFERENCE_DEFAULT = 1.5
 
 const MAX_LANES = 100_000
 const MAX_SAMPLES = 64
@@ -34,6 +36,8 @@ export interface OptimalPauseSettings {
   recalcSamples: number
   timeChoices: number[]
   distanceChoices: number[]
+  /** Raises the volatility multiple. Higher interference demands a cleaner move. */
+  interference: number
 }
 
 export interface PauseChoice {
@@ -110,6 +114,7 @@ export function normalizeOptimalPauseSettings(raw: Record<string, unknown> | nul
     recalcSamples: clamp(Math.floor(finite(source.optimalPauseRecalcSamples, OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT)), 4, 500),
     timeChoices: numberList(source.optimalPauseTimeChoices, OPTIMAL_PAUSE_TIME_CHOICES_DEFAULT),
     distanceChoices: numberList(source.optimalPauseDistanceChoices, OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT),
+    interference: clamp(finite(source.optimalPauseInterference, OPTIMAL_PAUSE_INTERFERENCE_DEFAULT), 0.5, 5),
   }
 }
 
@@ -117,6 +122,49 @@ export function defaultPauseChoice(settings: OptimalPauseSettings, outcome: "win
   return outcome === "win"
     ? { seconds: settings.winSeconds, distancePct: settings.winDistancePct }
     : { seconds: settings.lossSeconds, distancePct: settings.lossDistancePct }
+}
+
+/**
+ * Distance the same lane must travel before it may validate again.
+ *
+ * With no volatility and no take-profit this is the configured percent.
+ * Otherwise the move is a multiple of that symbol's volatility, raised by
+ * the interference factor, and capped under this config's own take-profit
+ * so a small target can still be traded. A loss asks for a larger multiple
+ * than a win. The other direction is not an input.
+ */
+export function resolvePauseDistance(input: {
+  baseDistancePct: number
+  volatilityPct?: number
+  takeProfitPct?: number
+  interference?: number
+  outcome: "win" | "loss" | "open"
+}): number {
+  const base = clamp(finite(input.baseDistancePct, OPTIMAL_PAUSE_WIN_DISTANCE_DEFAULT), 0.005, 20)
+  const volatility = finite(input.volatilityPct, 0)
+  const takeProfit = finite(input.takeProfitPct, 0)
+  if (!(volatility > 0) && !(takeProfit > 0)) return base
+  const interference = clamp(finite(input.interference, OPTIMAL_PAUSE_INTERFERENCE_DEFAULT), 0.5, 5)
+  const loss = input.outcome === "loss"
+  const fromVolatility = volatility > 0 ? volatility * (loss ? 1.5 : 0.75) * interference : base
+  const cap = takeProfit > 0 ? takeProfit * (loss ? 0.9 : 0.6) : 20
+  const floor = volatility > 0 ? volatility * 0.5 * interference : 0
+  const blended = Math.min(base, fromVolatility)
+  return clamp(Math.min(cap, Math.max(floor, blended)), 0.005, 20)
+}
+
+/** A small take-profit must not sit behind a 30s or 120s timer. */
+export function resolvePauseSeconds(input: {
+  baseSeconds: number
+  takeProfitPct?: number
+  outcome: "win" | "loss" | "open"
+}): number {
+  const base = clamp(finite(input.baseSeconds, OPTIMAL_PAUSE_WIN_SECONDS_DEFAULT), 1, 3600)
+  const takeProfit = finite(input.takeProfitPct, 0)
+  if (!(takeProfit > 0) || takeProfit >= 0.5) return base
+  const scale = clamp(takeProfit / 0.5, 0.05, 1)
+  const floor = input.outcome === "loss" ? 2 : 1
+  return clamp(Math.max(floor, Math.round(base * scale)), floor, 3600)
 }
 
 /** Score every time × distance pair on the rows that followed one outcome. */
@@ -177,6 +225,8 @@ export function indicationPauseDecision(input: {
   now: number
   price: number
   settings: OptimalPauseSettings
+  volatilityPct?: number
+  takeProfitPct?: number
 }): PauseDecision {
   const state = lanes.get(input.lane)
   if (!input.settings.enabled) {
@@ -187,14 +237,26 @@ export function indicationPauseDecision(input: {
   }
   const outcome = state.lastResolved ?? "open"
   const choice = outcome === "loss" ? state.loss : state.win
+  const needDistancePct = resolvePauseDistance({
+    baseDistancePct: choice.distancePct,
+    volatilityPct: input.volatilityPct,
+    takeProfitPct: input.takeProfitPct,
+    interference: input.settings.interference,
+    outcome,
+  })
+  const needSeconds = resolvePauseSeconds({
+    baseSeconds: choice.seconds,
+    takeProfitPct: input.takeProfitPct,
+    outcome,
+  })
   // An unresolved validation uses the shorter win gate so a still-open idea is
   // not frozen for the loss pause, and it never touches the other direction.
   const waitMs = Math.max(0, input.now - state.at)
   const distancePct = state.price > 0 && input.price > 0
     ? Math.abs(input.price - state.price) / state.price * 100
-    : choice.distancePct
-  const timeReady = waitMs + 1e-9 >= choice.seconds * 1000
-  const distanceReady = distancePct + 1e-9 >= choice.distancePct
+    : needDistancePct
+  const timeReady = waitMs + 1e-9 >= needSeconds * 1000
+  const distanceReady = distancePct + 1e-9 >= needDistancePct
   const allow = timeReady && distanceReady
   return {
     allow,
@@ -202,8 +264,8 @@ export function indicationPauseDecision(input: {
     outcome,
     waitMs,
     distancePct,
-    needSeconds: choice.seconds,
-    needDistancePct: choice.distancePct,
+    needSeconds,
+    needDistancePct,
   }
 }
 

@@ -1,3 +1,9 @@
+## 2026-12-09 — Volatility-adjusted pause for small targets
+
+- The re-validation distance is no longer only a fixed percent. When a lane knows its volatility and its take-profit, the required move is a multiple of that symbol's volatility, raised by the interference setting (default 1.5), and capped under that config's own take-profit. A 0.08% target asks for about 0.022% after a win and 0.045% after a loss, not the fixed 0.10% / 0.40%.
+- A take-profit under 0.50% also shortens the timer, so a small target is not stuck behind 30s or 120s.
+- The gate is still one lane: symbol, indication type, config and direction. A controlled replay of 384 such lanes kept a positive sum after cost and blocked the noisy re-entries. That replay is not a live market result.
+
 ## 2026-12-09 — Optimal pause per indication lane
 
 - A re-validation of the same indication, type, config and direction waits until both its time and its minimum price move have cleared. Long and short do not share that wait.

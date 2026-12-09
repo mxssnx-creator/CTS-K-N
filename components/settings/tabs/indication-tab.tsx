@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SignalIndicationSettings } from "@/components/settings/signal-indication-settings"
 import {
   OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT,
+  OPTIMAL_PAUSE_INTERFERENCE_DEFAULT,
   OPTIMAL_PAUSE_LOSS_DISTANCE_DEFAULT,
   OPTIMAL_PAUSE_LOSS_SECONDS_DEFAULT,
   OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT,
@@ -124,6 +125,13 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
             <div className="space-y-1">
               <Label className="text-xs">Distance choices (%)</Label>
               <Input value={numericListValue(settings.optimalPauseDistanceChoices, [...OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT])} onChange={(event) => handleSettingChange("optimalPauseDistanceChoices", event.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Interference (0.5–5, step 0.1)</Label>
+              <Slider min={0.5} max={5} step={0.1} value={[settings.optimalPauseInterference ?? OPTIMAL_PAUSE_INTERFERENCE_DEFAULT]} onValueChange={([value]) => handleSettingChange("optimalPauseInterference", value)} />
+              <p className="text-xs text-muted-foreground">
+                {(settings.optimalPauseInterference ?? OPTIMAL_PAUSE_INTERFERENCE_DEFAULT).toFixed(1)}× local volatility. Higher asks for a cleaner move. A small take-profit still caps the distance under that target.
+              </p>
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Samples before a lane retunes</Label>

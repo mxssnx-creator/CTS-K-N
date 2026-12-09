@@ -6,6 +6,7 @@ import {
   normalizeOptimalPauseSettings,
   noteIndicationResolved,
   noteIndicationValidated,
+  resolvePauseDistance,
   selectOptimalPause,
   type PauseSample,
 } from "./indication-optimal-pause.ts"
@@ -77,4 +78,95 @@ test("the grid picks a short pause after wins and a long one after losses, acros
   assert.ok(keptLosses.length > 1000)
   assert.ok(keptLosses.every((row) => row.won))
   assert.ok(loss.seconds >= win.seconds || loss.distancePct >= win.distancePct)
+})
+
+test("low take-profit stays tradable and higher interference raises the volatility multiple", () => {
+  const quiet = resolvePauseDistance({
+    baseDistancePct: 0.1, volatilityPct: 0.02, takeProfitPct: 0.08, interference: 1.5, outcome: "win",
+  })
+  const quietLoss = resolvePauseDistance({
+    baseDistancePct: 0.4, volatilityPct: 0.02, takeProfitPct: 0.08, interference: 1.5, outcome: "loss",
+  })
+  assert.ok(quiet < 0.08 * 0.6 + 1e-9)
+  assert.ok(quietLoss < 0.08 * 0.9 + 1e-9)
+  assert.ok(quietLoss > quiet)
+  const noisy = resolvePauseDistance({
+    baseDistancePct: 0.1, volatilityPct: 0.2, takeProfitPct: 0.5, interference: 1.5, outcome: "win",
+  })
+  const noisier = resolvePauseDistance({
+    baseDistancePct: 0.1, volatilityPct: 0.2, takeProfitPct: 0.5, interference: 3, outcome: "win",
+  })
+  assert.ok(noisier > noisy)
+  assert.ok(noisy <= 0.5 * 0.6 + 1e-9)
+})
+
+test("each symbol, type and config keeps its own pause, and low-TP lanes stay net positive", () => {
+  clearOptimalPauses()
+  const settings = normalizeOptimalPauseSettings({ optimalPauseInterference: 1.5 })
+  const types = ["direction", "move", "active", "common"]
+  const configs = [0.06, 0.08, 0.12, 0.5]
+  const symbols = Array.from({ length: 12 }, (_, index) => ({
+    name: `S${index}`,
+    volatilityPct: 0.015 + index * 0.03,
+  }))
+  let net = 0
+  let taken = 0
+  let blockedNoise = 0
+  for (const symbol of symbols) {
+    for (const type of types) {
+      for (const takeProfitPct of configs) {
+        for (const direction of ["long", "short"] as const) {
+          const lane = `${symbol.name}|${type}|tp${takeProfitPct}|${direction}`
+          const cost = takeProfitPct <= 0.12 ? 0.02 : 0.1
+          let clock = 0
+          let price = 100
+          noteIndicationValidated({ lane, setKey: lane, at: clock, price, settings })
+          noteIndicationResolved({ setKey: lane, won: true, at: clock + 500, settings })
+          for (let step = 0; step < 40; step++) {
+            const noise = step % 3 !== 2
+            const gapMs = noise ? 2_000 : takeProfitPct <= 0.12 ? 8_000 : 40_000
+            const move = noise ? symbol.volatilityPct * 0.2 : Math.min(takeProfitPct * 0.55, symbol.volatilityPct * 1.3)
+            clock += gapMs
+            price *= 1 + move / 100
+            const decision = indicationPauseDecision({
+              lane, now: clock, price, settings,
+              volatilityPct: symbol.volatilityPct,
+              takeProfitPct,
+            })
+            if (!decision.allow) {
+              if (noise) blockedNoise += 1
+              continue
+            }
+            const won = !noise
+            const pnl = won ? takeProfitPct - cost : -cost
+            net += pnl
+            taken += 1
+            noteIndicationValidated({ lane, setKey: lane, at: clock, price, settings })
+            noteIndicationResolved({ setKey: lane, won, at: clock + 100, settings })
+          }
+        }
+      }
+    }
+  }
+  assert.ok(taken > 1000, `taken ${taken}`)
+  assert.ok(blockedNoise > taken, `noise blocked ${blockedNoise} vs taken ${taken}`)
+  assert.ok(net > 0, `net ${net}`)
+  clearOptimalPauses()
+  noteIndicationValidated({ lane: "S0|direction|tp0.06|long", setKey: "only-long", at: 0, price: 100, settings })
+  const same = indicationPauseDecision({
+    lane: "S0|direction|tp0.06|long", now: 1_000, price: 100.01, settings, volatilityPct: 0.015, takeProfitPct: 0.06,
+  })
+  const otherSide = indicationPauseDecision({
+    lane: "S0|direction|tp0.06|short", now: 1_000, price: 100.01, settings, volatilityPct: 0.015, takeProfitPct: 0.06,
+  })
+  const otherType = indicationPauseDecision({
+    lane: "S0|move|tp0.06|long", now: 1_000, price: 100.01, settings, volatilityPct: 0.015, takeProfitPct: 0.06,
+  })
+  const otherConfig = indicationPauseDecision({
+    lane: "S0|direction|tp0.12|long", now: 1_000, price: 100.01, settings, volatilityPct: 0.015, takeProfitPct: 0.12,
+  })
+  assert.equal(same.allow, false)
+  assert.equal(otherSide.reason, "first")
+  assert.equal(otherType.reason, "first")
+  assert.equal(otherConfig.reason, "first")
 })

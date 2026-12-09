@@ -2253,16 +2253,35 @@ export class IndicationSetsProcessor {
     })
   }
 
+  private pauseMarket(candidate: IndicationCandidate): { volatilityPct: number; takeProfitPct: number } {
+    const metadata = candidate.indication?.metadata ?? {}
+    const config = candidate.config ?? {}
+    const volatility = Number(metadata.volatilityPct ?? metadata.volatility ?? config.volatilityPct)
+    const explicitTakeProfit = Number(
+      metadata.takeProfitPct ?? config.takeProfitPct ?? config.takeprofitPct ?? config.protectionTakeProfitPercent,
+    )
+    const factor = Number(config.takeprofit_factor ?? config.takeProfitFactor)
+    const cost = Number(config.positionCostPct ?? this.trendPositionCostPct)
+    const fromFactor = factor > 0 && cost > 0 ? factor * cost : 0
+    return {
+      volatilityPct: Number.isFinite(volatility) && volatility > 0 ? volatility : 0,
+      takeProfitPct: explicitTakeProfit > 0 ? explicitTakeProfit : fromFactor > 0 ? fromFactor : 0,
+    }
+  }
+
   /** Same-direction re-validation waits for its own time and price move. The other direction is a different lane. */
   private optimalPauseAllows(symbol: string, candidate: IndicationCandidate): boolean {
     if (!this.optimalPause.enabled) return true
     const lane = this.pauseLane(symbol, candidate)
     if (!lane) return true
+    const market = this.pauseMarket(candidate)
     return indicationPauseDecision({
       lane,
       now: Date.now(),
       price: this.indicationPrice(candidate.indication),
       settings: this.optimalPause,
+      volatilityPct: market.volatilityPct,
+      takeProfitPct: market.takeProfitPct,
     }).allow
   }
 
