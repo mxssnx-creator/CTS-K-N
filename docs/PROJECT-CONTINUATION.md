@@ -1,3 +1,7 @@
+## 2026-12-09 — Exec lane lineage
+
+A lane that requires short-window wins ends its key in `:w2`. The ancestor matcher required the old ending, so that Set was not recognized as a parent and the next stage dropped it. The matcher now accepts the win suffix. A win-rule lane and the same lengths without the rule stay different keys, and both remain on their own ancestor path.
+
 ## 2026-12-09 — Stage floors keep rising, lanes stay distinct
 
 - The take-profit formula is no longer cut off at the old 2.30 slider cap, which had pinned Live to 2.30 and, for a larger take-profit, pinned every later stage to the same number. Default floors are Base 2.00, Main 2.10, Real 2.21, Live 2.331. A take-profit of 8 continues 2.60, 2.76, 2.936, 3.1296. The manual slider still cannot be saved above 2.30.

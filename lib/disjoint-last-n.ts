@@ -436,7 +436,7 @@ export function stageLastNAncestors(setKey: string): string[] {
   let prefix = root
   for (const segment of segments) {
     prefix += `#${segment}`
-    if (/^lastn-(base|main|real|live):l\d+:s\d+[pn]:m\d+[pn]:a\d+$/.test(segment)) ancestors.push(prefix)
+    if (/^lastn-(base|main|real|live):l\d+:s\d+[pn]:m\d+[pn]:a\d+(?::w\d+)?$/.test(segment)) ancestors.push(prefix)
   }
   return ancestors
 }

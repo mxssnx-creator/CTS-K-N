@@ -198,6 +198,12 @@ test("a settled signed child updates only its own ancestor path exactly once", a
   const live = stageLastNLaneKey(`${real}#row_live`, "live", positive)
   const sibling = stageLastNLaneKey(`${real}#row_live`, "live", shortNegative)
   expect(stageLastNAncestors(live)).toEqual([base, main, real, live])
+  const withWins = { ...positive, shortMinWins: 2 as const }
+  const winBase = stageLastNLaneKey(root, "base", withWins)
+  const winMain = stageLastNLaneKey(winBase, "main", withWins)
+  expect(winBase.endsWith(":w2")).toBe(true)
+  expect(stageLastNAncestors(winMain)).toEqual([winBase, winMain])
+  expect(stageLastNBaseLong(winBase)).toBe(withWins.long)
   await Promise.all([1, 2].map(() => recordStrategySetCloseOutcome(id, "fill-1", [live], outcome(0.5))))
   expect((await getStrategySetLedgerBatch(id, [root, base, main, real, live, sibling])).closed).toEqual({
     [base]: 1, [main]: 1, [real]: 1, [live]: 1,
