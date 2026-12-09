@@ -91,6 +91,7 @@ import {
   signalVolumeDefault,
   type FamilyToggleSettings,
 } from "@/lib/indication-families"
+import { bandForLookback, effectiveProfile } from "@/lib/range-indication-grids"
 import { indicationValidatedCooldownKey } from "@/lib/indication-lane-identity"
 import {
   DEFAULT_MAIN_INDICATION_PROFILE,
@@ -3296,8 +3297,9 @@ export class IndicationSetsProcessor {
     const volumes = (Array.isArray(marketData?.candles) ? marketData.candles : [])
       .map((candle: any) => Number(candle?.volume ?? candle?.v))
       .filter((value: number) => value > 0)
-    const current = volumes.length > 0 ? volumes[volumes.length - 1] : 0
-    const baseline = volumes.length > 0 ? volumes.reduce((sum: number, value: number) => sum + value, 0) / volumes.length : 0
+    const recentVolumes = volumes.slice(-60)
+    const current = recentVolumes.length > 0 ? recentVolumes[recentVolumes.length - 1] : 0
+    const baseline = recentVolumes.length > 0 ? recentVolumes.reduce((sum: number, value: number) => sum + value, 0) / recentVolumes.length : 0
     const candidates: IndicationCandidate[] = []
     let long = 0
     let short = 0
@@ -3308,6 +3310,8 @@ export class IndicationSetsProcessor {
         baseline,
         signalVolumeDefault(signal),
       )
+      const strategyRange = bandForLookback(signal.range)
+      const profile = strategyRange === "main" ? undefined : effectiveProfile(strategyRange)
       if (signal.direction === "long") long += 1
       else short += 1
       candidates.push({
@@ -3317,15 +3321,26 @@ export class IndicationSetsProcessor {
           signalScore: 1,
           confidence: 0.5,
           direction: signal.direction,
+          strategyRange,
           metadata: {
             direction: signal.direction,
             name: signal.name,
             family: signal.family,
+            strategyRange,
             orderVolumeRatio,
+            blockCount: profile?.blockCount,
+            blockVolumeRatio: profile?.blockVolumeRatio,
             ...signal.config,
           },
         },
-        config: { ...signal.config, family: signal.family, orderVolumeRatio },
+        config: {
+          ...signal.config,
+          family: signal.family,
+          strategyRange,
+          orderVolumeRatio,
+          blockCount: profile?.blockCount,
+          blockVolumeRatio: profile?.blockVolumeRatio,
+        },
       })
     }
     const pending = candidates.length > 0

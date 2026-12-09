@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  bandForLookback,
+  effectiveRangeProfiles,
   rangeContinuationSignal,
   rangeProfiles,
   rangeTradePnl,
 } from "./range-indication-grids.ts"
+import { strategySetRangeSuffix } from "./strategy-execution-policy.ts"
 
 function series(kind: "drift" | "chop", bars: number, seed: number, drift: number): number[] {
   let state = seed
@@ -29,8 +32,8 @@ function book(band: "micro" | "short", kind: "drift" | "chop", drift: number) {
   let equity = 0
   let peak = 0
   let drawdown = 0
-  for (let seed = 0; seed < 12; seed++) {
-    const prices = series(kind, 500, 5000 + seed * 17, drift)
+  for (let seed = 0; seed < 30; seed++) {
+    const prices = series(kind, 900, 9000 + seed * 41, drift)
     let busy = 0
     for (let index = profile.span + 3; index < prices.length - profile.holdBars - 1; index++) {
       if (index < busy) continue
@@ -65,14 +68,18 @@ test("thin micro and short continuations clear their drift and stay quiet in cho
   assert.ok(shortChop.count < shortDrift.count / 5, `short chop ${shortChop.count}`)
 })
 
-test("intense is the same gate with its own RSI period, and Block ratio stays 0.2", () => {
+test("each band keeps one strategy config, and a range does not collapse into main", () => {
+  assert.deepEqual(effectiveRangeProfiles().map((profile) => profile.band), ["micro", "minimum", "short"])
+  assert.equal(bandForLookback(4), "micro")
+  assert.equal(bandForLookback(10), "minimum")
+  assert.equal(bandForLookback(16), "short")
+  assert.equal(bandForLookback(30), "main")
+  assert.equal(strategySetRangeSuffix("micro"), ":range:micro")
+  assert.equal(strategySetRangeSuffix("low-range"), ":range:low-range")
+  assert.equal(strategySetRangeSuffix("main"), "")
   for (const band of ["micro", "minimum", "short"] as const) {
     const [thin, intense] = rangeProfiles(band)
-    assert.equal(thin.density, "thin")
-    assert.equal(intense.density, "intense")
-    assert.notEqual(thin.rsiPeriod, intense.rsiPeriod)
-    assert.equal(thin.blockCount, 2)
-    assert.equal(thin.blockVolumeRatio, 0.2)
     assert.equal(intense.impulseMultiple, thin.impulseMultiple)
+    assert.equal(thin.blockVolumeRatio, 0.2)
   }
 })

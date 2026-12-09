@@ -1,3 +1,7 @@
+## 2026-12-10 — One strategy config per range
+
+A 30-symbol, 900-bar book kept thin Micro, Minimum and Short (drift profit factor above 2, chop trades under a fifth, drawdown under 3). Intense used the same gate and the same trades, so it is no longer a second processed config. Each family config is stamped with its range (lookback 6 and under is micro, 12 and under minimum, 20 and under short). The strategy Set key now keeps that range, including the existing low-range suffix, instead of folding it into main. The prior-bar family check no longer copies the whole close series. Volume baseline for a family order is the last 60 bars.
+
 ## 2026-12-10 — Micro and Short range settings
 
 Stable-13's 14-day short-range scan had no configuration positive after costs. The walk-forward that finished positive used Block count 2 at volume ratio 0.2, a small target and a wide stop (net PF about 1.07, drawdown about 2.5%). Extreme RSI fades are not that result. Thin and intense profiles for Micro, Minimum and Short keep a three-close continuation only when the span clears several round trips, veto when RSI is on the wrong side of 50, and add the 0.2 Block ratio only on the clearer span. On the synthetic books, thin Micro and Short clear their drift with drawdown under 3 and chop trades stay under a fifth of the drift count. RSI reversion and the RSI turn now step through the shorter periods and the level-5 grid. Last-N is labeled as stage progress for every Set, not a strategy type. Pause is no longer listed as one.

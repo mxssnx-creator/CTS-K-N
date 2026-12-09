@@ -39,6 +39,11 @@ export function strategyProcessingRange(row: any): string {
   return "main"
 }
 
+/** Keeps a non-main range from collapsing into the same Set as main. Main stays unsuffixed. */
+export function strategySetRangeSuffix(strategyRange: string): string {
+  return strategyRange && strategyRange !== "main" ? `:range:${strategyRange}` : ""
+}
+
 export function strategyExecutionPolicyFor(row: any, policy: StrategyExecutionPolicy): StrategyExecutionPolicy {
   const own = policy.processingByRange?.[strategyProcessingRange(row)]
   // Signal has an independent engine master; its explicit range controls still apply.

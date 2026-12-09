@@ -38,6 +38,24 @@ export const RANGE_INDICATION_PROFILES: readonly RangeIndicationProfile[] = [
   { band: "short", density: "intense", rsiPeriod: 5, rsiLevel: 10, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 0.5, stopLossPct: 1.2, holdBars: 30, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
 ]
 
+/** One strategy config per band. The 30-symbol book showed intense taking the same trades as thin. */
+export function effectiveRangeProfiles(): RangeIndicationProfile[] {
+  return RANGE_INDICATION_PROFILES.filter((profile) => profile.density === "thin")
+}
+
+export function effectiveProfile(band: RangeBand): RangeIndicationProfile | undefined {
+  return effectiveRangeProfiles().find((profile) => profile.band === band)
+}
+
+/** Lookback of a detailed config, coordinated onto the range where that distance belongs. */
+export function bandForLookback(range: number): RangeBand | "main" {
+  if (!(range > 0)) return "main"
+  if (range <= 6) return "micro"
+  if (range <= 12) return "minimum"
+  if (range <= 20) return "short"
+  return "main"
+}
+
 export function rangeProfiles(band: RangeBand, density?: RangeDensity): RangeIndicationProfile[] {
   return RANGE_INDICATION_PROFILES.filter((profile) => profile.band === band && (density === undefined || profile.density === density))
 }

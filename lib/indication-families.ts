@@ -98,9 +98,9 @@ export function familyOrderScale(
   return Math.min(5, Math.max(0.05, base * equalizingVolumeRatio(currentVolume, baselineVolume)))
 }
 
-function slice(closes: readonly number[], length: number): number[] | null {
-  if (closes.length < length || length < 3) return null
-  const window = closes.slice(closes.length - length)
+function slice(closes: readonly number[], length: number, end = closes.length): number[] | null {
+  if (end < length || length < 3 || end > closes.length) return null
+  const window = closes.slice(end - length, end)
   if (window.some((price) => !(price > 0))) return null
   return window
 }
@@ -139,8 +139,8 @@ function lastPartAgrees(window: readonly number[], direction: "long" | "short", 
   return direction === "long" ? move >= 0 : move <= 0
 }
 
-function fibonacci(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
-  const window = slice(closes, lookback)
+function fibonacci(closes: readonly number[], lookback: number, costPct: number, end = closes.length): FamilySignal[] {
+  const window = slice(closes, lookback, end)
   if (!window) return []
   let high = -Infinity
   let low = Infinity
@@ -174,14 +174,14 @@ function fibonacci(closes: readonly number[], lookback: number, costPct: number)
   return out
 }
 
-function forecast(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
-  const window = slice(closes, lookback)
+function forecast(closes: readonly number[], lookback: number, costPct: number, end = closes.length): FamilySignal[] {
+  const window = slice(closes, lookback, end)
   if (!window) return []
   const price = window[window.length - 1]
   const previous = window[window.length - 2]
   const lastMovePct = (price - previous) / previous * 100
   if (lookback <= 8) {
-    const regime = slice(closes, Math.max(lookback, 16)) ?? window
+    const regime = slice(closes, Math.max(lookback, 16), end) ?? window
     const noise = meanAbsBarPct(regime)
     if (Math.abs(lastMovePct) < Math.max(costPct * 4, noise * 2.5)) return []
     if (!reversalHeavy(regime)) return []
@@ -211,8 +211,8 @@ function forecast(closes: readonly number[], lookback: number, costPct: number):
   }]
 }
 
-function geometric(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
-  const window = slice(closes, lookback)
+function geometric(closes: readonly number[], lookback: number, costPct: number, end = closes.length): FamilySignal[] {
+  const window = slice(closes, lookback, end)
   if (!window) return []
   const mid = Math.floor(window.length / 2)
   const left = window.slice(0, mid)
@@ -241,8 +241,8 @@ function geometric(closes: readonly number[], lookback: number, costPct: number)
   }]
 }
 
-function microImpulse(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
-  const window = slice(closes, lookback)
+function microImpulse(closes: readonly number[], lookback: number, costPct: number, end = closes.length): FamilySignal[] {
+  const window = slice(closes, lookback, end)
   if (!window) return []
   const older = window[window.length - 3]
   const middle = window[window.length - 2]
@@ -263,8 +263,8 @@ function microImpulse(closes: readonly number[], lookback: number, costPct: numb
   }]
 }
 
-function patterns(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
-  const window = slice(closes, lookback)
+function patterns(closes: readonly number[], lookback: number, costPct: number, end = closes.length): FamilySignal[] {
+  const window = slice(closes, lookback, end)
   if (!window) return []
   const mid = Math.floor(window.length / 2)
   const left = window.slice(0, mid)
@@ -301,8 +301,8 @@ function patterns(closes: readonly number[], lookback: number, costPct: number):
   return out
 }
 
-function trendCombo(closes: readonly number[], lookback: number, lastPart: number, costPct: number): FamilySignal[] {
-  const window = slice(closes, lookback)
+function trendCombo(closes: readonly number[], lookback: number, lastPart: number, costPct: number, end = closes.length): FamilySignal[] {
+  const window = slice(closes, lookback, end)
   if (!window) return []
   const full = window[window.length - 1] - window[0]
   const direction = full > 0 ? "long" : "short"
@@ -330,18 +330,18 @@ const MICRO_IMPULSE_LOOKBACKS = [4, 6]
 const TREND_LOOKBACKS = [10, 20, 30]
 const TREND_LAST_PARTS = [0.2, 0.33, 0.5]
 
-function collectFamilies(closes: readonly number[], settings: FamilyToggleSettings): FamilySignal[] {
+function collectFamilies(closes: readonly number[], settings: FamilyToggleSettings, end = closes.length): FamilySignal[] {
   const out: FamilySignal[] = []
-  if (settings.fibonacci) for (const lookback of FIB_LOOKBACKS) out.push(...fibonacci(closes, lookback, settings.costPct))
-  if (settings.forecast) for (const lookback of FORECAST_LOOKBACKS) out.push(...forecast(closes, lookback, settings.costPct))
-  if (settings.geometric) for (const lookback of GEOMETRIC_LOOKBACKS) out.push(...geometric(closes, lookback, settings.costPct))
+  if (settings.fibonacci) for (const lookback of FIB_LOOKBACKS) out.push(...fibonacci(closes, lookback, settings.costPct, end))
+  if (settings.forecast) for (const lookback of FORECAST_LOOKBACKS) out.push(...forecast(closes, lookback, settings.costPct, end))
+  if (settings.geometric) for (const lookback of GEOMETRIC_LOOKBACKS) out.push(...geometric(closes, lookback, settings.costPct, end))
   if (settings.pattern) {
-    for (const lookback of PATTERN_LOOKBACKS) out.push(...patterns(closes, lookback, settings.costPct))
-    for (const lookback of MICRO_IMPULSE_LOOKBACKS) out.push(...microImpulse(closes, lookback, settings.costPct))
+    for (const lookback of PATTERN_LOOKBACKS) out.push(...patterns(closes, lookback, settings.costPct, end))
+    for (const lookback of MICRO_IMPULSE_LOOKBACKS) out.push(...microImpulse(closes, lookback, settings.costPct, end))
   }
   if (settings.trendCombo) {
     for (const lookback of TREND_LOOKBACKS) {
-      for (const lastPart of TREND_LAST_PARTS) out.push(...trendCombo(closes, lookback, lastPart, settings.costPct))
+      for (const lastPart of TREND_LAST_PARTS) out.push(...trendCombo(closes, lookback, lastPart, settings.costPct, end))
     }
   }
   return out
@@ -358,7 +358,7 @@ export function evaluateIndicationFamilies(
 ): FamilySignal[] {
   const now = collectFamilies(closes, settings)
   if (closes.length < 4) return now
-  const prior = new Set(collectFamilies(closes.slice(0, -1), settings).map(signalKey))
+  const prior = new Set(collectFamilies(closes, settings, closes.length - 1).map(signalKey))
   return now.filter((signal) => !prior.has(signalKey(signal)))
 }
 

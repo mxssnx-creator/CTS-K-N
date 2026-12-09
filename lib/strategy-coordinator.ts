@@ -200,6 +200,7 @@ import {
   isStrategyExecutionFamilyEnabled,
   resolveTrailingSwitch,
   strategyProcessingRange,
+  strategySetRangeSuffix,
   type StrategyExecutionPolicy,
 } from "@/lib/strategy-execution-policy"
 import { normalizeRelateSettings, planRelate, type RelateSettings } from "@/lib/relate-allocation"
@@ -5166,7 +5167,7 @@ export class StrategyCoordinator {
       }
       const configurationIdentity = strategyIndicationConfigurationIdentity(ind)
       const strategyRange = strategyProcessingRange(ind)
-      const rangeSuffix = strategyRange === "low-range" ? ":range:low-range" : ""
+      const rangeSuffix = strategySetRangeSuffix(strategyRange)
       // Symbol-scoped identity prevents BTC and ETH Sets with the same config
       // from colliding. Direction is explicit even when the upstream Set key
       // already contains it, keeping legacy direct indications unambiguous.
