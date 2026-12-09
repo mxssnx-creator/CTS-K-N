@@ -39,6 +39,8 @@ import { DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO } from "@/lib/position-cost"
 // that 1.10 is exactly +1 PositionCost after costs.
 export const MAIN_TRADE_PF_RATIO_MIN = 1.02
 export const MAIN_TRADE_PF_RATIO_MAX = 2.3
+/** The take-profit formula may rise past the old slider cap. The slider itself stays at 2.30. */
+export const STAGE_FORMULA_PF_CEILING = 10
 export const MAIN_TRADE_PF_RATIO_STEP = 0.02
 export const MAIN_TRADE_PF_RATIO_BASE = 1.0
 export const MAIN_TRADE_PF_RATIO_MOVE_SCALE = 0.1
@@ -127,15 +129,15 @@ function takeProfitMultiple(value: unknown): number {
 /** Neutral 1 plus `factor/10` of the take-profit multiple. Factor 2 and TP 5 → 2.00. */
 export function baseMinPfFromTakeProfit(takeProfit: unknown, baseFactor: unknown = BASE_TP_PF_FACTOR_DEFAULT): number {
   const raw = 1 + (normalizeBaseTpPfFactor(baseFactor) / 10) * takeProfitMultiple(takeProfit)
-  return Math.min(MAIN_TRADE_PF_RATIO_MAX, Math.max(1, round(raw, 4)))
+  return Math.min(STAGE_FORMULA_PF_CEILING, Math.max(1, round(raw, 4)))
 }
 
 /** Scale the premium above 1. Stops at the reachable ceiling instead of going past it. */
 export function nextStageMinPf(previous: unknown, increaseFactor: unknown = STAGE_PF_INCREASE_FACTOR_DEFAULT): number {
-  const current = Math.min(MAIN_TRADE_PF_RATIO_MAX, Math.max(1, finite(previous, 1)))
+  const current = Math.min(STAGE_FORMULA_PF_CEILING, Math.max(1, finite(previous, 1)))
   const premium = Math.max(0, current - 1)
   const raw = 1 + premium * (1 + normalizeStagePfIncreaseFactor(increaseFactor) / 10)
-  const capped = Math.min(MAIN_TRADE_PF_RATIO_MAX, round(raw, 4))
+  const capped = Math.min(STAGE_FORMULA_PF_CEILING, round(raw, 4))
   return capped > current ? capped : current
 }
 

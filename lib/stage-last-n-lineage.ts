@@ -22,7 +22,8 @@ export interface StageLastNLane {
 export function stageLastNLaneKey(source: string, stage: LastNStage, policy: BlockPolicy): string {
   const sign = (value: "positive" | "negative") => value === "positive" ? "p" : "n"
   return `${source}#lastn-${stage}:l${policy.long}:s${policy.short}${sign(policy.shortPolarity)}` +
-    `:m${policy.minimal}${sign(policy.minimalPolarity)}:a${policy.autoPfRatio ?? 0}`
+    `:m${policy.minimal}${sign(policy.minimalPolarity)}:a${policy.autoPfRatio ?? 0}` +
+    (policy.shortMinWins ? `:w${policy.shortMinWins}` : "")
 }
 
 export function stageLastNRetention(choices: readonly BlockPolicy[]): number {
@@ -49,7 +50,8 @@ export function prepareStageLastNTape(
   type Decision = { state: "qualified" | "failed" | "insufficient" | "unknown"; stats?: PosWindowStats }
   const evaluate = (policy: BlockPolicy): Decision => {
     const required = blockRequired(policy)
-    const floorKey = required * 11 + (policy.autoPfRatio ?? 0)
+    const floorKey = required * 11 + (policy.autoPfRatio ?? 0) * 17 + (policy.shortMinWins ?? 0) * 101 +
+      (policy.shortPolarity === "negative" ? 3 : 0) + (policy.minimalPolarity === "negative" ? 5 : 0)
     let minPf = floors.get(floorKey)
     if (minPf === undefined) {
       const calibrate = () => floorOf(prefix, policy)
@@ -109,7 +111,7 @@ export function selectStageLastNWindow(
     if (!tape) continue
     const { state, stats } = tape(policy)
     if (state === "insufficient") continue
-    if (!stats || stats.positionCostRatio < metrics.minProfitFactor ||
+    if (!stats || stats.positionCostRatio + 1e-9 < metrics.minProfitFactor ||
       stats.avgDDT > metrics.maxDrawdownTime || !passesDrawdownRatio(stats.drawdownRatio ?? 0, metrics.maxDrawdownRatio ?? 0)) {
       return undefined
     }

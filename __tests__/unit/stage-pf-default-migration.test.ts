@@ -8,7 +8,7 @@ import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
  */
 describe("stage PF defaults 1.30 -> 1.10 (migration 110)", () => {
   test("the current system defaults come from 20% of TP 5, then +10% of the premium", () => {
-    expect(MAIN_TRADE_STAGE_PF_DEFAULTS).toEqual({ base: 2, main: 2.1, real: 2.21, live: 2.3 })
+    expect(MAIN_TRADE_STAGE_PF_DEFAULTS).toEqual({ base: 2, main: 2.1, real: 2.21, live: 2.331 })
   })
 
   test("the field matcher knows the stage aliases and never matches Block ratios", () => {

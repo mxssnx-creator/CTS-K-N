@@ -4103,19 +4103,20 @@ export class StrategyCoordinator {
         real: Math.max(fromTakeProfit.real, Number(s.realProfitFactor) || 0),
         live: Math.max(fromTakeProfit.live, Number(s.liveProfitFactor) || 0),
       })
-      const basePF = fromTakeProfit.base
-      const mainPF = fromTakeProfit.main
-      const realPF = fromTakeProfit.real
-      const livePF = fromTakeProfit.live
-      const thresholdSignature = JSON.stringify([coherent.lifted, coherent.clamped])
-      if ((coherent.lifted.length || coherent.clamped.length)
-        && this._lastThresholdSignature !== thresholdSignature) {
+      const basePF = Math.max(fromTakeProfit.base, coherent.base)
+      const mainPF = Math.max(fromTakeProfit.main, coherent.main)
+      const realPF = Math.max(fromTakeProfit.real, coherent.real)
+      const livePF = Math.max(fromTakeProfit.live, coherent.live)
+      const rising = mainPF > basePF && realPF > mainPF && livePF > realPF
+      const thresholdSignature = JSON.stringify([basePF, mainPF, realPF, livePF, rising])
+      if (!rising && this._lastThresholdSignature !== thresholdSignature) {
         this._lastThresholdSignature = thresholdSignature
         console.warn(
-          `[v0] [StageThresholds] ${this.connectionId}: effective base=${basePF} main=${mainPF} real=${realPF} live=${livePF}` +
-          (coherent.clamped.length ? ` | clamped (unreachable): ${coherent.clamped.map((c) => `${c.stage} ${c.configured}->${c.effective}`).join(", ")}` : "") +
-          (coherent.lifted.length ? ` | lifted (was looser than the stage before): ${coherent.lifted.map((c) => `${c.stage} ${c.configured}->${c.effective}`).join(", ")}` : ""),
+          `[v0] [StageThresholds] ${this.connectionId}: stage floors are not strictly rising ` +
+          `base=${basePF} main=${mainPF} real=${realPF} live=${livePF}`,
         )
+      } else if (rising) {
+        this._lastThresholdSignature = thresholdSignature
       }
 
       this.PF_MAIN_MIN = mainPF

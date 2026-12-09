@@ -31,7 +31,7 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
       base: 2,
       main: 2.1,
       real: 2.21,
-      live: 2.3,
+      live: 2.331,
     })
     expect(normalizeMainTradePfRatio(0.079)).toBe(1.02)
     expect(normalizeMainTradePfRatio(1.0)).toBe(1.02)
@@ -46,6 +46,11 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
     expect(nextStageMinPf(1.2, 1)).toBe(1.22)
     expect(stageThresholdsFromTakeProfit(5, 2, 1)).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
     expect(stageThresholdsFromTakeProfit(5, 2, 1).live).toBeGreaterThan(stageThresholdsFromTakeProfit(5, 2, 1).real)
+    const higher = stageThresholdsFromTakeProfit(8, 2, 1)
+    expect(higher.base).toBeGreaterThan(2.3)
+    expect(higher.main).toBeGreaterThan(higher.base)
+    expect(higher.real).toBeGreaterThan(higher.main)
+    expect(higher.live).toBeGreaterThan(higher.real)
   })
 
   test("enforces the systemwide PF stage floors", () => {

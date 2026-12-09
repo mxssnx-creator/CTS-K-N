@@ -35,8 +35,8 @@ describe("a Real or Live row that may open entries is never below its stage mini
     let heldBelow = 0
     for (let seed = 1; seed <= 200; seed++) {
       const next = rng(seed)
-      // Mean ratio runs from about 1.0 to 1.6 across seeds, so both sides of the minimum are exercised.
-      const pnls = closes(next, 25, (seed % 7) * 0.1)
+      // Mean ratio runs from about 1.0 to about 2.8, so both sides of the 2.21 / 2.331 floors are exercised.
+      const pnls = closes(next, 25, (seed % 7) * 0.3)
       const key = `S${seed}:direction:long`
       const window: PosWindowStats = derivePosWindowStats(pnls.map(record), 25)
       // Real reads the exact Real-to-Live ledger key and Live reads its own; both carry the same window.
@@ -82,7 +82,7 @@ describe("a block window that qualifies under a stage minimum is at least that m
     let qualified = 0
     for (let seed = 1; seed <= 300; seed++) {
       const next = rng(seed + 1000)
-      const records = closes(next, 80, (seed % 6) * 0.025).map(record)
+      const records = closes(next, 80, (seed % 6) * 0.45).map(record)
       const stats = derivePosWindowStats(records, blockRequired(policy), policy, STAGE_MIN, `inv:${seed}`)
       const decision = stats.blockDecision
       if (!decision || decision.state !== "qualified") continue

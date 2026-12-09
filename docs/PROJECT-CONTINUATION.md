@@ -1,3 +1,9 @@
+## 2026-12-09 — Stage floors keep rising, lanes stay distinct
+
+- The take-profit formula is no longer cut off at the old 2.30 slider cap, which had pinned Live to 2.30 and, for a larger take-profit, pinned every later stage to the same number. Default floors are Base 2.00, Main 2.10, Real 2.21, Live 2.331. A take-profit of 8 continues 2.60, 2.76, 2.936, 3.1296. The manual slider still cannot be saved above 2.30.
+- A lane key includes the short-window win requirement, so an Exec lane and a weaker lane with the same lengths do not share a Set. The settings module imported a stage constant it never declared; loading it threw.
+- A post-stage lane is still admitted only when its measured PositionCost ratio is at least that stage's floor. On a 40-seed tape built to be able to clear those floors, 333 lanes were admitted and none were under the floor.
+
 ## 2026-12-09 — Family gates after a one-position sim
 
 - A signal that was already true on the previous bar is not emitted again. Each config holds one position, then waits.

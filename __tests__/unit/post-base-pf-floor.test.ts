@@ -17,7 +17,7 @@ function records(seed: number, count: number): string[] {
   const next = rng(seed)
   const out: string[] = []
   for (let i = 0; i < count; i++) {
-    const move = (next() - 0.42) * 2
+    const move = 1.2 + next() * 1.6
     const cost = 0.05 + next() * 0.2
     const record = strategyOutcomeRecord({ pnl: move, pnlPct: move, positionCostPct: cost, drawdownMinutes: Math.floor(next() * 60) })
     if (record) out.push(record)
@@ -25,7 +25,7 @@ function records(seed: number, count: number): string[] {
   return out
 }
 
-// The shipped stage minimums (base 1.2; main, real and live 1.3), not a flat test value.
+// The shipped stage minimums come from the take-profit formula (base 2.00, then higher).
 const MIN = MAIN_TRADE_STAGE_PF_DEFAULTS
 
 describe("post-Base admission respects the stage PF floor", () => {
