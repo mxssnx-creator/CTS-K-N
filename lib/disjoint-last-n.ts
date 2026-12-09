@@ -209,7 +209,7 @@ export function defaultStageLastNGrid(mode: Exclude<DefaultLastNGridMode, "off">
   return rangeGrid(STAGE_SHORT_RANGE_OPTIONS, STAGE_LAST_RANGE_OPTIONS)
 }
 
-/** Base Short range. Positive (performing) counts from the shipped 6/9/12 grid, the named lane config's 15, and the Stable-15 catalog 16/20/24. */
+/** Base Short range. Positive counts from the shipped grid, the named lane config and the Stable-15 catalog, plus Short 4, 8 and 12 on negative results. */
 export const STAGE_SHORT_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
   { count: 6, polarity: "positive" },
   { count: 9, polarity: "positive" },
@@ -218,6 +218,9 @@ export const STAGE_SHORT_RANGE_OPTIONS: readonly StageCountOption[] = Object.fre
   { count: 16, polarity: "positive" },
   { count: 20, polarity: "positive" },
   { count: 24, polarity: "positive" },
+  { count: 4, polarity: "negative" },
+  { count: 8, polarity: "negative" },
+  { count: 12, polarity: "negative" },
 ])
 /** Last range: 0 omits the block (positive); 1-5 are judged on negative results (loss side must clear the floor). */
 export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.freeze([
@@ -366,7 +369,7 @@ export function defaultStageBlockPolicy(autoPfRatio?: number, mode: "full" | "le
 
 /**
  * Empty or scalar Last-N settings process every stage. Base crosses Long 10-60 step 10 with the
- * performing Short counts (6, 9, 12, 15, 16, 20, 24, positive only) and Last none or 1-5 on negative
+ * performing Short counts (6, 9, 12, 15, 16, 20, 24 positive, and 4, 8, 12 negative) and Last none or 1-5 on negative
  * results. Main and Real re-check Short 4, 8 and 12 on positive results. Exec adds Short 10 and requires
  * two wins on every Short. A stage that already has an explicit grid is left unchanged.
  */

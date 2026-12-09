@@ -1,6 +1,8 @@
 import {
   MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
-  MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
+  MAIN_TRADE_MAIN_PF_RATIO_DEFAULT,
+  MAIN_TRADE_REAL_PF_RATIO_DEFAULT,
+  MAIN_TRADE_LIVE_PF_RATIO_DEFAULT,
 } from "./main-trade-profit-factor"
 import {
   POS_COUNT_VOLUME_RATIO_DEFAULT,
@@ -191,9 +193,9 @@ export const MIN_SHARPE_RATIO = 1.0             // Min Sharpe ratio for main sta
 
 // Main-Trade PositionCost-relative stage ratios. These are not realised PF.
 export const STAGE_BASE_MIN_PF = MAIN_TRADE_BASE_PF_RATIO_DEFAULT
-export const STAGE_MAIN_MIN_PF = MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT
-export const STAGE_REAL_MIN_PF = MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT
-export const STAGE_LIVE_MIN_PF = MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT
+export const STAGE_MAIN_MIN_PF = MAIN_TRADE_MAIN_PF_RATIO_DEFAULT
+export const STAGE_REAL_MIN_PF = MAIN_TRADE_REAL_PF_RATIO_DEFAULT
+export const STAGE_LIVE_MIN_PF = MAIN_TRADE_LIVE_PF_RATIO_DEFAULT
 
 // Stage Configuration Object (Convenient Reference)
 export const STAGE_CONFIG = {

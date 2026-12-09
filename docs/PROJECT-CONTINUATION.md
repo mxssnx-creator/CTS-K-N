@@ -1,3 +1,9 @@
+## 2026-12-09 — Base negative Shorts, rising stage PF, no lane cap
+
+- Base Long stays 10–60 step 10. Base Short also runs 4, 8 and 12 on negative results, beside the positive Shorts already on main. That is 360 Base lanes per Set.
+- Stage PF defaults now rise: Base 1.20, Main 1.30, Real 1.40, Live 1.50. A later stage that is not strictly above the one before it is lifted by one 0.02 step, up to the 2.30 ceiling. Equal stages no longer pass the same PF again.
+- A configured per-parent child cap is not applied. Every lane that clears its stage is kept, and the next stage builds its own lanes from those. The ranking pass that used to sort and drop children is gone.
+
 ## 2026-12-09 — Performing Short configs from the Stable grids run on main
 
 - Empty Last-N settings on main now process the positive Short counts that the Stable-15 catalog and the named lane config actually evaluated: Base 6, 9, 12, 15, 16, 20 and 24. Main and Real re-check Short 4, 8 and 12 on positive results (the Stable-15 ongoing performing shorts) instead of a Last-only loss window. Exec keeps those three plus Short 10, and every Exec Short needs two wins.

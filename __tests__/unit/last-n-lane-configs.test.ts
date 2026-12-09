@@ -120,10 +120,10 @@ describe("the shipped default is one of the named configurations", () => {
     const lanes = (stage: (typeof LAST_N_STAGES)[number]) => stageLastNChoices(resolved, stage)
     // Base: Long 10-60 step 10, performing Shorts, Last 0 or 1-5 on negative results.
     expect(new Set(lanes("base").map(policy => policy.long))).toEqual(new Set([10, 20, 30, 40, 50, 60]))
-    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["6p", "9p", "12p", "15p", "16p", "20p", "24p"]))
+    expect(new Set(lanes("base").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["6p", "9p", "12p", "15p", "16p", "20p", "24p", "4n", "8n", "12n"]))
     expect(new Set(lanes("base").map(policy => policy.minimal === 0 ? "0" : `${policy.minimal}${policy.minimalPolarity[0]}`)))
       .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
-    expect(lanes("base")).toHaveLength(6 * 7 * 6)
+    expect(lanes("base")).toHaveLength(6 * 10 * 6)
     // Main and Real: no Long, performing Short 4/8/12, Last 0-5.
     for (const stage of ["main", "real"] as const) {
       expect(stageLongMode(resolved, stage)).toBe("none")

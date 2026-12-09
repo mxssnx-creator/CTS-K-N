@@ -26,9 +26,9 @@ test("empty and scalar settings process every stage, while an explicit grid stay
   const filled = ensureProcessingStageLastN({}, 4, "full")
   // Base (the processing lanes): Long 10-60 step 10, performing Shorts, Last 0 or 1-5 on negative results.
   const base = stageLastNChoices(filled, "base")
-  expect(base).toHaveLength(252)
+  expect(base).toHaveLength(360)
   expect([...new Set(base.map(choice => choice.long))].sort((a, b) => a - b)).toEqual([10, 20, 30, 40, 50, 60])
-  expect([...new Set(base.map(choice => `${choice.short}${choice.shortPolarity[0]}`))].sort()).toEqual(["12p", "15p", "16p", "20p", "24p", "6p", "9p"])
+  expect([...new Set(base.map(choice => `${choice.short}${choice.shortPolarity[0]}`))].sort()).toEqual(["12n", "12p", "15p", "16p", "20p", "24p", "4n", "6p", "8n", "9p"])
   expect(new Set(base.map(choice => choice.minimal === 0 ? "0" : `${choice.minimal}${choice.minimalPolarity[0]}`)))
     .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
   // Main and Real re-check performing Shorts 4/8/12. Exec adds Short 10 and two wins. All carry Last 0-5.
@@ -44,7 +44,7 @@ test("empty and scalar settings process every stage, while an explicit grid stay
   expect(new Set(exec.map(choice => choice.short))).toEqual(new Set([4, 8, 12, 10]))
   expect(exec.every(choice => choice.long === 0 && choice.shortPolarity === "positive" && choice.shortMinWins === 2)).toBe(true)
   const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }), 4, "full")
-  expect(stageLastNChoices(scalar, "base")).toHaveLength(252)
+  expect(stageLastNChoices(scalar, "base")).toHaveLength(360)
   expect(stageLastNChoices(scalar, "live")).toHaveLength(24)
   const explicit = stageBlockPolicies({ base: { ...positive, grid: {
     long: [10, 20], short: [4, 8], minimal: [1], shortPolarity: ["positive"], minimalPolarity: ["positive"],
@@ -294,43 +294,14 @@ async function runNativeFlow(id: string, extraSettings: Record<string, string>) 
   }
 }
 
-test("a parent passes at most the configured number of best children to the next stage", async () => {
+test("a configured child cap does not drop qualified lanes", async () => {
   const uncapped = await runNativeFlow("last-n-native-child-cap-reference", {})
   const capped = await runNativeFlow("last-n-native-child-cap", { lastNMaxChildrenPerParent: "1" })
   expect(capped.results.map(row => row.type)).toEqual(["base", "main", "real", "live"])
-  // Every lane is still evaluated; only the qualified children passed on are bounded.
   expect(capped.results[0].rawEvaluated).toBe(uncapped.results[0].rawEvaluated)
   expect(uncapped.results[0].passedEvaluation).toBe(2)
-  expect(capped.results[0].passedEvaluation).toBe(1)
-
-  const strip = (key: string, id: string) => key.split(id).join("ID")
-  // A child's source is its key before its own trailing lane segment. Axis and other variants of one
-  // lane are distinct source Sets, so the bound applies to each of them separately.
-  const sourceOf = (row: import("@/lib/strategy-coordinator").StrategySet) =>
-    row.setKey.slice(0, row.setKey.lastIndexOf(`#lastn-${row.lastNLane!.stage}:`))
-  const childrenBySource = (stage: { sets: import("@/lib/strategy-coordinator").StrategySet[] }) => {
-    const map = new Map<string, import("@/lib/strategy-coordinator").StrategySet[]>()
-    for (const row of stage.sets) map.set(sourceOf(row), [...(map.get(sourceOf(row)) ?? []), row])
-    return map
-  }
-  for (const [stage, label] of [[capped.main, "main"], [capped.real, "real"], [capped.live, "live"]] as const) {
-    const bounded = childrenBySource(stage)
-    expect(bounded.size).toBeGreaterThan(0)
-    expect([...bounded.values()].every(rows => rows.length === 1)).toBe(true)
-    // The kept child is the best one the uncapped run produced for the same source.
-    const reference = childrenBySource({ main: uncapped.main, real: uncapped.real, live: uncapped.live }[label])
-    let compared = 0
-    for (const [source, rows] of bounded) {
-      const candidates = reference.get(source.split("last-n-native-child-cap").join("last-n-native-child-cap-reference")) ?? []
-      if (candidates.length === 0) continue
-      const best = [...candidates].sort((a, b) => b.avgProfitFactor - a.avgProfitFactor || (a.setKey < b.setKey ? -1 : 1))[0]
-      expect(strip(rows[0].setKey, "last-n-native-child-cap")).toBe(strip(best.setKey, "last-n-native-child-cap-reference"))
-      compared++
-    }
-    expect(compared).toBeGreaterThan(0)
-  }
-  // Fewer children, never more: the capped run has at most as many Sets at every stage.
-  expect(capped.main.sets.length).toBeLessThanOrEqual(uncapped.main.sets.length)
-  expect(capped.real.sets.length).toBeLessThanOrEqual(uncapped.real.sets.length)
-  expect(capped.live.sets.length).toBeLessThanOrEqual(uncapped.live.sets.length)
+  expect(capped.results[0].passedEvaluation).toBe(uncapped.results[0].passedEvaluation)
+  expect(capped.main.sets.length).toBe(uncapped.main.sets.length)
+  expect(capped.real.sets.length).toBe(uncapped.real.sets.length)
+  expect(capped.live.sets.length).toBe(uncapped.live.sets.length)
 })

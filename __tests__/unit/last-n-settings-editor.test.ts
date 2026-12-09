@@ -37,7 +37,7 @@ beforeAll(() => {
 test("empty settings show the lanes the engine actually runs, with their counts", () => {
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
   // Default grid is full: Base 252 lanes per Set, Main and Real 18 per parent lane, Exec 24.
-  expect(base).toContain("252 lanes per Set")
+  expect(base).toContain("360 lanes per Set")
   expect(section(leanGrid, "base Last-N blocks", "main Last-N blocks")).toContain("40 lanes per Set")
   expect(section(empty, "main Last-N blocks", "real Last-N blocks")).toContain("18 lanes per parent lane")
   expect(section(empty, "real Last-N blocks", "live Last-N blocks")).toContain("18 lanes per parent lane")
@@ -68,14 +68,20 @@ test("Short and Last are edited as explicit window choices, and an omitted block
   expect(exec).toMatch(/aria-label="Exec \/ Live Short minimum wins"[^>]*value="2"/)
 })
 
-test("the Base editor: performing Shorts on positive results, Last 0-5 on negative results only (the lean opt-in leaves Last out)", () => {
+test("the Base editor: positive Shorts plus Short 4/8/12 negative, Last 0-5 on negative results only", () => {
   const leanBase = section(leanGrid, "base Last-N blocks", "main Last-N blocks")
   expect(leanBase).not.toMatch(/aria-label="base Last 1 negative" checked=""/)
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
-  for (const count of [6, 9, 12, 15, 16, 20, 24]) {
+  for (const count of [6, 9, 15, 16, 20, 24]) {
     expect(base).toMatch(new RegExp(`aria-label="base Short ${count} positive" checked=""`))
     expect(base).not.toMatch(new RegExp(`aria-label="base Short ${count} negative" checked=""`))
   }
+  expect(base).toMatch(/aria-label="base Short 12 positive" checked=""/)
+  for (const count of [4, 8, 12]) {
+    expect(base).toMatch(new RegExp(`aria-label="base Short ${count} negative" checked=""`))
+  }
+  expect(base).not.toMatch(/aria-label="base Short 4 positive" checked=""/)
+  expect(base).not.toMatch(/aria-label="base Short 8 positive" checked=""/)
   for (const count of [1, 2, 3, 4, 5]) {
     expect(base).toMatch(new RegExp(`aria-label="base Last ${count} negative" checked=""`))
     expect(base).not.toMatch(new RegExp(`aria-label="base Last ${count} positive" checked=""`))

@@ -6,14 +6,14 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
   test("a later stage looser than an earlier one is lifted — no dead gates", () => {
     // Production: base 1.1, downstream 1.02 made Main/Real/Live dead gates.
     const t = resolveCoherentStageThresholds({ base: 1.1, main: 1.02, real: 1.02, live: 1.02 })
-    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.1, 1.1, 1.1])
+    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.3, 1.4, 1.5])
     expect(t.lifted.map((l) => l.stage)).toEqual(["main", "real", "live"])
   })
 
   test("a stricter downstream stage is kept — it genuinely refines", () => {
     const t = resolveCoherentStageThresholds({ base: 1.1, main: 1.2, real: 1.3, live: 1.3 })
-    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.2, 1.3, 1.3])
-    expect(t.lifted).toEqual([])
+    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.2, 1.3, 1.5])
+    expect(t.lifted).toEqual([{ stage: "live", configured: 1.3, effective: 1.5 }])
   })
 
   test("thresholds never decrease along the pipeline", () => {
@@ -23,8 +23,8 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
       { base: 2.0, main: 2.0, real: 1.02, live: 1.02 },
     ]) {
       const t = resolveCoherentStageThresholds(raw)
-      expect(t.main).toBeGreaterThanOrEqual(t.base)
-      expect(t.real).toBeGreaterThanOrEqual(t.main)
+      expect(t.main).toBeGreaterThan(t.base)
+      expect(t.real).toBeGreaterThan(t.main)
       expect(t.live).toBeGreaterThanOrEqual(t.real)
     }
   })
@@ -36,9 +36,10 @@ describe("stage ProfitFactor thresholds form one coherent pipeline", () => {
     expect(t.clamped).toEqual([{ stage: "base", configured: 7, effective: MAIN_TRADE_PF_RATIO_MAX }])
   })
 
-  test("equal thresholds need no adjustment", () => {
+  test("equal thresholds are lifted one grid step so PF rises at every stage", () => {
     const t = resolveCoherentStageThresholds({ base: 1.1, main: 1.1, real: 1.1, live: 1.1 })
-    expect(t.lifted).toEqual([])
+    expect([t.base, t.main, t.real, t.live]).toEqual([1.1, 1.3, 1.4, 1.5])
+    expect(t.lifted.map((row) => row.stage)).toEqual(["main", "real", "live"])
     expect(t.clamped).toEqual([])
   })
 

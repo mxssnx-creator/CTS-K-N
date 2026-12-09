@@ -3366,8 +3366,10 @@ export class StrategyCoordinator {
       for (const key of missing) loadedKeys.add(key)
     }
 
-    // Every qualified lane passes (operator rule: process all lanes; no bootstrap or other child limit). The per-parent
-    // child limit applies only when one is configured (lastNMaxChildren > 0).
+    // Every qualified lane passes. A configured child cap is not applied: each
+    // parent keeps every lane that cleared this stage, and the next stage
+    // builds its own lanes from those. Ranking and slicing that fan-out only
+    // allocated and then threw Sets away.
     const evaluateBatch = async () => {
       assertStrategyGenerationCurrent(shouldContinue)
       const keys = [...new Set(candidates.flatMap(candidate => candidate.historyKeys))]
@@ -3411,24 +3413,7 @@ export class StrategyCoordinator {
         }
         qualified.push({ row, source })
       }
-      // Bounded fan-out: a parent passes at most `lastNMaxChildren` of its best children on
-      // (highest PositionCost ratio, ties by key), so work and Set counts stop multiplying at
-      // every stage. 0 keeps every qualified child. Batches hold whole parents, so the ranking
-      // always sees all of a parent's lanes.
-      const childLimit = this._coordinationSettings.lastNMaxChildren || 0
-      const byParent = new Map<string, Array<{ row: StrategySet; source: StrategySet }>>()
-      for (const item of qualified) {
-        const group = byParent.get(item.source.setKey)
-        if (group) group.push(item)
-        else byParent.set(item.source.setKey, [item])
-      }
-      for (const group of byParent.values()) {
-        const kept = childLimit > 0 && group.length > childLimit
-          ? [...group]
-              .sort((a, b) => (b.row.avgProfitFactor - a.row.avgProfitFactor) || (a.row.setKey < b.row.setKey ? -1 : a.row.setKey > b.row.setKey ? 1 : 0))
-              .slice(0, childLimit)
-          : group
-        for (const { row, source } of kept) {
+      for (const { row, source } of qualified) {
           const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
             source.rowSourceSetKey ? coordIndex?.byCoordKey.get(source.rowSourceSetKey) : undefined
           )
@@ -3444,7 +3429,6 @@ export class StrategyCoordinator {
             })
           }
           sets.push(row)
-        }
       }
       candidates.length = 0
       await yieldStrategyScheduler(false, shouldContinue)

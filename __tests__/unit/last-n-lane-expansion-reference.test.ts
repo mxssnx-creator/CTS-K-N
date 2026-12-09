@@ -2,7 +2,8 @@
  * Brute-force equivalence for the production lane expansion.
  *
  * `expandLastNLanes` skips lanes that provably cannot qualify, reads every outcome ring once, builds lanes
- * per parent from the parent's own Base Long, and keeps only the best children of each parent. This test
+ * per parent from the parent's own Base Long, and keeps every qualified child. A configured
+ * child cap is not applied. This test
  * recomputes the same result the slow way (every lane of every parent, no skipping, no shared reads, built
  * from the outcomes the test itself booked) and requires the two to agree exactly, across several seeds,
  * stages and lane configurations. A deliberately wrong skip rule is run too, to show the scenarios would
@@ -184,7 +185,7 @@ function reference(
       if (selected.historySetKey !== key) bootstrapped++
       qualifiedHere.push({ setKey: key, source: source.setKey, history: selected.historySetKey, pf: selected.stats.positionCostRatio })
     }
-    const limit = scenario.maxChildren
+    const limit = 0
     const kept = limit > 0 && qualifiedHere.length > limit
       ? [...qualifiedHere].sort((a, b) => (b.pf - a.pf) || (a.setKey < b.setKey ? -1 : a.setKey > b.setKey ? 1 : 0)).slice(0, limit)
       : qualifiedHere

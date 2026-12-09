@@ -27,8 +27,8 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
     expect(MAIN_TRADE_STAGE_PF_DEFAULTS).toEqual({
       base: 1.2,
       main: 1.3,
-      real: 1.3,
-      live: 1.3,
+      real: 1.4,
+      live: 1.5,
     })
     expect(normalizeMainTradePfRatio(0.079)).toBe(1.02)
     expect(normalizeMainTradePfRatio(1.0)).toBe(1.02)

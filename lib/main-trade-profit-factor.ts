@@ -64,7 +64,11 @@ export const MAIN_TRADE_BASE_PF_RATIO_MIN = 0.8
 // so no Set qualified. The 2026-10-07 decision returned to 1.10 for that reason.
 // This is an operator choice, not a default promoted from validated results.
 export const MAIN_TRADE_BASE_PF_RATIO_DEFAULT = 1.2
-export const MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT = 1.3
+export const MAIN_TRADE_MAIN_PF_RATIO_DEFAULT = 1.3
+export const MAIN_TRADE_REAL_PF_RATIO_DEFAULT = 1.4
+export const MAIN_TRADE_LIVE_PF_RATIO_DEFAULT = 1.5
+/** Main's default. Kept so older call sites that mean "the first downstream stage" stay on 1.30. */
+export const MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT = MAIN_TRADE_MAIN_PF_RATIO_DEFAULT
 /** The stage default before 2026-10-07; migration 110 moves stored copies of it. */
 export const PREVIOUS_MAIN_TRADE_STAGE_PF_DEFAULT = 1.3
 
@@ -72,9 +76,9 @@ export type MainTradeStage = "base" | "main" | "real" | "live"
 
 export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = {
   base: MAIN_TRADE_BASE_PF_RATIO_DEFAULT,
-  main: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
-  real: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
-  live: MAIN_TRADE_DOWNSTREAM_PF_RATIO_DEFAULT,
+  main: MAIN_TRADE_MAIN_PF_RATIO_DEFAULT,
+  real: MAIN_TRADE_REAL_PF_RATIO_DEFAULT,
+  live: MAIN_TRADE_LIVE_PF_RATIO_DEFAULT,
 }
 
 function finite(value: unknown, fallback: number): number {
@@ -279,11 +283,9 @@ export function mainTradePfRatioPasses(
  *    no Set reaches 2.3 under real cost, and 58 of 63 symbols stopped between
  *    Base and Main with no error anywhere.
  *
- * The thresholds are therefore resolved as a running maximum: each stage is at
- * least as strict as the one before it. This is outcome-neutral for a Set whose
- * PF is unchanged between stages, and it makes a stage's own check meaningful
- * instead of dead. Every raised value is reported, so nothing is rewritten
- * silently — the operator sees exactly which setting was lifted and why.
+ * The thresholds rise along the pipeline. A later stage that is not strictly
+ * above the stage before it is lifted by one grid step (0.02), and never past
+ * the reachable ceiling. Equal stages used to let the same PF through again.
  */
 export interface CoherentStageThresholds {
   base: number
@@ -311,7 +313,15 @@ export function resolveCoherentStageThresholds(raw: {
     if (Number.isFinite(configured) && configured > MAIN_TRADE_PF_RATIO_MAX) {
       out.clamped.push({ stage, configured, effective: normalized })
     }
-    const effective = Math.max(normalized, floor)
+    const stepUp = floor === -Infinity
+      ? normalized
+      : Math.min(MAIN_TRADE_PF_RATIO_MAX, round(floor + MAIN_TRADE_PF_RATIO_STEP, 2))
+    const stageDefault = normalizeMainTradeStagePfRatio(stage, MAIN_TRADE_STAGE_PF_DEFAULTS[stage])
+    // A stage that is not strictly above the one before it takes its own
+    // default when that default is higher, otherwise one grid step.
+    const effective = floor !== -Infinity && !(normalized > floor)
+      ? (stageDefault > floor ? stageDefault : stepUp)
+      : normalized
     if (effective > normalized) out.lifted.push({ stage, configured: normalized, effective })
     ;(out as unknown as Record<string, number>)[stage] = effective
     floor = effective

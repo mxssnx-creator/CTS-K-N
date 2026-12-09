@@ -24,11 +24,11 @@ describe("default Last-N grid modes", () => {
     expect(resolveDefaultLastNGridMode("whatever")).toBe("full")
   })
 
-  test("full: Base 252 lanes (Long 10-60 x performing Shorts x Last 0 or 1-5), Main and Real 18 (Short 4/8/12), Exec 24 (those plus Short 10, two wins)", () => {
+  test("full: Base 360 lanes (Long 10-60 x Shorts including 4/8/12 negative x Last 0 or 1-5), Main and Real 18, Exec 24", () => {
     const full = ensureProcessingStageLastN({}, 4, "full")
     const compact = ensureProcessingStageLastN({}, 4, "compact")
     const legacy = ensureProcessingStageLastN({}, 4, "legacy")
-    expect(stageLastNChoices(full, "base")).toHaveLength(252)
+    expect(stageLastNChoices(full, "base")).toHaveLength(360)
     expect(stageLastNChoices(compact, "base")).toHaveLength(32)
     for (const stage of LAST_N_STAGES) expect(stageLastNChoices(legacy, stage)).toHaveLength(400)
     for (const stage of ["main", "real"] as const) {
