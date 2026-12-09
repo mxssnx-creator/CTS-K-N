@@ -1,3 +1,9 @@
+## 2026-12-09 — Extra indication families
+
+- Pattern, Fibonacci pullback, forecast, geometric channel and trend-plus-last-part each run as their own config, including the short lookbacks. They do not share state.
+- On a 24-symbol synthetic tape (drift and short-horizon reversal) a hold of the longer trend, the drift forecast and the channel break cleared a 0.05% cost. The one-bar reversal forecast lost about 0.10% per trade, which matches the published result that the 15-minute reversal is about 1.3 bp against a 5 bp round trip. Fibonacci did not clear the cost on that tape. Micro reversal and Fibonacci therefore keep a smaller default order weight. A volume spike never increases size; it only shrinks the order toward the tape's own baseline.
+- This was not a live multi-week market replay.
+
 ## 2026-12-09 — Volatility-adjusted pause for small targets
 
 - The re-validation distance is no longer only a fixed percent. When a lane knows its volatility and its take-profit, the required move is a multiple of that symbol's volatility, raised by the interference setting (default 1.5), and capped under that config's own take-profit. A 0.08% target asks for about 0.022% after a win and 0.045% after a loss, not the fixed 0.10% / 0.40%.

@@ -12,6 +12,10 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SignalIndicationSettings } from "@/components/settings/signal-indication-settings"
 import {
+  FAMILY_VOLUME_DEFAULTS,
+  INDICATION_FAMILY_NAMES,
+} from "@/lib/indication-families"
+import {
   OPTIMAL_PAUSE_DISTANCE_CHOICES_DEFAULT,
   OPTIMAL_PAUSE_INTERFERENCE_DEFAULT,
   OPTIMAL_PAUSE_LOSS_DISTANCE_DEFAULT,
@@ -77,7 +81,7 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
       </TabsList>
 
       <TabsContent value="main" className="space-y-4">
-      <Card><CardHeader><CardTitle>Relational volume · Indication types</CardTitle></CardHeader><CardContent><VolumeRatioSliders overall value={settings.relationalVolumeRatios} onChange={v=>handleSettingChange("relationalVolumeRatios",v)} buckets={{indicationTypes:['direction','move','active','common','technical','trend','break','special','signal','tactic','inverse',...COMMON_CATALOG_TYPES]}}/></CardContent></Card>
+      <Card><CardHeader><CardTitle>Relational volume · Indication types</CardTitle></CardHeader><CardContent><VolumeRatioSliders overall value={settings.relationalVolumeRatios} onChange={v=>handleSettingChange("relationalVolumeRatios",v)} buckets={{indicationTypes:['direction','move','active','common','technical','trend','break','special','signal','tactic','inverse',...INDICATION_FAMILY_NAMES,...COMMON_CATALOG_TYPES]}}/></CardContent></Card>
 
       <Card>
         <CardHeader>
@@ -139,6 +143,35 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
               <p className="text-xs text-muted-foreground">{settings.optimalPauseRecalcSamples ?? OPTIMAL_PAUSE_RECALC_SAMPLES_DEFAULT} new results, per outcome</p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Pattern, Fibonacci, forecast, geometric, trend combination</CardTitle>
+          <CardDescription>
+            Each config is its own lane. A volume spike does not increase the order: size is cut toward the tape's own baseline. Micro reversal and Fibonacci stay smaller because they do not clear a 0.05% cost on their own.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 md:grid-cols-2">
+          {([
+            ["familyPatternEnabled", "Pattern", FAMILY_VOLUME_DEFAULTS.pattern],
+            ["familyFibonacciEnabled", "Fibonacci pullback", FAMILY_VOLUME_DEFAULTS.fibonacci],
+            ["familyForecastEnabled", "Forecast", FAMILY_VOLUME_DEFAULTS.forecast],
+            ["familyGeometricEnabled", "Geometric channel", FAMILY_VOLUME_DEFAULTS.geometric],
+            ["familyTrendComboEnabled", "Trend plus last part", FAMILY_VOLUME_DEFAULTS.trend_combo],
+          ] as const).map(([key, label, volume]) => (
+            <div key={key} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
+              <div>
+                <Label>{label}</Label>
+                <p className="text-xs text-muted-foreground">Default order weight {volume.toFixed(2)}</p>
+              </div>
+              <Switch
+                checked={settings[key] !== false}
+                onCheckedChange={(checked) => handleSettingChange(key, checked)}
+              />
+            </div>
+          ))}
         </CardContent>
       </Card>
 

@@ -9,6 +9,11 @@ export const PRESET_DEFAULT_INDICATION_TYPES = [
   "trend",
   "optimal",
   "auto",
+  "pattern",
+  "fibonacci",
+  "forecast",
+  "geometric",
+  "trend_combo",
   ...COMMON_INDICATOR_TYPES,
   "signal",
 ] as const
@@ -20,7 +25,7 @@ export const PRESET_INDICATION_GROUPS = [
   },
   {
     label: "Additional",
-    types: ["trend", "optimal", "auto"],
+    types: ["trend", "optimal", "auto", "pattern", "fibonacci", "forecast", "geometric", "trend_combo"],
   },
   {
     label: "Common",

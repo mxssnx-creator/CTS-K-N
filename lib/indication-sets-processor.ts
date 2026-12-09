@@ -84,6 +84,13 @@ import {
   noteIndicationValidated,
   type OptimalPauseSettings,
 } from "@/lib/indication-optimal-pause"
+import {
+  evaluateIndicationFamilies,
+  familyOrderScale,
+  normalizeFamilySettings,
+  signalVolumeDefault,
+  type FamilyToggleSettings,
+} from "@/lib/indication-families"
 import { indicationValidatedCooldownKey } from "@/lib/indication-lane-identity"
 import {
   DEFAULT_MAIN_INDICATION_PROFILE,
@@ -1006,6 +1013,7 @@ export class IndicationSetsProcessor {
   private optimalEnabled = true
   private commonEnabled = true
   private trendEnabled = true
+  private familySettings: FamilyToggleSettings = normalizeFamilySettings(null)
   private trendTimeframesMinutes: number[] = [...DEFAULT_TREND_TIMEFRAMES_MINUTES]
   private trendDrawdownFactors: number[] = [...DEFAULT_TREND_DRAWDOWN_FACTORS]
   private trendLastSituationRatios: number[] = [...DEFAULT_TREND_LAST_SITUATION_RATIOS]
@@ -1295,6 +1303,7 @@ export class IndicationSetsProcessor {
           settings.trendEnabled !== false &&
           settings.trendEnabled !== "false" &&
           activeProfile.trend.enabled
+        this.familySettings = normalizeFamilySettings(settings)
         this.trendTimeframesMinutes = this.parseTrendTimeframes(
           settings.trendTimeframesMinutes,
           this.trendTimeframesMinutes,
@@ -1846,6 +1855,7 @@ export class IndicationSetsProcessor {
       const trendResults = this.trendEnabled
         ? await runType("trend", () => this.processTrendSet(symbol, marketData))
         : disabledResult("trend")
+      const familyResults = await runType("families", () => this.processStructureFamilies(symbol, marketData))
       const [directionResults, moveResults, activeAdvancedResults, specialResults, optimalResults, commonResults] = typeResults
 
       const duration = Date.now() - startTime
@@ -1882,7 +1892,8 @@ export class IndicationSetsProcessor {
         (specialResults?.qualified || 0) +
         (optimalResults?.qualified || 0) +
         (commonResults?.qualified || 0) +
-        (trendResults?.qualified || 0)
+        (trendResults?.qualified || 0) +
+        (familyResults?.qualified || 0)
       const directionalQualified = {
         direction: directionResults?.byDirection || { long: 0, short: 0 },
         move: moveResults?.byDirection || { long: 0, short: 0 },
@@ -3263,6 +3274,82 @@ export class IndicationSetsProcessor {
    * independent Set. The adaptive TP ladder is calculated once per symbol
    * cycle and carried in config + metadata for Base/Strategy consumers.
    */
+  private marketCloses(marketData: any): number[] {
+    const candles = Array.isArray(marketData?.candles) ? marketData.candles : []
+    const fromCandles = candles
+      .map((candle: any) => Number(candle?.close ?? candle?.c ?? candle?.price))
+      .filter((price: number) => price > 0)
+    if (fromCandles.length >= 8) return fromCandles
+    return Array.isArray(marketData?.prices)
+      ? marketData.prices.map(Number).filter((price: number) => price > 0)
+      : []
+  }
+
+  /**
+   * Fibonacci, forecast, geometric, pattern and trend-combination configs.
+   * Each config is its own Set. Volume only shrinks the order when the tape
+   * is hotter than its own baseline.
+   */
+  private async processStructureFamilies(symbol: string, marketData: any): Promise<any> {
+    const closes = this.marketCloses(marketData)
+    const signals = evaluateIndicationFamilies(closes, this.familySettings)
+    const volumes = (Array.isArray(marketData?.candles) ? marketData.candles : [])
+      .map((candle: any) => Number(candle?.volume ?? candle?.v))
+      .filter((value: number) => value > 0)
+    const current = volumes.length > 0 ? volumes[volumes.length - 1] : 0
+    const baseline = volumes.length > 0 ? volumes.reduce((sum: number, value: number) => sum + value, 0) / volumes.length : 0
+    const candidates: IndicationCandidate[] = []
+    let long = 0
+    let short = 0
+    for (const signal of signals) {
+      const orderVolumeRatio = familyOrderScale(
+        signal.family,
+        current,
+        baseline,
+        signalVolumeDefault(signal),
+      )
+      if (signal.direction === "long") long += 1
+      else short += 1
+      candidates.push({
+        setKey: `indication_set:${this.connectionId}:${symbol}:${signal.family}:${signal.direction}:${signal.name}:r${signal.range}`,
+        indication: {
+          profitFactor: 0,
+          signalScore: 1,
+          confidence: 0.5,
+          direction: signal.direction,
+          metadata: {
+            direction: signal.direction,
+            name: signal.name,
+            family: signal.family,
+            orderVolumeRatio,
+            ...signal.config,
+          },
+        },
+        config: { ...signal.config, family: signal.family, orderVolumeRatio },
+      })
+    }
+    const pending = candidates.length > 0
+      ? await this.attachQualifiedCandidates(symbol, marketData, candidates)
+      : []
+    const byFamily = new Map<string, IndicationCandidate[]>()
+    for (const candidate of pending) {
+      const family = String(candidate.config?.family || "pattern")
+      const group = byFamily.get(family) ?? []
+      group.push(candidate)
+      byFamily.set(family, group)
+    }
+    for (const [family, group] of byFamily) {
+      await this.batchSaveIndications(group, family)
+    }
+    return {
+      type: "families",
+      qualified: pending.length,
+      total: signals.length,
+      evaluated: signals.length,
+      byDirection: { long, short },
+    }
+  }
+
   private async processTrendSet(symbol: string, marketData: any): Promise<any> {
     if (!this.trendEnabled) return { type: "trend", total: 0, qualified: 0, configs: 0, disabled: true }
 
