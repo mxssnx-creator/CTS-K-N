@@ -1,3 +1,7 @@
+## 2026-12-09 — Micro continuations
+
+Large minute-bar scans do not keep naked engulfing, pin, or inside-bar fades after costs. The one short-horizon result that still shows up is a continuation with a larger trend. Added three opt-in Common types: engulfing with the 4× trend and a range above the recent average, an inside-bar break only with that trend, and a two- or three-close impulse of at least a fraction of ATR. The close-only pattern family also has `micro_impulse` on lookbacks 4 and 6, held for 3 bars at the micro size. On a 0.10% drift it fires and the matched chop tape fires less. The mixed-family book still clears PF 2.
+
 ## 2026-12-09 — Statistics show the evaluation floors
 
 The settings overview, the statistics Overview and Strategies tabs, the system threshold dialog, and the connection stage dialog were still showing the old 1.20 / 1.30 sliders, and the PositionCost multiple was `value / 0.1` (2.00 looked like 20× instead of 10×). They now use `effectiveStageFloors`, the same helper the engine loads. A saved slider below the take-profit formula is labeled as below the evaluation minimum. A saved 7 is ignored. Each stage card also shows its independent lane count. Default display: Base 2, Main 2.1, Real 2.21, Live 2.331.

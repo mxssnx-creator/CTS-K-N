@@ -73,6 +73,38 @@ test("one position per config, fresh signals only, mixed tapes stay above cost",
   if (first.length > 0) assert.ok(first.some((key) => !next.includes(key)))
 })
 
+test("micro impulse follows a fast drift and stays quieter in chop", () => {
+  const settings = normalizeFamilySettings({})
+  const tape = (kind: "drift" | "chop", seed: number) => {
+    let state = seed
+    const random = () => {
+      state = (state * 1664525 + 1013904223) >>> 0
+      return state / 4294967296
+    }
+    const prices = [100]
+    for (let index = 1; index < 240; index++) {
+      const noise = (random() - 0.5) * 0.06
+      const step = index < 30 ? noise : kind === "drift" ? 0.1 + noise * 0.4 : noise
+      prices.push(prices[index - 1] * (1 + step / 100))
+    }
+    return prices
+  }
+  const fires = (kind: "drift" | "chop") => {
+    let count = 0
+    for (let seed = 1; seed <= 8; seed++) {
+      const prices = tape(kind, seed * 17)
+      for (let index = 20; index < prices.length; index++) {
+        if (evaluateIndicationFamilies(prices.slice(0, index + 1), settings).some((signal) => signal.name === "micro_impulse")) count += 1
+      }
+    }
+    return count
+  }
+  const drift = fires("drift")
+  const chop = fires("chop")
+  assert.ok(drift > 0, `drift ${drift}`)
+  assert.ok(chop < drift, `chop ${chop} drift ${drift}`)
+})
+
 test("a fibonacci pullback still fires on a built swing", () => {
   const settings = normalizeFamilySettings({})
   const prices: number[] = []

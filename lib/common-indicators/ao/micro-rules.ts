@@ -37,6 +37,13 @@ export function registerMicro(both: AoBoth): void {
   )
   both("macd", "mc-macdh", "MACD histogram turn", {}, {}, (k) => M.macdhEv(k))
   both("move", "mc-engulf", "Engulfing at an extreme", { period: 20 }, { period: 40 }, (k, p) => M.engulfEv(k, Math.round(p.period)))
+  both("move", "mc-engulf-trend", "Micro engulfing with the 4× trend", { multiplier: 1.2 }, { multiplier: 1.5 }, (k, p) =>
+    M.engulfTrendEv(k, p.multiplier),
+  )
+  both("break", "mc-ibrk-trend", "Micro inside-bar break with the 4× trend", {}, {}, (k) => M.ibrkTrendEv(k))
+  both("trend", "mc-impulse", "Micro impulse with the 4× trend", { bars: 2, multiplier: 0.6 }, { bars: 3, multiplier: 0.8 }, (k, p) =>
+    M.impulseTrendEv(k, p.bars, p.multiplier),
+  )
   both("move", "mc-wick", "Rejection wick at an extreme", { multiplier: 2 }, { multiplier: 3 }, (k, p) => M.wickEv(k, p.multiplier))
   // stretch with the 4× trend: 1 RSI(2) 10/90, 2 Bollinger 2.5 turn, 3 VWAP 3 ATR, 4 z-score 2.5
   both("osc", "mc-tstretch", "Stretch with the 4× trend", { stretch: 1 }, { stretch: 4 }, (k, p) => {

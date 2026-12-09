@@ -422,3 +422,50 @@ export const wickEv = (k: SeriesCache, x: number) =>
     });
   });
 
+/**
+ * Micro continuation engulfing. A naked engulfing fade does not clear costs.
+ * This one only fires with the 4× trend, and only when the bar is at least
+ * `mult` times the prior average range, so the impulse can pay a round trip.
+ */
+export const engulfTrendEv = (k: SeriesCache, mult: number) =>
+  k.memo(`mc:engulf-trend:${mult}`, () => {
+    const tr = microTrend(k);
+    const rs = k.rangeSma(20);
+    const { o, h, l, c } = k.b;
+    return events(k.b.n, (i) => {
+      if (i < 1 || tr[i] === 0 || !fin(rs[i - 1]) || !(rs[i - 1] > 0)) return 0;
+      if (!(h[i] - l[i] >= mult * rs[i - 1])) return 0;
+      const bull = c[i - 1] < o[i - 1] && c[i] > o[i] && o[i] <= c[i - 1] && c[i] >= o[i - 1];
+      const bear = c[i - 1] > o[i - 1] && c[i] < o[i] && o[i] >= c[i - 1] && c[i] <= o[i - 1];
+      if (tr[i] > 0 && bull) return 1;
+      if (tr[i] < 0 && bear) return -1;
+      return 0;
+    });
+  });
+
+/** Inside-bar break only when it agrees with the 4× trend. */
+export const ibrkTrendEv = (k: SeriesCache) =>
+  k.memo("mc:ibrk-trend", () => {
+    const tr = microTrend(k);
+    const raw = ibrkEv(k);
+    return events(k.b.n, (i) => (raw[i] !== 0 && raw[i] === tr[i] ? raw[i] : 0));
+  });
+
+/**
+ * Two or three closes with the 4× trend whose combined move is at least
+ * `mult` times ATR(14). A one-bar poke is not enough to pay the cost.
+ */
+export const impulseTrendEv = (k: SeriesCache, bars: number, mult: number) =>
+  k.memo(`mc:impulse-trend:${bars}:${mult}`, () => {
+    const tr = microTrend(k);
+    const atr = k.atr(14);
+    const c = k.b.c;
+    return events(k.b.n, (i) => {
+      const count = Math.max(2, Math.round(bars));
+      if (i < count || tr[i] === 0 || !fin(atr[i]) || !(atr[i] > 0)) return 0;
+      const side = tr[i];
+      for (let j = i - count + 1; j <= i; j++) if (!(side * (c[j] - c[j - 1]) > 0)) return 0;
+      return Math.abs(c[i] - c[i - count]) >= mult * atr[i] ? side : 0;
+    });
+  });
+

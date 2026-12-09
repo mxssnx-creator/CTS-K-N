@@ -150,7 +150,7 @@ export function IndicationTab({ settings, handleSettingChange, getMinIndicationI
         <CardHeader>
           <CardTitle>Pattern, Fibonacci, forecast, geometric, trend combination</CardTitle>
           <CardDescription>
-            Each config is its own lane. A volume spike does not increase the order: size is cut toward the tape's own baseline. Micro reversal and Fibonacci stay smaller because they do not clear a 0.05% cost on their own.
+            Each config is its own lane. A volume spike does not increase the order: size is cut toward the tape's own baseline. Micro impulse is a three-close continuation that must clear about two round trips; reversal and Fibonacci stay smaller.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-2">

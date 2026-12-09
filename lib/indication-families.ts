@@ -9,6 +9,10 @@
  *   with no hold does not.
  * - A volume spike does not confirm a breakout. Volume is used only to
  *   shrink the order when the tape is hotter than its own baseline.
+ * - Minute-bar candle fades (engulfing, pin, inside bar) do not survive
+ *   costs in large scans. Micro entries here are continuations: three
+ *   closes the same way, and only when that impulse clears about two
+ *   round trips. Size stays at the micro weight.
  */
 
 export const INDICATION_FAMILY_NAMES = [
@@ -237,6 +241,28 @@ function geometric(closes: readonly number[], lookback: number, costPct: number)
   }]
 }
 
+function microImpulse(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
+  const window = slice(closes, lookback)
+  if (!window) return []
+  const older = window[window.length - 3]
+  const middle = window[window.length - 2]
+  const price = window[window.length - 1]
+  const up = price > middle && middle > older
+  const down = price < middle && middle < older
+  if (!up && !down) return []
+  const direction = up ? "long" : "short"
+  const movePct = Math.abs(price - older) / older * 100
+  if (movePct < costPct * 2 || !clearsNoise(movePct, window, costPct, 1.6)) return []
+  if (!lastPartAgrees(window, direction, 0.5)) return []
+  return [{
+    family: "pattern",
+    name: "micro_impulse",
+    direction,
+    range: lookback,
+    config: { lookback, pattern: "micro_impulse" },
+  }]
+}
+
 function patterns(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
   const window = slice(closes, lookback)
   if (!window) return []
@@ -299,7 +325,8 @@ function trendCombo(closes: readonly number[], lookback: number, lastPart: numbe
 const FIB_LOOKBACKS = [8, 13, 21, 34]
 const FORECAST_LOOKBACKS = [3, 4, 5, 20, 30]
 const GEOMETRIC_LOOKBACKS = [16, 32]
-const PATTERN_LOOKBACKS = [8, 16]
+const PATTERN_LOOKBACKS = [4, 6, 8, 16]
+const MICRO_IMPULSE_LOOKBACKS = [4, 6]
 const TREND_LOOKBACKS = [10, 20, 30]
 const TREND_LAST_PARTS = [0.2, 0.33, 0.5]
 
@@ -308,7 +335,10 @@ function collectFamilies(closes: readonly number[], settings: FamilyToggleSettin
   if (settings.fibonacci) for (const lookback of FIB_LOOKBACKS) out.push(...fibonacci(closes, lookback, settings.costPct))
   if (settings.forecast) for (const lookback of FORECAST_LOOKBACKS) out.push(...forecast(closes, lookback, settings.costPct))
   if (settings.geometric) for (const lookback of GEOMETRIC_LOOKBACKS) out.push(...geometric(closes, lookback, settings.costPct))
-  if (settings.pattern) for (const lookback of PATTERN_LOOKBACKS) out.push(...patterns(closes, lookback, settings.costPct))
+  if (settings.pattern) {
+    for (const lookback of PATTERN_LOOKBACKS) out.push(...patterns(closes, lookback, settings.costPct))
+    for (const lookback of MICRO_IMPULSE_LOOKBACKS) out.push(...microImpulse(closes, lookback, settings.costPct))
+  }
   if (settings.trendCombo) {
     for (const lookback of TREND_LOOKBACKS) {
       for (const lastPart of TREND_LAST_PARTS) out.push(...trendCombo(closes, lookback, lastPart, settings.costPct))
@@ -334,6 +364,7 @@ export function evaluateIndicationFamilies(
 
 export function signalHoldBars(signal: { name: string; range: number }): number {
   if (signal.name === "forecast_reversal") return 1
+  if (signal.name === "micro_impulse") return 3
   return Math.max(4, Math.min(signal.range, 20))
 }
 

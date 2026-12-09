@@ -688,6 +688,17 @@ export const COMMON_CATALOG = [
     "Engulfing bar at the prior N-bar extreme.", {
       period: range("Period", 20, 40, 20, 2, 400),
     }),
+  entry("microEngulfTrend", "structure", "event", ["mc-engulf-trend"], "Micro engulfing with the trend",
+    "Engulfing continuation with the 4× trend, and only when the bar is larger than the recent average range. Naked candle fades do not clear costs. Research: opt-in.", {
+      multiplier: range("Range multiple", 1.2, 1.5, 0.3, 0.5, 5, 0.1),
+    }, { defaultEnabled: false }),
+  entry("microInsideTrend", "structure", "event", ["mc-ibrk-trend"], "Micro inside-bar break with the trend",
+    "Inside-bar break only in the direction of the 4× trend. Research: opt-in.", {}, { defaultEnabled: false }),
+  entry("microImpulseTrend", "trend", "event", ["mc-impulse"], "Micro impulse with the trend",
+    "Two or three closes with the 4× trend whose combined move is a fraction of ATR, so a one-bar poke is ignored. Research: opt-in.", {
+      bars: range("Closes", 2, 3, 1, 2, 5),
+      multiplier: range("Move (ATR)", 0.6, 0.8, 0.2, 0.2, 5, 0.1),
+    }, { defaultEnabled: false }),
   entry("pinBar", "structure", "event", ["r-pin"], "Pin bar at an extreme",
     "Long-wick pin bar at the prior 20-bar extreme.", {
       wick: range("Wick ratio", 2, 2.5, 0.5, 0.5, 10, 0.1),
