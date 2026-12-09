@@ -101,6 +101,33 @@ function slice(closes: readonly number[], length: number): number[] | null {
   return window
 }
 
+function meanAbsBarPct(window: readonly number[]): number {
+  let sum = 0
+  for (let index = 1; index < window.length; index++) {
+    sum += Math.abs(window[index] - window[index - 1]) / window[index - 1] * 100
+  }
+  return window.length > 1 ? sum / (window.length - 1) : 0
+}
+
+/** Enough sign flips that a fade is the tape's own behavior, not a guess. */
+function reversalHeavy(window: readonly number[]): boolean {
+  let flips = 0
+  let compared = 0
+  for (let index = 2; index < window.length; index++) {
+    const previous = window[index - 1] - window[index - 2]
+    const current = window[index] - window[index - 1]
+    if (previous === 0 || current === 0) continue
+    compared += 1
+    if (previous * current < 0) flips += 1
+  }
+  return compared >= 6 && flips / compared >= 0.62
+}
+
+function clearsNoise(movePct: number, window: readonly number[], costPct: number, noiseMultiple: number): boolean {
+  const noise = meanAbsBarPct(window) * noiseMultiple
+  return movePct >= Math.max(costPct * 3, noise)
+}
+
 function lastPartAgrees(window: readonly number[], direction: "long" | "short", fraction: number): boolean {
   const count = Math.max(2, Math.floor(window.length * fraction))
   const part = window.slice(window.length - count)
@@ -108,7 +135,7 @@ function lastPartAgrees(window: readonly number[], direction: "long" | "short", 
   return direction === "long" ? move >= 0 : move <= 0
 }
 
-function fibonacci(closes: readonly number[], lookback: number): FamilySignal[] {
+function fibonacci(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
   const window = slice(closes, lookback)
   if (!window) return []
   let high = -Infinity
@@ -120,13 +147,16 @@ function fibonacci(closes: readonly number[], lookback: number): FamilySignal[] 
     if (price <= low) { low = price; lowAt = index }
   })
   const span = high - low
-  if (!(span > 0)) return []
-  const up = highAt > lowAt
   const price = window[window.length - 1]
+  const spanPct = span / price * 100
+  if (!(span > 0) || !clearsNoise(spanPct, window, costPct, Math.sqrt(window.length) * 2)) return []
+  const up = highAt > lowAt
   const out: FamilySignal[] = []
   for (const ratio of [0.382, 0.5, 0.618]) {
     const level = up ? high - span * ratio : low + span * ratio
     if (Math.abs(price - level) > span * 0.04) continue
+    const roomPct = Math.abs((up ? high : low) - price) / price * 100
+    if (roomPct < costPct * 2) continue
     const direction = up ? "long" : "short"
     if (!lastPartAgrees(window, direction, 0.2)) continue
     out.push({
@@ -147,7 +177,10 @@ function forecast(closes: readonly number[], lookback: number, costPct: number):
   const previous = window[window.length - 2]
   const lastMovePct = (price - previous) / previous * 100
   if (lookback <= 8) {
-    if (Math.abs(lastMovePct) < costPct) return []
+    const regime = slice(closes, Math.max(lookback, 16)) ?? window
+    const noise = meanAbsBarPct(regime)
+    if (Math.abs(lastMovePct) < Math.max(costPct * 4, noise * 2.5)) return []
+    if (!reversalHeavy(regime)) return []
     return [{
       family: "forecast",
       name: "forecast_reversal",
@@ -159,8 +192,12 @@ function forecast(closes: readonly number[], lookback: number, costPct: number):
   const slope = window[window.length - 1] - window[0]
   const direction = slope > 0 ? "long" : "short"
   if (!lastPartAgrees(window, direction, 0.33)) return []
+  const count = Math.max(2, Math.floor(window.length * 0.33))
+  const part = window.slice(window.length - count)
+  const partPct = Math.abs(part[part.length - 1] - part[0]) / part[0] * 100
+  if (partPct < costPct) return []
   const movePct = Math.abs(slope) / window[0] * 100
-  if (movePct < costPct) return []
+  if (!clearsNoise(movePct, window, costPct, Math.sqrt(window.length) * 3.2)) return []
   return [{
     family: "forecast",
     name: "forecast_drift",
@@ -182,12 +219,13 @@ function geometric(closes: readonly number[], lookback: number, costPct: number)
   const rightLow = Math.min(...right)
   const height = Math.max(leftHigh, rightHigh) - Math.min(leftLow, rightLow)
   if (!(height > 0)) return []
-  const heightPct = height / window[window.length - 1] * 100
-  if (heightPct < costPct) return []
+  const price = window[window.length - 1]
   const slope = (rightHigh - leftHigh + rightLow - leftLow) / 2
+  const heightPct = height / price * 100
+  const slopePct = Math.abs(slope) / price * 100
+  if (heightPct < costPct || !clearsNoise(slopePct, window, costPct, Math.sqrt(window.length) * 1.6)) return []
   const direction = slope >= 0 ? "long" : "short"
   const edge = direction === "long" ? Math.max(leftHigh, rightHigh) : Math.min(leftLow, rightLow)
-  const price = window[window.length - 1]
   const broke = direction === "long" ? price >= edge : price <= edge
   if (!broke || !lastPartAgrees(window, direction, 0.25)) return []
   return [{
@@ -199,25 +237,40 @@ function geometric(closes: readonly number[], lookback: number, costPct: number)
   }]
 }
 
-function patterns(closes: readonly number[], lookback: number): FamilySignal[] {
+function patterns(closes: readonly number[], lookback: number, costPct: number): FamilySignal[] {
   const window = slice(closes, lookback)
   if (!window) return []
   const mid = Math.floor(window.length / 2)
   const left = window.slice(0, mid)
   const right = window.slice(mid)
+  const price = window[window.length - 1]
+  const noise = meanAbsBarPct(window)
+  const need = Math.max(costPct * 6, noise * Math.sqrt(window.length) * 2.5)
   const out: FamilySignal[] = []
-  const higherLow = Math.min(...right) > Math.min(...left) && window[window.length - 1] > window[mid]
-  const lowerHigh = Math.max(...right) < Math.max(...left) && window[window.length - 1] < window[mid]
-  if (higherLow) {
+  const liftPct = (Math.min(...right) - Math.min(...left)) / price * 100
+  const dropPct = (Math.max(...left) - Math.max(...right)) / price * 100
+  if (liftPct >= need && price > window[mid]) {
     out.push({ family: "pattern", name: "higher_low", direction: "long", range: lookback, config: { lookback, pattern: "higher_low" } })
   }
-  if (lowerHigh) {
+  if (dropPct >= need && price < window[mid]) {
     out.push({ family: "pattern", name: "lower_high", direction: "short", range: lookback, config: { lookback, pattern: "lower_high" } })
   }
   const low = Math.min(...window)
-  const touches = window.filter((price) => Math.abs(price - low) / low <= 0.0015).length
-  if (touches >= 2 && window[window.length - 1] > low * 1.001) {
+  const high = Math.max(...window)
+  const lowTouches: number[] = []
+  const highTouches: number[] = []
+  window.forEach((bar, index) => {
+    if (Math.abs(bar - low) / low <= 0.0015) lowTouches.push(index)
+    if (Math.abs(bar - high) / high <= 0.0015) highTouches.push(index)
+  })
+  const separated = (indexes: number[]) => indexes.some((leftAt, index) => indexes.slice(index + 1).some((rightAt) => rightAt - leftAt >= 3))
+  const bouncePct = (price - low) / low * 100
+  const rejectPct = (high - price) / high * 100
+  if (separated(lowTouches) && bouncePct >= need && price > window[window.length - 2]) {
     out.push({ family: "pattern", name: "double_low", direction: "long", range: lookback, config: { lookback, pattern: "double_low" } })
+  }
+  if (separated(highTouches) && rejectPct >= need && price < window[window.length - 2]) {
+    out.push({ family: "pattern", name: "double_high", direction: "short", range: lookback, config: { lookback, pattern: "double_high" } })
   }
   return out
 }
@@ -228,8 +281,12 @@ function trendCombo(closes: readonly number[], lookback: number, lastPart: numbe
   const full = window[window.length - 1] - window[0]
   const direction = full > 0 ? "long" : "short"
   if (!lastPartAgrees(window, direction, lastPart)) return []
+  const count = Math.max(2, Math.floor(window.length * lastPart))
+  const part = window.slice(window.length - count)
+  const partPct = Math.abs(part[part.length - 1] - part[0]) / part[0] * 100
+  if (partPct < costPct) return []
   const movePct = Math.abs(full) / window[0] * 100
-  if (movePct < costPct) return []
+  if (!clearsNoise(movePct, window, costPct, Math.sqrt(window.length) * 3.2)) return []
   return [{
     family: "trend_combo",
     name: `trend_last_${lastPart}`,
@@ -246,22 +303,38 @@ const PATTERN_LOOKBACKS = [8, 16]
 const TREND_LOOKBACKS = [10, 20, 30]
 const TREND_LAST_PARTS = [0.2, 0.33, 0.5]
 
-/** Every enabled config, independently. Micro ranges are included, not dropped. */
-export function evaluateIndicationFamilies(
-  closes: readonly number[],
-  settings: FamilyToggleSettings,
-): FamilySignal[] {
+function collectFamilies(closes: readonly number[], settings: FamilyToggleSettings): FamilySignal[] {
   const out: FamilySignal[] = []
-  if (settings.fibonacci) for (const lookback of FIB_LOOKBACKS) out.push(...fibonacci(closes, lookback))
+  if (settings.fibonacci) for (const lookback of FIB_LOOKBACKS) out.push(...fibonacci(closes, lookback, settings.costPct))
   if (settings.forecast) for (const lookback of FORECAST_LOOKBACKS) out.push(...forecast(closes, lookback, settings.costPct))
   if (settings.geometric) for (const lookback of GEOMETRIC_LOOKBACKS) out.push(...geometric(closes, lookback, settings.costPct))
-  if (settings.pattern) for (const lookback of PATTERN_LOOKBACKS) out.push(...patterns(closes, lookback))
+  if (settings.pattern) for (const lookback of PATTERN_LOOKBACKS) out.push(...patterns(closes, lookback, settings.costPct))
   if (settings.trendCombo) {
     for (const lookback of TREND_LOOKBACKS) {
       for (const lastPart of TREND_LAST_PARTS) out.push(...trendCombo(closes, lookback, lastPart, settings.costPct))
     }
   }
   return out
+}
+
+function signalKey(signal: FamilySignal): string {
+  return `${signal.family}|${signal.name}|${signal.range}|${signal.direction}`
+}
+
+/** Every enabled config, independently. A signal that was already true on the previous bar is not repeated. */
+export function evaluateIndicationFamilies(
+  closes: readonly number[],
+  settings: FamilyToggleSettings,
+): FamilySignal[] {
+  const now = collectFamilies(closes, settings)
+  if (closes.length < 4) return now
+  const prior = new Set(collectFamilies(closes.slice(0, -1), settings).map(signalKey))
+  return now.filter((signal) => !prior.has(signalKey(signal)))
+}
+
+export function signalHoldBars(signal: { name: string; range: number }): number {
+  if (signal.name === "forecast_reversal") return 1
+  return Math.max(4, Math.min(signal.range, 20))
 }
 
 export function holdReturnPct(

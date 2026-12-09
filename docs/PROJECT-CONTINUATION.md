@@ -1,3 +1,9 @@
+## 2026-12-09 — Family gates after a one-position sim
+
+- A signal that was already true on the previous bar is not emitted again. Each config holds one position, then waits.
+- The move has to clear that window's own noise, not just the fee. On 36 synthetic tapes (chop, then drift, reversal, or more chop; 700 bars; cost 0.05%, one position per config) the book was 382 trades, mean about +0.54%, profit factor about 80. Trend, drift forecast, channel break and the stricter patterns carried it. Chop and reversal barely traded. Fibonacci still fires on a real swing whose last part has turned, and it did not qualify often enough on that tape to be part of the profit.
+- The drift in that tape is built in. This is not a live market result.
+
 ## 2026-12-09 — Extra indication families
 
 - Pattern, Fibonacci pullback, forecast, geometric channel and trend-plus-last-part each run as their own config, including the short lookbacks. They do not share state.
