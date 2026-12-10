@@ -3,7 +3,7 @@
  * Base, Main, Real and Exec each use that stage's own policy grid. A policy that
  * validates becomes its own Set, and the next stage only sees that Set's entries.
  */
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices } from "../lib/disjoint-last-n.ts"
 import {
   evaluateIndicationFamilies,
@@ -157,8 +157,21 @@ function equityOf(trades: LastNAdmittedTrade[]): number[] {
   return points.filter((_, index) => index % step === 0 || index === points.length - 1)
 }
 
+/** SIM_BARS=<dir> keeps fetched bars there and reuses them, so two runs compare on the same data. */
+async function cachedBars(symbol: string, start: number, end: number): Promise<Bar[]> {
+  const dir = process.env.SIM_BARS
+  if (!dir) return fetchBars(symbol, start, end)
+  const file = `${dir}/${symbol}-${INTERVAL}-${start}-${end}.json`
+  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as Bar[]
+  const bars = await fetchBars(symbol, start, end)
+  mkdirSync(dir, { recursive: true })
+  if (bars.length > 0) writeFileSync(file, JSON.stringify(bars))
+  return bars
+}
+
 async function main() {
-  const end = Date.now()
+  // SIM_END pins the window so two runs (before and after a change) see the same bars.
+  const end = Number(process.env.SIM_END) || Date.now()
   const start = end - DAYS * 24 * 60 * 60_000
   const settings = normalizeFamilySettings({})
   const signalConfigs = buildSignalRangeConfigs()
@@ -172,7 +185,7 @@ async function main() {
     const batch = SYMBOLS.slice(index, index + 5)
     const pages = await Promise.all(batch.map(async (symbol) => {
       try {
-        return { symbol, bars: await fetchBars(symbol, start, end), error: "" }
+        return { symbol, bars: await cachedBars(symbol, start, end), error: "" }
       } catch (error) {
         return { symbol, bars: [] as Bar[], error: error instanceof Error ? error.message : String(error) }
       }
@@ -271,7 +284,7 @@ async function main() {
     stageBook,
     sampleLanes: progress.sampleLanes.map((lane) => ({ ...lane, window: lane.window.map((net) => +net.toFixed(3)) })),
   }
-  const outDir = "/workspace/artifacts"
+  const outDir = process.env.SIM_OUT || "/workspace/artifacts"
   mkdirSync(outDir, { recursive: true })
   writeFileSync(`${outDir}/trade-sim-25x3d-lastn.json`, JSON.stringify(report))
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>25 symbols, 3 days, Last-N live progress</title>

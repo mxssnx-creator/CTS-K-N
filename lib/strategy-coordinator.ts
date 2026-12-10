@@ -3443,17 +3443,14 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
-        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
-        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
         const entries = freshActiveValidEntries(source.entries)
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // Complete new Set. Its entries are the open positions that are already above 1.
-        // Its measured book is only the window that just cleared, so the next stage starts there.
+        // Complete new Set. It starts empty and holds only the active-valid open positions (above 1).
+        // It carries no copy of the window that cleared: the next stage evaluates it from new on its own closes.
         const row: StrategySet = {
           ...laneSource,
           entries,
           entryCount: entries.length,
-          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
@@ -3523,10 +3520,13 @@ export class StrategyCoordinator {
     // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
     // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
     // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
-    // The same window stays the parent tape at every later stage until a Set has closes of its own: a Main/Real/Live
-    // lane judges its parent Set's results, and a parent that only just qualified has none yet.
+    // A lane Set made at Main/Real/Live is new: it is not given this window or the one that cleared. It holds the
+    // parent lane's active-valid positions, those close under its own key, and the next stage judges only those.
+    // Too few own closes is not evaluated (insufficient), so it waits for its own results.
     for (const { source } of parents) {
       const key = source.setKey
+      // Only a Base Set uses its bucket window. A lane Set is new: no tape until its own positions close.
+      if (source.lastNLane) continue
       if (!source.lastNBootstrap?.length) continue
       if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
       paperAll.set(key, source.lastNBootstrap)
