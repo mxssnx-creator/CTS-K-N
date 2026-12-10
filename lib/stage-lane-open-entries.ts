@@ -102,7 +102,13 @@ export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: stri
     }
   }
   const kept = openPositionsForLane(set, positions)
-  const after = entriesFromOpenPositions(kept)
+  const fresh = entriesFromOpenPositions(kept)
+  const freshIds = new Set(fresh.map((entry) => entry.id))
+  // Keep only opens already added that are still valid, then add the new ones.
+  // A base-set entry that is not an active open is never kept.
+  const still = set.entries.filter((entry) => freshIds.has(entry.id))
+  const have = new Set(still.map((entry) => entry.id))
+  const after = still.concat(fresh.filter((entry) => !have.has(entry.id)))
   set.entries = after
   set.entryCount = after.length
   return { before, after, kept: after.map((entry) => entry.id), dropped }

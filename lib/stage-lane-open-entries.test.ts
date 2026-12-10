@@ -27,17 +27,13 @@ test("a new stage set starts empty and is filled only with its open valid positi
   assert.deepEqual(diff.kept, ["open-valid", "open-on-lane"])
   assert.deepEqual(set.entries.map((entry) => entry.id), ["open-valid", "open-on-lane"])
   assert.equal(set.entryCount, 2)
+  const again = fillEmptyLaneSet(set, [
+    ...book,
+    { id: "open-later", setKey: parent, profitFactor: 1.3, status: "open" },
+    { id: "base-closed", setKey: parent, profitFactor: 2, status: "closed" },
+  ])
+  assert.deepEqual(again.kept, ["open-valid", "open-on-lane", "open-later"])
+  assert.equal(set.entries.some((entry) => entry.id === "base-closed"), false)
   assert.equal(set.entries[0].positionState, "open")
   assert.ok(set.entries.every((entry) => entry.profitFactor > 1))
-  const lines = [
-    `set ${laneKey}`,
-    `  created entries: []`,
-    ...book.map((position) => {
-      const kept = diff.kept.includes(position.id)
-      const reason = diff.dropped.find((row) => row.id === position.id)?.reason
-      return `  ${kept ? "+" : "-"} ${position.id}  ${kept ? "kept" : reason}`
-    }),
-    `  filled entries: [${diff.kept.join(", ")}]`,
-  ]
-  console.log(lines.join("\n"))
 })

@@ -258,7 +258,7 @@ test("the current window has to stay above 1 or the lane does not continue", () 
   assert.equal(failed.stages[0].laneSets, 0)
 })
 
-test("a new stage set is evaluated by its own copied entries", () => {
+test("a new stage set starts empty, keeps closed-order eval, and adds only valid opens", () => {
   const lane = { long: 0, short: 2, minimal: 0, shortPolarity: "positive" as const, minimalPolarity: "positive" as const }
   const trade = (entryTime: number, netPct: number) => ({
     symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
@@ -271,12 +271,19 @@ test("a new stage set is evaluated by its own copied entries", () => {
     positionCostPct: 0.1,
     stakeUsd: 10,
     trades: [0, 1, 2, 3].map((index) => trade(index * 2, 1.2)),
+    openPositions: [
+      { symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "valid", entryTime: 20, exitTime: 21, netPct: 0.4, booked: false },
+      { symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "under", entryTime: 22, exitTime: 23, netPct: -0.5, booked: false },
+    ],
   })
-  assert.equal(filled.stages[0].laneSets, 1)
-  assert.equal(filled.stages[0].laneEntries, 2)
+  assert.equal(filled.stages[0].setsCreatedEmpty, 1)
+  assert.equal(filled.stages[0].entriesFilledOpen, 1)
+  assert.equal(filled.stages[0].opensDroppedLowPf, 1)
+  assert.equal(filled.stages[0].laneEntries, 1)
   assert.equal(filled.stages[0].uniqueBookedTrades, 2)
+  assert.ok((filled.stages[0].bookedProfitFactor.value ?? 0) > 1 || filled.stages[0].bookedProfitFactor.infinite)
   assert.ok(filled.stages[1].laneSets >= 1)
-  assert.equal(filled.stages[1].laneEntries, 2)
+  assert.equal(filled.stages[1].entriesFilledOpen, 1)
   assert.equal(filled.stages[1].uniqueBookedTrades, 2)
   assert.ok((filled.stages[1].evalMinRatio ?? 0) + 1e-9 >= (filled.stages[1].appliedFloorMin ?? 0))
   assert.ok((filled.stages[1].bookedProfitFactor.value ?? 0) > 1 || filled.stages[1].bookedProfitFactor.infinite)

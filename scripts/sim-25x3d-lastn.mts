@@ -380,7 +380,7 @@ async function main() {
   .scroll{overflow:auto} code{font-size:11px;color:#d5e2f5}
 </style></head><body><main>
 <h1>Last-N live progress, 25 symbols, 3 days</h1>
-<p class="muted">${loaded.length} symbols, ${INTERVAL} BingX public bars, ${new Date(start).toISOString().slice(0, 16)} to ${new Date(end).toISOString().slice(0, 16)} UTC. Cost ${COST}% round trip. Every indication is processed. Configs that take the same bar the same way count once, so a Last-N window is not copies of one fill. A policy that validates becomes its own Set; the next stage sees only that Set's entries. Stage floors ${stageNames.map((stage) => `${stage} ${MAIN_TRADE_STAGE_PF_DEFAULTS[stage]}`).join(", ")}. Policies ${stageNames.map((stage) => `${stage} ${policiesByStage[stage].length}`).join(", ")}.</p>
+<p class="muted">${loaded.length} symbols, ${INTERVAL} BingX public bars, ${new Date(start).toISOString().slice(0, 16)} to ${new Date(end).toISOString().slice(0, 16)} UTC. Cost ${COST}% round trip. Every indication is processed. Configs that take the same bar the same way count once, so a Last-N window is not copies of one fill. Last-N evaluates closed orders. A new stage Set starts empty and is filled only with the active opens already above 1. Stage floors ${stageNames.map((stage) => `${stage} ${MAIN_TRADE_STAGE_PF_DEFAULTS[stage]}`).join(", ")}. Policies ${stageNames.map((stage) => `${stage} ${policiesByStage[stage].length}`).join(", ")}.</p>
 <div class="cards">
   ${[
     ["Symbols", String(loaded.length)],
@@ -405,7 +405,7 @@ ${progress.stages.map((row) => {
   }).join("")}
 </tbody></table></div>
 </section>
-<p class="muted">Before, a new lane Set copied its closed window. After, the Set is created empty and filled only with open positions whose profit factor is already above 1. A mark at or under 1 is dropped. The next stage reads that filled Set, not the closed window.</p>
+<p class="muted">Before, a new lane Set copied its closed window into the Set. After, the Set starts empty. Closed orders stay the evaluation. Only active opens already above 1 are added, and a later stage does the same from that related Set, not from the Base catalog.</p>
 <section><h2>Before and after: empty Sets filled with valid opens</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Before orders</th><th>Before PF</th><th>Before entries</th><th>Created</th><th>Dropped PF ≤ 1</th><th>After orders</th><th>After PF</th><th>After min ratio</th><th>After entries</th></tr></thead>
 <tbody>
@@ -414,7 +414,7 @@ ${progress.stages.map((row) => {
     return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.laneEntries ?? 0}</td><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.entriesFilledOpen ?? 0}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">A stage processes its own Sets. Last-N evaluates each Set's own entries, and the lanes are the configs that clear. A new Set receives a fresh copy of the entries that cleared. The next stage evaluates that copy. After PF is that evaluation, each order once. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
+<p class="muted">Last-N evaluates closed orders. A new stage Set starts empty and is related to its parent, but the parent's positions are not copied in. Only active opens already above 1 are added, and the next stage does the same. After PF is the closed orders, each order once. After entries are the opens added. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
 </section>
 <section><h2>Set diffs</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Before closed</th><th>Created</th><th>Dropped PF ≤ 1</th><th>Filled</th><th>Filled ratios</th></tr></thead>

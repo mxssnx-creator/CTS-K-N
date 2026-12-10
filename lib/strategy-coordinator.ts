@@ -3463,9 +3463,9 @@ export class StrategyCoordinator {
         const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
         const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // The new Set owns a fresh copy of the entries that just cleared. The next
-        // stage processes this Set and evaluates Last-N on that copy, then builds
-        // its lanes from that evaluation. It does not keep the parent catalog.
+        // The new Set starts empty. It is related to the parent, but the parent's
+        // positions are not copied. Only active opens already above 1 are added.
+        // Last-N for the next stage stays on the closed orders of this lane.
         const row: StrategySet = {
           ...laneSource,
           entries: [],
