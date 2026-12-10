@@ -380,3 +380,19 @@ test("a new stage set is created empty and filled only with active-valid open po
   assert.equal(filled.stages[1].entriesFilledOpen, 1)
   assert.equal(filled.admitted.filter((item) => item.stage === "main").length, 0)
 })
+
+test("a position joins a new Set when it becomes active and valid, not at entry", () => {
+  // Two wins close by 3. Then: x entered at 2 (lane not yet valid) but went above 1 at 5 (lane valid) -> joins;
+  // y entered at 4 while valid but never went above 1 -> joins nothing.
+  const trades = [
+    freshTrade(0, 1.5), freshTrade(1, 1.5, 3),
+    { ...freshTrade(2, 1.2, 9), validAt: 5 },
+    { ...freshTrade(4, -0.8, 10), validAt: null },
+  ]
+  const result = progressLastNLanes({
+    policiesByStage: { base: [short2], main: [], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades,
+  })
+  assert.deepEqual(result.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [2])
+  assert.equal(result.stages[0].laneEntries, 1)
+})

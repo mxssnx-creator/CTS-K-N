@@ -11,7 +11,7 @@ import {
   normalizeFamilySettings,
   signalHoldBars,
 } from "../lib/indication-families.ts"
-import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "../lib/main-trade-profit-factor.ts"
+import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
 import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, rangeTradePnl } from "../lib/range-indication-grids.ts"
 import { buildSignalRangeConfigs, dominatedDirection } from "../lib/signal-range-sets.ts"
 import { progressLastNLanes, type LastNAdmittedTrade, type LastNStage } from "../lib/trade-simulation/last-n-stage-score.ts"
@@ -23,7 +23,8 @@ const SYMBOLS = [
 ].map((base) => `${base}-USDT`)
 
 const COST = 0.08
-const DAYS = 3
+// SIM_DAYS up to 10: one 1000-bar page of 15m bars per symbol.
+const DAYS = Math.min(10, Math.max(1, Number(process.env.SIM_DAYS) || 3))
 const INTERVAL = "15m"
 const BAR_MS = 15 * 60_000
 const STAKE = 10
@@ -38,6 +39,7 @@ interface RawTrade {
   exitTime: number
   netPct: number
   booked: true
+  validAt: number | null
 }
 interface OpenPosition {
   symbol: string
@@ -48,6 +50,27 @@ interface OpenPosition {
   exitTime: number
   netPct: number
   booked: false
+  validAt: number | null
+}
+
+/** Mark (net %) when each position first became valid, keyed by trade identity. */
+const validMarks = new Map<string, number>()
+const tradeId = (t: { symbol: string; type: string; direction: string; rule: string; entryTime: number }) =>
+  `${t.symbol}|${t.type}|${t.direction}|${t.rule}|${t.entryTime}`
+
+/** First bar time after entry, up to `last`, where the open mark is above 1 (net of cost). Null: never. */
+function firstValidAt(bars: Bar[], bar: number, last: number, direction: "long" | "short", id?: string): number | null {
+  const entry = bars[bar]?.c
+  if (!(entry > 0)) return null
+  const sign = direction === "long" ? 1 : -1
+  for (let index = bar + 1; index <= last && index < bars.length; index++) {
+    const mark = (bars[index].c - entry) / entry * 100 * sign - COST
+    if (movePctToMainTradePfRatio(mark, COST) > 1) {
+      if (id) validMarks.set(id, mark)
+      return bars[index].t
+    }
+  }
+  return null
 }
 
 function unrealizedPct(closes: number[], bar: number, direction: "long" | "short"): number | null {
@@ -282,6 +305,7 @@ async function main() {
               exitTime: page.bars[page.bars.length - 1].t,
               netPct: entry.pnl,
               booked: false,
+              validAt: firstValidAt(page.bars, bar, page.bars.length - 1, entry.direction),
             })
             continue
           }
@@ -294,6 +318,9 @@ async function main() {
             exitTime: page.bars[Math.min(page.bars.length - 1, bar + entry.hold)].t,
             netPct: entry.pnl,
             booked: true,
+            // Before the exit bar: a position is filled while it is still open.
+            validAt: firstValidAt(page.bars, bar, Math.min(page.bars.length - 1, bar + entry.hold) - 1, entry.direction,
+              tradeId({ symbol: page.symbol, type: entry.family, direction: entry.direction, rule: entry.name, entryTime: page.bars[bar].t })),
           })
         }
       }
@@ -324,6 +351,11 @@ async function main() {
   const stageNames = LAST_N_STAGES.map((stage) => stage)
   const admittedOf = (stage: string) => progress.admitted.filter((trade) => trade.stage === stage)
   const stageBook = Object.fromEntries(stageNames.map((stage) => [stage, bookStats(admittedOf(stage))]))
+  // The ledger books a position from its entry. A new order opened when the position joined the Set (mark above 1)
+  // would only earn the rest of the move and pay the cost again: net - mark at join - cost.
+  const joinBook = Object.fromEntries(stageNames.map((stage) => [stage, bookStats(admittedOf(stage).map((trade) => ({
+    netPct: trade.netPct - (validMarks.get(tradeId(trade)) ?? 0) - (validMarks.has(tradeId(trade)) ? COST : 0),
+  })))]))
   const familyStage = (family: string, stage: string) => bookStats(admittedOf(stage).filter((trade) => trade.type === family))
   const symbolStage = (symbol: string, stage: string) => bookStats(admittedOf(stage).filter((trade) => trade.symbol === symbol))
   const days = [...new Set(book.map((trade) => new Date(trade.entryTime).toISOString().slice(0, 10)))].sort()
@@ -340,6 +372,7 @@ async function main() {
     coordinates: progress.coordinates,
     stages: progress.stages,
     stageBook,
+    joinBook,
     entryDiff: progress.stages.map((row) => {
       return {
         stage: row.stage,

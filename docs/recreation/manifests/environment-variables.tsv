@@ -532,6 +532,7 @@ SIGNAL_PROBE_SYMBOL	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.
 SIGNAL_PROBE_TIMEOUT_MS	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIM_BARS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_CONNECTION_ID	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_DAYS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_DUMP_TRADES	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_END	test-or-operator-tool	no	no	2	scripts/sim-25x3d-lastn.mts,scripts/simulate-trade-window.ts
 SIM_OUT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts

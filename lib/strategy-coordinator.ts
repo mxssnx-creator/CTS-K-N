@@ -3486,7 +3486,11 @@ export class StrategyCoordinator {
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        const filled = fillEmptyLaneSet(row, openBook)
+        // A lane under a Base Set fills from that Base Set's open positions. A lane under an earlier lane Set fills
+        // only from that Set's current active entries, never from the Base Set's whole book.
+        const filled = fillEmptyLaneSet(row, openBook, source.lastNLane
+          ? { parentEntryIds: new Set((source.entries ?? []).map(entry => String(entry.id))) }
+          : {})
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length

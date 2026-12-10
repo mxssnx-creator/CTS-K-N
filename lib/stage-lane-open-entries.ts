@@ -31,27 +31,40 @@ export function isActiveValidOpen(position: LaneOpenPosition): boolean {
 }
 
 /**
- * Positions that belong to this new lane: the ones open on the lane itself,
- * or still open on the parent Set this lane was created from. Another lane's
- * open position stays on that lane.
+ * Where a lane may take positions from. A lane under a Base Set takes positions open on that Base Set. A lane
+ * under an earlier lane Set (Main, Real) takes only that Set's current active entries: positions keep their Base
+ * key when they open, so a lane Set is never found by key. Positions opened on the lane itself always belong.
+ */
+export interface LaneFillSource {
+  /** Ids of the parent lane Set's current active entries. Absent when the parent is a Base Set. */
+  parentEntryIds?: ReadonlySet<string>
+}
+
+function belongsToLane(
+  position: LaneOpenPosition,
+  own: string,
+  parent: string,
+  source: LaneFillSource,
+): boolean {
+  const key = String(position.setKey || "").trim()
+  const parentKey = String(position.parentSetKey || "").trim()
+  if (key === own || parentKey === own) return true
+  if (source.parentEntryIds) return source.parentEntryIds.has(position.id)
+  return Boolean(parent) && (key === parent || (!key && parentKey === parent))
+}
+
+/**
+ * Positions that belong to this new lane: open, already above 1, and either open on the lane itself or one of
+ * its parent's active positions. Another lane's open position stays on that lane.
  */
 export function openPositionsForLane(
   lane: { setKey: string; parentSetKey?: string },
   positions: readonly LaneOpenPosition[],
+  source: LaneFillSource = {},
 ): LaneOpenPosition[] {
   const parent = String(lane.parentSetKey || "").trim()
   const own = String(lane.setKey || "").trim()
-  const kept: LaneOpenPosition[] = []
-  for (const position of positions) {
-    if (!isActiveValidOpen(position)) continue
-    const key = String(position.setKey || "").trim()
-    const parentKey = String(position.parentSetKey || "").trim()
-    const onThisLane = key === own || parentKey === own
-    const onParent = Boolean(parent) && (key === parent || parentKey === parent && !key)
-    if (!onThisLane && !onParent) continue
-    kept.push(position)
-  }
-  return kept
+  return positions.filter((position) => isActiveValidOpen(position) && belongsToLane(position, own, parent, source))
 }
 
 /** Fresh entry rows. The Set does not keep the position object. */
@@ -81,12 +94,17 @@ export interface LaneEntryDiff {
 export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: string; entries: StrategySetEntry[]; entryCount: number }>(
   set: T,
   positions: readonly LaneOpenPosition[],
+  source: LaneFillSource = {},
 ): LaneEntryDiff {
   const before = set.entries.slice()
   const dropped: LaneEntryDiff["dropped"] = []
   const parent = String(set.parentSetKey || "").trim()
   const own = String(set.setKey || "").trim()
   for (const position of positions) {
+    if (!belongsToLane(position, own, parent, source)) {
+      dropped.push({ id: position.id, reason: "open on another set" })
+      continue
+    }
     const state = stateOf(position)
     if (state !== "open" && state !== "active" && state !== "running") {
       dropped.push({ id: position.id, reason: state ? `not open (${state})` : "not open" })
@@ -94,18 +112,9 @@ export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: stri
     }
     if (!(Number(position.profitFactor) > 1)) {
       dropped.push({ id: position.id, reason: "profit factor is not above 1" })
-      continue
-    }
-    const key = String(position.setKey || "").trim()
-    const parentKey = String(position.parentSetKey || "").trim()
-    const onThisLane = key === own || parentKey === own
-    const onParent = Boolean(parent) && (key === parent || parentKey === parent && !key)
-    if (!onThisLane && !onParent) {
-      dropped.push({ id: position.id, reason: "open on another set" })
-      continue
     }
   }
-  const kept = openPositionsForLane(set, positions)
+  const kept = openPositionsForLane(set, positions, source)
   const after = entriesFromOpenPositions(kept)
   set.entries = after
   set.entryCount = after.length

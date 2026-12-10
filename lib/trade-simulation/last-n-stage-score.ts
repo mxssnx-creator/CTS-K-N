@@ -40,6 +40,12 @@ export interface LastNScoreTrade {
   booked: boolean
   /** Market-price take-profit in percent. One step is 0.1%. The stage ladder is calculated from this distance. */
   takeProfit?: number
+  /**
+   * First time the open position's mark was above 1 (active and valid). A lane's new Set takes the position at
+   * that moment if the lane is valid then. Null: never valid while open, so it joins no new Set. Absent: the
+   * entry time is used.
+   */
+  validAt?: number | null
 }
 
 export interface LastNCellScore {
@@ -577,6 +583,8 @@ interface ProgressClose {
   booked: boolean
   /** PositionCost ratio of an open mark. Above 1 is a valid open. Closed history has none. */
   profitFactor?: number
+  /** When the position became active and valid (mark above 1). Null: never. */
+  validAt: number | null
 }
 
 interface ProgressParent {
@@ -652,6 +660,7 @@ export function progressLastNLanes(input: {
       exitTime: trade.exitTime,
       netPct: trade.netPct,
       booked: trade.booked,
+      validAt: trade.validAt === undefined ? trade.entryTime : trade.validAt,
     }
     const group = groups.get(key)
     if (group) group.closes.push(close)
@@ -676,6 +685,7 @@ export function progressLastNLanes(input: {
         netPct: trade.netPct,
         booked: false,
         profitFactor: movePctToMainTradePfRatio(trade.netPct, input.positionCostPct),
+        validAt: trade.validAt === undefined ? trade.entryTime : trade.validAt,
       }
       const list = openByCoordinate.get(key)
       if (list) list.push(close)
@@ -738,7 +748,11 @@ export function progressLastNLanes(input: {
       floorSeen = true
       // Entries in the order they were taken. Each is judged on the closes known at its entry.
       const openIds = new Set(parent.open.map((position) => position.id))
-      const byEntry = [...parent.closes, ...parent.open].sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
+      // Positions in the order they became active and valid. Each joins a lane's new Set at that moment, judged
+      // on the parent's closes known then. A position never valid while open joins nothing.
+      const byEntry = [...parent.closes, ...parent.open]
+        .filter((position) => position.validAt !== null)
+        .sort((a, b) => (a.validAt as number) - (b.validAt as number) || a.exitTime - b.exitTime)
       const lanes: Array<{ entries: ProgressClose[]; open: ProgressClose[]; firstRatio: number; lastWindow: number[] } | undefined> =
         new Array(policies.length)
       const laneDropped = new Int32Array(policies.length)
@@ -746,7 +760,7 @@ export function progressLastNLanes(input: {
       let nets: number[] = []
       let states: PolicyState[] = []
       for (const trade of byEntry) {
-        const end = visibleEnd(parent.closes, trade.entryTime)
+        const end = visibleEnd(parent.closes, trade.validAt as number)
         if (end !== cachedEnd) {
           cachedEnd = end
           nets = newestNets(parent.closes, end)
