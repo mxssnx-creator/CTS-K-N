@@ -530,9 +530,11 @@ SIGNAL_PERFORMANCE_CACHE_MS	application-runtime	no	no	1	lib/signal-indication.ts
 SIGNAL_PROBE_CONCURRENCY	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIGNAL_PROBE_SYMBOL	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIGNAL_PROBE_TIMEOUT_MS	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
+SIM_BARS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_CONNECTION_ID	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_DUMP_TRADES	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
-SIM_END	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_END	test-or-operator-tool	no	no	2	scripts/sim-25x3d-lastn.mts,scripts/simulate-trade-window.ts
+SIM_OUT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_OUT_DIR	test-or-operator-tool	no	no	2	scripts/simulate-last-6h.ts,scripts/simulate-trade-window.ts
 SIM_PLAN	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_ROLE	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts

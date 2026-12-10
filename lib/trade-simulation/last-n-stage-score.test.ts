@@ -30,11 +30,13 @@ test("last signs are independent and a failed stage is not entered downstream", 
   assert.equal(base.bookedPassed, 1)
   assert.equal(base.last.find(cell => cell.count === 1 && cell.polarity === "negative")?.bookedPassed, 1)
   assert.equal(base.last.find(cell => cell.count === 1 && cell.polarity === "positive")?.bookedPassed, 0)
-  // Own downstream windows are empty, so they bootstrap from the ancestor and pass the same trade.
+  // A new stage starts empty. Main has no own closes yet, so it is not evaluated and does not pass.
   assert.equal(main.bookedEntered, 1)
-  assert.equal(main.bookedPassed, 1)
-  assert.equal(result.stages[2].bookedPassed, 1)
-  assert.equal(result.stages[3].bookedPassed, 1)
+  assert.equal(main.bookedPassed, 0)
+  assert.ok(main.insufficientEvaluations > 0)
+  assert.equal(main.qualifiedEvaluations, 0)
+  assert.equal(result.stages[2].bookedEntered, 0)
+  assert.equal(result.stages[3].bookedEntered, 0)
   assert.equal(main.last.find(cell => cell.polarity === "positive")?.bookedPassed, 0)
 })
 
@@ -56,8 +58,9 @@ test("a full window that fails the Last sign is not admitted and does not open t
   // The third trade still has a positive Last. The fourth sees that loss as its Last and fails a full window.
   assert.equal(result.stages[0].bookedEntered, 2)
   assert.equal(result.stages[0].bookedPassed, 1)
+  // Main's own window is the one Base pass so far: too few, so it does not pass.
   assert.equal(result.stages[1].bookedEntered, 1)
-  assert.equal(result.stages[1].bookedPassed, 1)
+  assert.equal(result.stages[1].bookedPassed, 0)
 })
 
 test("a validated negative Last keeps the set going and opens that lane's own entries", () => {
@@ -212,7 +215,8 @@ test("a later stage does not borrow Base trades the lane never kept", () => {
     symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
     entryTime, exitTime: entryTime + 1, netPct, booked: true,
   })
-  // Eight wins. The continued Set is the newest Short 2, both above 1. Short 6 is a different Set and is not given the earlier wins.
+  // Eight wins. Base Short 2 is valid from the third entry on, so its new Set holds those six
+  // entries only. Main Short 6 sees at most five of them closed: not evaluated, no lane.
   const trades = [0, 1, 2, 3, 4, 5, 6, 7].map((index) => trade(index * 2, 1.5))
   const result = progressLastNLanes({
     policiesByStage: { base: [base], main: [main], real: [], live: [] },
@@ -223,7 +227,9 @@ test("a later stage does not borrow Base trades the lane never kept", () => {
     trades,
   })
   assert.equal(result.stages[0].laneSets, 1)
-  assert.equal(result.stages[0].uniqueBookedTrades, 2)
+  assert.equal(result.stages[0].uniqueBookedTrades, 6)
+  assert.equal(result.stages[0].laneEntries, 6)
+  assert.ok(result.stages[1].insufficientEvaluations > 0)
   assert.ok((result.stages[0].bookedProfitFactor.value ?? 0) > 1 || result.stages[0].bookedProfitFactor.infinite)
   assert.ok((result.stages[0].evalMinRatio ?? 0) > 1)
   assert.equal(result.stages[1].laneSets, 0)
@@ -255,30 +261,122 @@ test("the current window has to stay above 1 or the lane does not continue", () 
     stakeUsd: 10,
     trades: [trade(0, 2), trade(2, 2), trade(4, -3), trade(6, -3)],
   })
-  assert.equal(failed.stages[0].laneSets, 0)
+  // Valid at the third entry (two wins known), so that entry is taken. Its loss closes the
+  // window below 1 and the fourth entry is not taken.
+  assert.equal(failed.stages[0].laneSets, 1)
+  assert.deepEqual(failed.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [4])
+  assert.ok(failed.stages[0].failedEvaluations + failed.stages[0].rejectedEvaluations > 0)
 })
 
-test("a new stage set is evaluated by its own copied entries", () => {
-  const lane = { long: 0, short: 2, minimal: 0, shortPolarity: "positive" as const, minimalPolarity: "positive" as const }
-  const trade = (entryTime: number, netPct: number) => ({
+
+const freshTrade = (entryTime: number, netPct: number, exitTime = entryTime + 1) => ({
+  symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
+  entryTime, exitTime, netPct, booked: true,
+})
+const short2: BlockPolicy = { long: 0, short: 2, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
+const freshPf = { base: 1.15, main: 1.2, real: 1.25, live: 1.3 }
+
+test("fresh sets: a new stage Set holds exactly the parent lane's active-valid entries", () => {
+  // Two wins validate Base; the next three entries are taken while valid. One of them is still
+  // open when later entries come in (exit 20), and it still belongs to the new Set.
+  const trades = [freshTrade(0, 1.5), freshTrade(2, 1.5), freshTrade(4, 1.5, 20), freshTrade(6, 1.5), freshTrade(8, 1.5)]
+  const result = progressLastNLanes({
+    policiesByStage: { base: [short2], main: [short2], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades,
+  })
+  const base = result.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime)
+  assert.deepEqual(base, [4, 6, 8])
+  assert.equal(result.stages[0].laneEntries, 3)
+  // Main starts empty: its first entry (4) sees no own close; entry 6 sees none (4 exits at 20);
+  // entry 8 sees one (6). None reach Short 2, so Main is never evaluated and has no lane.
+  assert.equal(result.stages[1].parents, 1)
+  assert.equal(result.stages[1].qualifiedEvaluations, 0)
+  assert.equal(result.stages[1].insufficientEvaluations, 3)
+  assert.equal(result.stages[1].laneSets, 0)
+  assert.equal(result.stages[1].bootstrappedEvaluations, 0)
+})
+
+test("fresh sets: entries taken while the lane was invalid never reach the next stage", () => {
+  // Valid, then a loss makes it invalid, then valid again.
+  const nets = [1.5, 1.5, 1.5, -3, 1.5, 1.5, 1.5, 1.5, 1.5]
+  const trades = nets.map((net, index) => freshTrade(index * 2, net))
+  const result = progressLastNLanes({
+    policiesByStage: { base: [short2], main: [short2], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades,
+  })
+  const base = result.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime)
+  // Valid at 4 and 6 (newest two known are wins). 8 and 10 see the loss. Valid again from 12.
+  assert.deepEqual(base, [4, 6, 12, 14, 16])
+  const main = result.admitted.filter((item) => item.stage === "main").map((item) => item.entryTime)
+  // Main's Set is only those five: 4 (+), 6 (-3), 12, 14, 16. Its own closes decide from new:
+  // at 12 and 14 the loss is in its Short 2, at 16 the newest two are wins.
+  assert.deepEqual(main, [16])
+  assert.ok(!main.includes(8) && !main.includes(10))
+})
+
+test("fresh sets: Main evaluates only its own closes, not the Base tape", () => {
+  // Base tape has many wins before the lane is valid. Main must not count them.
+  const trades = [0, 1, 2, 3, 4, 5].map((index) => freshTrade(index * 2, 1.5))
+  const result = progressLastNLanes({
+    policiesByStage: { base: [short2], main: [short2], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades,
+  })
+  // Base active entries: 4, 6, 8, 10. Main own closes known at 8: exits 5, 7 -> valid at 8 and 10.
+  assert.deepEqual(result.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [4, 6, 8, 10])
+  assert.deepEqual(result.admitted.filter((item) => item.stage === "main").map((item) => item.entryTime), [8, 10])
+})
+
+test("fresh sets: no lookahead, a later close never changes an earlier admission", () => {
+  const nets = [1.5, 1.5, 1.5, 1.5, -2, 1.5, 1.5, -2, 1.5, 1.5, 1.5]
+  const all = nets.map((net, index) => freshTrade(index * 2, net))
+  const run = (trades: typeof all) => progressLastNLanes({
+    policiesByStage: { base: [short2], main: [short2], real: [short2], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades,
+  }).admitted.map((item) => `${item.stage}@${item.entryTime}`)
+  const full = run(all)
+  for (let cut = 1; cut < all.length; cut++) {
+    const prefix = run(all.slice(0, cut))
+    const cutTime = all[cut - 1].entryTime
+    assert.deepEqual(prefix, full.filter((key) => Number(key.split("@")[1]) <= cutTime), `cut ${cut}`)
+  }
+})
+
+test("a new stage set is created empty and filled only with active-valid open positions", () => {
+  // Four closed wins: the lane is valid from the third entry. Two positions are still open at the
+  // end: one entered while the lane was valid, one entered while it was not (before two closes).
+  const trades = [0, 1, 2, 3].map((index) => freshTrade(index * 2, 1.2))
+  const open = (entryTime: number, netPct: number) => ({
     symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
-    entryTime, exitTime: entryTime + 1, netPct, booked: true as const,
+    entryTime, exitTime: 21, netPct, booked: false,
   })
   const filled = progressLastNLanes({
-    policiesByStage: { base: [lane], main: [lane], real: [], live: [] },
-    stages: LAST_N_STAGES,
-    stagePf: { base: 1.15, main: 1.2, real: 1.25, live: 1.3 },
-    positionCostPct: 0.1,
-    stakeUsd: 10,
-    trades: [0, 1, 2, 3].map((index) => trade(index * 2, 1.2)),
+    policiesByStage: { base: [short2], main: [short2], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10,
+    trades,
+    openPositions: [open(0.5, 0.3), open(20, 0.4), open(22, -0.5)],
   })
-  assert.equal(filled.stages[0].laneSets, 1)
-  assert.equal(filled.stages[0].laneEntries, 2)
-  assert.equal(filled.stages[0].uniqueBookedTrades, 2)
-  assert.ok(filled.stages[1].laneSets >= 1)
-  assert.equal(filled.stages[1].laneEntries, 2)
-  assert.equal(filled.stages[1].uniqueBookedTrades, 2)
-  assert.ok((filled.stages[1].evalMinRatio ?? 0) + 1e-9 >= (filled.stages[1].appliedFloorMin ?? 0))
-  assert.ok((filled.stages[1].bookedProfitFactor.value ?? 0) > 1 || filled.stages[1].bookedProfitFactor.infinite)
+  const base = filled.stages[0]
+  assert.equal(base.setsCreatedEmpty, 1)
+  // Only the open position taken while valid with a mark above 1. The one opened at 0.5 saw no
+  // closes; the one at 22 was taken while valid but its mark is under 1, so it is left out.
+  assert.equal(base.entriesFilledOpen, 1)
+  assert.equal(base.opensDroppedLowPf, 1)
+  assert.ok((base.openMinRatio ?? 0) > 1)
+  const diff = filled.laneDiffs?.find((row) => row.stage === "base")
+  assert.equal(diff?.createdEntries, 0)
+  assert.equal(diff?.filled, 1)
+  assert.equal(diff?.droppedLowPf, 1)
+  assert.equal(base.openOrders, 1)
+  assert.equal(base.setsStillEmpty, 0)
+  // Nothing is copied now; the old model would have copied its Short 2 window.
+  assert.equal(base.entriesCopiedBefore, 2)
+  // Active-valid closed entries (4, 6) plus the active-valid open one (20).
+  assert.equal(base.laneEntries, 3)
+  // An open position is not a close: it is not booked and is never part of a window.
+  assert.deepEqual(filled.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [4, 6])
+  // Main's Set is 4, 6 closed and 20 open. At 20 Main's own closes (4, 6) are valid, so Main takes
+  // the open position; nothing is booked there yet.
+  assert.equal(filled.stages[1].laneSets, 1)
+  assert.equal(filled.stages[1].entriesFilledOpen, 1)
+  assert.equal(filled.admitted.filter((item) => item.stage === "main").length, 0)
 })
-

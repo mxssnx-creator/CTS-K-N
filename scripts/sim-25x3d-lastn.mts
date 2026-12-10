@@ -3,7 +3,7 @@
  * Base, Main, Real and Exec each use that stage's own policy grid. A policy that
  * validates becomes its own Set, and the next stage only sees that Set's entries.
  */
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices } from "../lib/disjoint-last-n.ts"
 import {
   evaluateIndicationFamilies,
@@ -182,8 +182,21 @@ function equityOf(trades: LastNAdmittedTrade[]): number[] {
   return points.filter((_, index) => index % step === 0 || index === points.length - 1)
 }
 
+/** SIM_BARS=<dir> keeps fetched bars there and reuses them, so two runs compare on the same data. */
+async function cachedBars(symbol: string, start: number, end: number): Promise<Bar[]> {
+  const dir = process.env.SIM_BARS
+  if (!dir) return fetchBars(symbol, start, end)
+  const file = `${dir}/${symbol}-${INTERVAL}-${start}-${end}.json`
+  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as Bar[]
+  const bars = await fetchBars(symbol, start, end)
+  mkdirSync(dir, { recursive: true })
+  if (bars.length > 0) writeFileSync(file, JSON.stringify(bars))
+  return bars
+}
+
 async function main() {
-  const end = Date.now()
+  // SIM_END pins the window so two runs (before and after a change) see the same bars.
+  const end = Number(process.env.SIM_END) || Date.now()
   const start = end - DAYS * 24 * 60 * 60_000
   const settings = normalizeFamilySettings({})
   const signalConfigs = buildSignalRangeConfigs()
@@ -198,7 +211,7 @@ async function main() {
     const batch = SYMBOLS.slice(index, index + 5)
     const pages = await Promise.all(batch.map(async (symbol) => {
       try {
-        return { symbol, bars: await fetchBars(symbol, start, end), error: "" }
+        return { symbol, bars: await cachedBars(symbol, start, end), error: "" }
       } catch (error) {
         return { symbol, bars: [] as Bar[], error: error instanceof Error ? error.message : String(error) }
       }
@@ -296,14 +309,6 @@ async function main() {
     return true
   })
 
-  const copied = progressLastNLanes({
-    trades: book,
-    policiesByStage,
-    stages: LAST_N_STAGES,
-    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
-    positionCostPct: COST,
-    stakeUsd: STAKE,
-  })
   const progress = progressLastNLanes({
     trades: book,
     openPositions: opens,
@@ -336,23 +341,19 @@ async function main() {
     stages: progress.stages,
     stageBook,
     entryDiff: progress.stages.map((row) => {
-      const before = copied.stages.find((item) => item.stage === row.stage)
       return {
         stage: row.stage,
         setsCreatedEmpty: row.setsCreatedEmpty ?? 0,
         stillEmpty: row.setsStillEmpty ?? 0,
         filledOpen: row.entriesFilledOpen ?? 0,
         oldCopiedCloses: row.entriesCopiedBefore ?? 0,
-        oldLaneEntries: before?.laneEntries ?? 0,
-        newLaneEntries: row.laneEntries,
-        oldLanes: before?.laneSets ?? 0,
-        newLanes: row.laneSets,
-        oldOrders: before?.uniqueBookedTrades ?? 0,
-        oldProfitFactor: before?.bookedProfitFactor ?? null,
-        oldNet: before?.bookedNetUsd ?? 0,
-        afterOrders: row.uniqueBookedTrades,
-        afterProfitFactor: row.bookedProfitFactor,
-        afterMinRatio: row.evalMinRatio,
+        laneEntries: row.laneEntries,
+        lanes: row.laneSets,
+        closedOrders: row.uniqueBookedTrades,
+        closedProfitFactor: row.bookedProfitFactor,
+        closedNet: row.bookedNetUsd,
+        openOrders: row.openOrders ?? 0,
+        openProfitFactor: row.openProfitFactor ?? null,
         openNetPct: row.openNetPct ?? 0,
         droppedLowPf: row.opensDroppedLowPf ?? 0,
         openMinRatio: row.openMinRatio ?? null,
@@ -363,7 +364,7 @@ async function main() {
     sampleLanes: progress.sampleLanes.map((lane) => ({ ...lane, window: lane.window.map((net) => +net.toFixed(3)) })),
     laneDiffs: progress.laneDiffs ?? [],
   }
-  const outDir = "/workspace/artifacts"
+  const outDir = process.env.SIM_OUT || "/workspace/artifacts"
   mkdirSync(outDir, { recursive: true })
   writeFileSync(`${outDir}/trade-sim-25x3d-lastn.json`, JSON.stringify(report))
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>25 symbols, 3 days, Last-N live progress</title>
@@ -405,16 +406,15 @@ ${progress.stages.map((row) => {
   }).join("")}
 </tbody></table></div>
 </section>
-<p class="muted">Before, a new lane Set copied its closed window. After, the Set is created empty and filled only with open positions whose profit factor is already above 1. A mark at or under 1 is dropped. The next stage reads that filled Set, not the closed window.</p>
-<section><h2>Before and after: empty Sets filled with valid opens</h2><div class="scroll"><table>
-<thead><tr><th>Stage</th><th>Before orders</th><th>Before PF</th><th>Before entries</th><th>Created</th><th>Dropped PF ≤ 1</th><th>After orders</th><th>After PF</th><th>After min ratio</th><th>After entries</th></tr></thead>
+<p class="muted">A new lane Set is created with no entries. It is filled only with the entries its lane took while valid: those that closed later (closed orders, booked once per stage) and those still open at the end whose mark is already above 1 (open orders). The closed window that used to be copied in is not in the Set. The next stage evaluates the Set from new on its own closes. Window PF is the lowest PositionCost ratio that cleared the stage floor. Open PF is the mark-to-market of the distinct open orders.</p>
+<section><h2>Orders and profit factor</h2><div class="scroll"><table>
+<thead><tr><th>Stage</th><th>Closed orders</th><th>Closed PF</th><th>Closed net USD</th><th>Open orders</th><th>Open PF</th><th>Open net %</th><th>Dropped PF ≤ 1</th><th>Open min ratio</th><th>Window PF</th><th>Floor</th></tr></thead>
 <tbody>
 ${progress.stages.map((row) => {
-    const before = copied.stages.find((item) => item.stage === row.stage)
-    return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.laneEntries ?? 0}</td><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.entriesFilledOpen ?? 0}</td></tr>`
+    return `<tr><th>${row.stage}</th><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.bookedNetUsd}</td><td>${row.openOrders ?? 0}</td><td>${pfLabel(row.openProfitFactor)}</td><td>${row.openNetPct ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.openMinRatio ?? "–"}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.appliedFloorMin ?? "–"}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">A stage processes its own Sets. Last-N evaluates each Set's own entries, and the lanes are the configs that clear. A new Set receives a fresh copy of the entries that cleared. The next stage evaluates that copy. After PF is that evaluation, each order once. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
+<p class="muted">Raw book ${raw.trades} closed orders, profit factor ${raw.profitFactor}, net ${raw.net}%. ${opens.length} positions were still open. A lane takes an open position only if it was valid at that entry and the mark is above 1. Open orders are counted once per stage, not once per lane.</p>
 </section>
 <section><h2>Set diffs</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Before closed</th><th>Created</th><th>Dropped PF ≤ 1</th><th>Filled</th><th>Filled ratios</th></tr></thead>
@@ -457,23 +457,19 @@ ${families.map((family) => {
     })),
     openPositions: opens.length,
     entryDiff: progress.stages.map((row) => {
-      const before = copied.stages.find((item) => item.stage === row.stage)
       return {
         stage: row.stage,
         createdEmpty: row.setsCreatedEmpty ?? 0,
         stillEmpty: row.setsStillEmpty ?? 0,
         filledOpen: row.entriesFilledOpen ?? 0,
         oldCopied: row.entriesCopiedBefore ?? 0,
-        oldEntries: before?.laneEntries ?? 0,
-        newEntries: row.laneEntries,
-        oldLanes: before?.laneSets ?? 0,
-        newLanes: row.laneSets,
-        oldOrders: before?.uniqueBookedTrades ?? 0,
-        oldPf: pfLabel(before?.bookedProfitFactor),
-        oldNet: before?.bookedNetUsd ?? 0,
-        afterOrders: row.uniqueBookedTrades,
-        afterPf: pfLabel(row.bookedProfitFactor),
-        afterMin: row.evalMinRatio,
+        entries: row.laneEntries,
+        lanes: row.laneSets,
+        closedOrders: row.uniqueBookedTrades,
+        closedPf: pfLabel(row.bookedProfitFactor),
+        closedNet: row.bookedNetUsd,
+        openOrders: row.openOrders ?? 0,
+        openPf: pfLabel(row.openProfitFactor),
         openNet: row.openNetPct ?? 0,
         droppedLowPf: row.opensDroppedLowPf ?? 0,
         openMinRatio: row.openMinRatio,

@@ -13,6 +13,10 @@ export interface LaneOpenPosition {
   leverage?: number
   drawdownTime?: number
   confidence?: number
+  /** Needed to register the position as a member of the new lane Set, so its close is booked there. */
+  symbol?: string
+  direction?: "long" | "short"
+  indicationType?: string
 }
 
 function stateOf(position: LaneOpenPosition): string {

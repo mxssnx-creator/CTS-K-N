@@ -3378,6 +3378,9 @@ export class StrategyCoordinator {
           leverage: Number(position.leverage) || undefined,
           drawdownTime: Number(position.drawdown_time ?? position.drawdownTime) || undefined,
           confidence: Number(position.confidence),
+          symbol: String(position.symbol || "").trim() || undefined,
+          direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
+          indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
         })
       }
       return book
@@ -3396,6 +3399,9 @@ export class StrategyCoordinator {
     const choices = this._coordinationSettings.lastNLaneChoices?.[stage]
     if (!choices?.length || sources.length === 0) return { sets: sources, evaluated: sources.length, blockEvaluated: 0 }
     const openBook = await this.laneOpenPositions(isPrehistoric)
+    const openById = new Map(openBook.map(position => [position.id, position]))
+    // Filled positions become members of the new lane Set, so their closes are booked to its own ring.
+    const memberships: Array<{ positionId: string; setKey: string; parentSetKey: string }> = []
     const predecessor = LAST_N_STAGES.slice(0, LAST_N_STAGES.indexOf(stage)).reverse()
       .find(value => this._coordinationSettings.lastNLaneChoices?.[value].length)
     const retention = stageLastNRetention(choices)
@@ -3460,17 +3466,14 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
-        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
-        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // The new Set owns a fresh copy of the entries that just cleared. The next
-        // stage processes this Set and evaluates Last-N on that copy, then builds
-        // its lanes from that evaluation. It does not keep the parent catalog.
+        // The new Set is created empty and is filled after, from the live book, with only the active-valid
+        // open positions (above 1). It carries no copy of the window that cleared: the next stage evaluates
+        // it from new on its own closes, and too few own closes is not evaluated.
         const row: StrategySet = {
           ...laneSource,
           entries: [],
           entryCount: 0,
-          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
@@ -3487,6 +3490,7 @@ export class StrategyCoordinator {
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length
+          for (const positionId of filled.kept) memberships.push({ positionId, setKey, parentSetKey: source.setKey })
         }
         if (stage === "real" || stage === "live") {
           row.rowStage = stage
@@ -3544,10 +3548,13 @@ export class StrategyCoordinator {
     // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
     // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
     // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
-    // The same window stays the parent tape at every later stage until a Set has closes of its own: a Main/Real/Live
-    // lane judges its parent Set's results, and a parent that only just qualified has none yet.
+    // A lane Set made at Main/Real/Live is new: it is not given this window or the one that cleared. It holds the
+    // parent lane's active-valid positions, those close under its own key, and the next stage judges only those.
+    // Too few own closes is not evaluated (insufficient), so it waits for its own results.
     for (const { source } of parents) {
       const key = source.setKey
+      // Only a Base Set uses its bucket window. A lane Set is new: no tape until its own positions close.
+      if (source.lastNLane) continue
       if (!source.lastNBootstrap?.length) continue
       if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
       paperAll.set(key, source.lastNBootstrap)
@@ -3625,7 +3632,47 @@ export class StrategyCoordinator {
       }
     }
     if (candidates.length > 0) await evaluateBatch()
+    await this.registerLaneMemberships(memberships, openById)
     return { sets, evaluated, blockEvaluated }
+  }
+
+  /** Lane membership already written this process. The ledger is idempotent; this only saves the round trips. */
+  private readonly _laneMembers = new Set<string>()
+
+  /**
+   * An open position filled into a new lane Set joins that Set's ledger. When it closes, its result is booked to
+   * the lane Set's own ring, so the next stage evaluates this Set on its own closed orders, not the parent's.
+   */
+  private async registerLaneMemberships(
+    memberships: ReadonlyArray<{ positionId: string; setKey: string; parentSetKey: string }>,
+    openById: ReadonlyMap<string, LaneOpenPosition>,
+  ): Promise<void> {
+    const pending = memberships.filter(({ positionId, setKey }) => !this._laneMembers.has(`${positionId}\u0000${setKey}`))
+    if (pending.length === 0) return
+    const { recordStrategyPositionEntry } = await import("@/lib/pos-history")
+    for (let start = 0; start < pending.length; start += 64) {
+      await Promise.all(pending.slice(start, start + 64).map(async ({ positionId, setKey, parentSetKey }) => {
+        const position = openById.get(positionId)
+        if (!position?.symbol || !position.direction) return
+        try {
+          await recordStrategyPositionEntry({
+            connectionId: this.connectionId,
+            positionId,
+            entryId: `${positionId}:member:${setKey}`,
+            setKey,
+            parentSetKey,
+            symbol: position.symbol,
+            indicationType: position.indicationType || setKey.split("|")[1] || "unknown",
+            direction: position.direction,
+            countGlobalPosition: false,
+          })
+          this._laneMembers.add(`${positionId}\u0000${setKey}`)
+        } catch {
+          // Retried on the next pass; the entry id keeps it from being booked twice.
+        }
+      }))
+    }
+    if (this._laneMembers.size > 200_000) this._laneMembers.clear()
   }
 
   /**
