@@ -215,6 +215,7 @@ async function main() {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
         const entries: { family: string; name: string; direction: "long" | "short"; hold: number; pnl: number; open?: boolean }[] = []
         for (const signal of evaluateIndicationFamilies(closes.slice(0, bar + 1), settings)) {
+          if (signal.family === "range") continue
           const hold = signalHoldBars(signal)
           const pnl = holdReturnPct(closes, bar, signal.direction, hold, COST)
           if (pnl === null || !Number.isFinite(pnl)) {
