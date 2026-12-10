@@ -24,7 +24,7 @@ import {
   type StageLastNLane,
   type StageLastNTape,
 } from "@/lib/stage-last-n-lineage"
-import { fillEmptyLaneSet, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
+import { fillEmptyLaneSet, opensForNextStage, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
@@ -3368,11 +3368,12 @@ export class StrategyCoordinator {
       for (const position of active) {
         const id = String(position?.id || position?.position_id || "").trim()
         if (!id) continue
+        const storedFactor = Number(position.profit_factor ?? position.profitFactor ?? position.effective_profit_factor)
         book.push({
           id,
           setKey: String(position.strategy_set_key || position.strategySetKey || position.setKey || "").trim() || undefined,
           parentSetKey: String(position.parent_set_key || position.parentSetKey || "").trim() || undefined,
-          profitFactor: Number(position.profit_factor ?? position.profitFactor ?? position.effective_profit_factor),
+          profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
           leverage: Number(position.leverage) || undefined,
@@ -3483,7 +3484,7 @@ export class StrategyCoordinator {
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        const filled = fillEmptyLaneSet(row, openBook)
+        const filled = fillEmptyLaneSet(row, opensForNextStage(source, openBook))
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length
@@ -3539,13 +3540,9 @@ export class StrategyCoordinator {
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
     assertStrategyGenerationCurrent(shouldContinue)
-    // Cold start. A Base Set has no result ring of its own until one of its positions has closed, and only Sets
-    // that passed the gate open positions, so lanes judged on Set rings alone could never qualify on a fresh
-    // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
-    // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
-    // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
-    // The same window stays the parent tape at every later stage until a Set has closes of its own: a Main/Real/Live
-    // lane judges its parent Set's results, and a parent that only just qualified has none yet.
+    // A lane Set is evaluated on its own closed orders. That window is installed
+    // only while the Set has no closes of its own. The Base ring is not read
+    // for a lane, and the Set's entries stay the active opens, not those closes.
     for (const { source } of parents) {
       const key = source.setKey
       if (!source.lastNBootstrap?.length) continue

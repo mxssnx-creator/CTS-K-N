@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { fillEmptyLaneSet, type LaneOpenPosition } from "./stage-lane-open-entries.ts"
+import { fillEmptyLaneSet, opensForNextStage, type LaneOpenPosition } from "./stage-lane-open-entries.ts"
 
 const parent = "BTCUSDT|pattern|long"
 const laneKey = `${parent}#lastn-main:l0:s4p:m1p:a4`
@@ -36,4 +36,24 @@ test("a new stage set starts empty and is filled only with its open valid positi
   assert.equal(set.entries.some((entry) => entry.id === "base-closed"), false)
   assert.equal(set.entries[0].positionState, "open")
   assert.ok(set.entries.every((entry) => entry.profitFactor > 1))
+})
+
+test("the next stage receives opens the parent already accepted, not the base catalog", () => {
+  const parentKey = `${parent}#lastn-main:l0:s4p:m1p:a4`
+  const book: LaneOpenPosition[] = [
+    { id: "still-open", setKey: parent, profitFactor: 1.4, status: "open" },
+    { id: "other", setKey: "ETHUSDT|pattern|short", profitFactor: 1.8, status: "open" },
+  ]
+  const positions = opensForNextStage({
+    setKey: parentKey,
+    entries: [
+      { id: "still-open", profitFactor: 1.4, positionState: "open" },
+      { id: "catalog", profitFactor: 1.9, positionState: "new" },
+      { id: "closed", profitFactor: 2, positionState: "closed" },
+      { id: "low", profitFactor: 0.7, positionState: "open" },
+    ],
+  }, book)
+  const lane = { setKey: `${parentKey}#lastn-real:l0:s4p:m1p:a4`, parentSetKey: parentKey, entries: [] as { id: string }[], entryCount: 0 }
+  const filled = fillEmptyLaneSet(lane, positions)
+  assert.deepEqual(filled.kept, ["still-open"])
 })

@@ -50,6 +50,51 @@ export function openPositionsForLane(
   return kept
 }
 
+/**
+ * Opens the next stage may add. The live book is still keyed to the Set that
+ * opened the position, so an open already accepted on the parent is tagged to
+ * that parent. Catalog rows (not open, or not above 1) are not carried.
+ */
+export function opensForNextStage(
+  parent: {
+    setKey: string
+    entries?: readonly { id?: string; profitFactor?: number; positionState?: string; sizeMultiplier?: number; leverage?: number; drawdownTime?: number; confidence?: number }[]
+  },
+  book: readonly LaneOpenPosition[],
+): LaneOpenPosition[] {
+  const accepted = new Set<string>()
+  for (const entry of parent.entries ?? []) {
+    const id = String(entry.id || "").trim()
+    if (!id) continue
+    if (!isActiveValidOpen({ id, profitFactor: entry.profitFactor, positionState: entry.positionState })) continue
+    accepted.add(id)
+  }
+  const out: LaneOpenPosition[] = []
+  const seen = new Set<string>()
+  for (const position of book) {
+    const id = String(position.id || "").trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(accepted.has(id) ? { ...position, setKey: parent.setKey } : position)
+  }
+  for (const entry of parent.entries ?? []) {
+    const id = String(entry.id || "").trim()
+    if (!accepted.has(id) || seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      setKey: parent.setKey,
+      profitFactor: Number(entry.profitFactor),
+      status: "open",
+      sizeMultiplier: entry.sizeMultiplier,
+      leverage: entry.leverage,
+      drawdownTime: entry.drawdownTime,
+      confidence: entry.confidence,
+    })
+  }
+  return out
+}
+
 /** Fresh entry rows. The Set does not keep the position object. */
 export function entriesFromOpenPositions(positions: readonly LaneOpenPosition[]): StrategySetEntry[] {
   return positions.map((position) => ({
