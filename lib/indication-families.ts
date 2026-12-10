@@ -15,12 +15,15 @@
  *   round trips. Size stays at the micro weight.
  */
 
+import { trendBreakReading } from "@/lib/trend-break-situation"
+
 export const INDICATION_FAMILY_NAMES = [
   "pattern",
   "fibonacci",
   "forecast",
   "geometric",
   "trend_combo",
+  "trend_break",
 ] as const
 
 export type IndicationFamily = (typeof INDICATION_FAMILY_NAMES)[number]
@@ -32,6 +35,7 @@ export const FAMILY_VOLUME_DEFAULTS: Record<IndicationFamily, number> = {
   forecast: 0.4,
   geometric: 1,
   trend_combo: 1,
+  trend_break: 1,
 }
 
 export interface FamilySignal {
@@ -48,6 +52,7 @@ export interface FamilyToggleSettings {
   forecast: boolean
   geometric: boolean
   trendCombo: boolean
+  trendBreak: boolean
   costPct: number
 }
 
@@ -69,6 +74,7 @@ export function normalizeFamilySettings(raw: Record<string, unknown> | null | un
     forecast: flag(source.familyForecastEnabled),
     geometric: flag(source.familyGeometricEnabled),
     trendCombo: flag(source.familyTrendComboEnabled),
+    trendBreak: flag(source.familyTrendBreakEnabled),
     costPct: Math.min(5, Math.max(0, finite(source.familyCostPct, 0.05))),
   }
 }
@@ -330,6 +336,28 @@ const MICRO_IMPULSE_LOOKBACKS = [4, 6]
 const TREND_LOOKBACKS = [10, 20, 30]
 const TREND_LAST_PARTS = [0.2, 0.33, 0.5]
 
+const TREND_BREAK_LOOKBACKS = [12, 24, 36]
+
+function trendBreak(closes: readonly number[], lookback: number, costPct: number, end = closes.length): FamilySignal[] {
+  const reading = trendBreakReading(closes, lookback, 0.33, end)
+  if (!reading) return []
+  if (reading.priceDrawdownPct > costPct * 8) return []
+  if (reading.activityRatio < 0.8 || reading.prehistoricRatio < 0.8) return []
+  return [{
+    family: "trend_break",
+    name: "trend_break",
+    direction: reading.direction,
+    range: lookback,
+    config: {
+      lookback,
+      lastPart: reading.lastPart,
+      priceDrawdownPct: Number(reading.priceDrawdownPct.toFixed(4)),
+      activityRatio: Number(reading.activityRatio.toFixed(4)),
+      prehistoricRatio: Number(reading.prehistoricRatio.toFixed(4)),
+    },
+  }]
+}
+
 function collectFamilies(closes: readonly number[], settings: FamilyToggleSettings, end = closes.length): FamilySignal[] {
   const out: FamilySignal[] = []
   if (settings.fibonacci) for (const lookback of FIB_LOOKBACKS) out.push(...fibonacci(closes, lookback, settings.costPct, end))
@@ -343,6 +371,9 @@ function collectFamilies(closes: readonly number[], settings: FamilyToggleSettin
     for (const lookback of TREND_LOOKBACKS) {
       for (const lastPart of TREND_LAST_PARTS) out.push(...trendCombo(closes, lookback, lastPart, settings.costPct, end))
     }
+  }
+  if (settings.trendBreak) {
+    for (const lookback of TREND_BREAK_LOOKBACKS) out.push(...trendBreak(closes, lookback, settings.costPct, end))
   }
   return out
 }

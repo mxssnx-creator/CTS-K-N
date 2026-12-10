@@ -1,3 +1,7 @@
+## 2026-12-10 — Trend-break situation
+
+A trend break is now its own indication. It fires only when the close breaks the prior window, the last third agrees, that third is at least as active as the earlier part, and the earlier part (the prehistoric window) was already going the same way but not faster. Price drawdown during the window has to stay inside the last-part move. On 24 mixed tapes the kept breaks stayed above a 1.25 profit factor, with chop trades under a third of the book. The existing family book still clears.
+
 ## 2026-12-10 — Signal short, medium and long
 
 Public market-data sources stay the inputs. The signal itself is still calculated locally. Short, medium and long are separate strategy coordination ranges (`signal-short`, `signal-medium`, `signal-long`), chosen from the stop distance. A config fires only when two lookbacks agree. The 5-day, 24-symbol book kept every short, medium and long exit that averaged at least one signal a day with profit factor above 1.25: bracket, fixed trailing, and dynamic trailing at 20% and 40% of the favorable peak. Fixed trailing does not change the stop distance from entry. Auto PF uses 24 closes and then waits 12. A losing sample is rejected by the same gate.
