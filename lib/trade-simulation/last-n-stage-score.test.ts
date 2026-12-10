@@ -284,8 +284,14 @@ test("a new stage set is created empty and filled only with opens above 1", () =
   assert.equal(filled.laneDiffs?.[0].beforeClosed, 2)
   assert.equal(filled.laneDiffs?.[0].filled, 1)
   assert.ok((filled.stages[0].openMinRatio ?? 0) > 1)
-  // The next stage reads the one open that was filled, not the four closed trades.
-  assert.equal(filled.stages[1].laneSets, 0)
+  assert.ok((filled.stages[0].bookedProfitFactor.value ?? 0) > 1 || filled.stages[0].bookedProfitFactor.infinite)
+  // The next stage scores the window that cleared, so its profit factor stays above the higher floor.
+  // The Set is still filled only with the open that is above 1.
+  assert.ok(filled.stages[1].laneSets >= 1)
+  assert.equal(filled.stages[1].entriesFilledOpen, 1)
   assert.equal(filled.stages[1].opensDroppedLowPf, 0)
+  assert.ok((filled.stages[1].evalMinRatio ?? 0) + 1e-9 >= (filled.stages[1].appliedFloorMin ?? 0))
+  assert.ok((filled.stages[1].evalMinRatio ?? 0) + 1e-9 >= (filled.stages[0].appliedFloorMin ?? 0))
+  assert.ok((filled.stages[1].bookedProfitFactor.value ?? 0) > 1 || filled.stages[1].bookedProfitFactor.infinite)
 })
 

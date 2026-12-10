@@ -350,8 +350,9 @@ async function main() {
         oldOrders: before?.uniqueBookedTrades ?? 0,
         oldProfitFactor: before?.bookedProfitFactor ?? null,
         oldNet: before?.bookedNetUsd ?? 0,
-        openOrders: row.openOrders ?? 0,
-        openProfitFactor: row.openProfitFactor ?? null,
+        afterOrders: row.uniqueBookedTrades,
+        afterProfitFactor: row.bookedProfitFactor,
+        afterMinRatio: row.evalMinRatio,
         openNetPct: row.openNetPct ?? 0,
         droppedLowPf: row.opensDroppedLowPf ?? 0,
         openMinRatio: row.openMinRatio ?? null,
@@ -410,10 +411,10 @@ ${progress.stages.map((row) => {
 <tbody>
 ${progress.stages.map((row) => {
     const before = copied.stages.find((item) => item.stage === row.stage)
-    return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.laneEntries ?? 0}</td><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.openOrders ?? 0}</td><td>${pfLabel(row.openProfitFactor)}</td><td>${row.openMinRatio ?? "–"}</td><td>${row.laneEntries}</td></tr>`
+    return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.laneEntries ?? 0}</td><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.entriesFilledOpen ?? 0}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">Raw book ${raw.trades} closed orders, profit factor ${raw.profitFactor}, net ${raw.net}%. ${opens.length} positions were still open. After orders are distinct opens above 1. Before entries count the closed rows that used to be copied in, including the same close written into many lanes.</p>
+<p class="muted">Before PF is the old Set, which copied the closed window. After PF is the same window counted once, under the next higher floor, so it stays above 1 and rises with the stage. After orders are those window orders. The Set itself is still created empty and filled only with opens already above 1. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
 </section>
 <section><h2>Set diffs</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Before closed</th><th>Created</th><th>Dropped PF ≤ 1</th><th>Filled</th><th>Filled ratios</th></tr></thead>
@@ -470,8 +471,9 @@ ${families.map((family) => {
         oldOrders: before?.uniqueBookedTrades ?? 0,
         oldPf: pfLabel(before?.bookedProfitFactor),
         oldNet: before?.bookedNetUsd ?? 0,
-        openOrders: row.openOrders ?? 0,
-        openPf: pfLabel(row.openProfitFactor),
+        afterOrders: row.uniqueBookedTrades,
+        afterPf: pfLabel(row.bookedProfitFactor),
+        afterMin: row.evalMinRatio,
         openNet: row.openNetPct ?? 0,
         droppedLowPf: row.opensDroppedLowPf ?? 0,
         openMinRatio: row.openMinRatio,

@@ -1,3 +1,7 @@
+## 2026-12-10 — After PF rises with the stage again
+
+The open fill had become the scoring tape, so the stage profit factor was either infinite or stuck. A new Set is still created empty and filled only with opens above 1. The profit factor is the validating window, each order once. On the 25-symbol, 3-day book that is Base 1.505, Main 1.540, Real 1.555, Live 1.556. The lowest window ratio rises with the floor: 1.102, 1.113, 1.126, 1.138. The raw book is still a loss, profit factor 0.646.
+
 ## 2026-12-10 — Before and after the empty Set
 
 The sim was writing every open mark into the new Set, including marks at or under 1, and a later stage read that whole coordinate book again. A new Set is created empty. Only an open position whose profit factor is already above 1 is filled in. 90 Base opens were dropped for that. The closed window is the before column, not the Set.

@@ -599,6 +599,8 @@ interface ProgressParent {
   closes: ProgressClose[]
   /** Same closes. Kept so a caller that still reads the ancestor sees this Set, not an older tape. */
   ancestor: ProgressClose[]
+  /** Open positions carried by this Set. Not the scoring tape. */
+  opens: ProgressClose[]
   /** PositionCost ratio of the window that created this Set. Absent on the raw coordinate. */
   validatedRatio?: number
 }
@@ -700,6 +702,7 @@ export function progressLastNLanes(input: {
       floors: stageFloorsForTakeProfit(group.takeProfit > 0 ? group.takeProfit : undefined, input.stagePf),
       closes: group.closes,
       ancestor: group.closes,
+      opens: fillFromOpen ? (openByCoordinate.get(coordinate) ?? []) : [],
     })
   }
 
@@ -762,12 +765,10 @@ export function progressLastNLanes(input: {
           evalCount++
           if (ratio < evalMin) evalMin = ratio
           const window = parent.closes.slice(parent.closes.length - required[index]).map((close) => ({ ...close }))
-          // A later stage fills from the opens that Set already kept. Base fills from
-          // the coordinate book. Either way the Set is created empty, then only an
-          // open whose profit factor is above 1 is written in. The closed window is not.
-          const openSource = fillFromOpen
-            ? (parent.validatedRatio != null ? parent.closes : (openByCoordinate.get(parent.coordinate) ?? []))
-            : null
+          // The Set is created empty and filled only with opens already above 1.
+          // The window that cleared stays the scoring tape, so the next stage's
+          // profit factor is that window under the next higher floor, not the open marks.
+          const openSource = fillFromOpen ? parent.opens : null
           const openEntries: ProgressClose[] = []
           let droppedHere = 0
           if (openSource) {
@@ -791,8 +792,8 @@ export function progressLastNLanes(input: {
             if (openEntries.length === 0) setsStillEmpty++
             for (const trade of openEntries) {
               if (!seenOpen.has(trade.id)) seenOpen.set(trade.id, trade.netPct)
-              const ratio = Number(trade.profitFactor)
-              if (ratio < openMinRatio) openMinRatio = ratio
+              const openRatio = Number(trade.profitFactor)
+              if (openRatio < openMinRatio) openMinRatio = openRatio
             }
             const diff = {
               stage,
@@ -813,7 +814,6 @@ export function progressLastNLanes(input: {
               laneDiffs.push(diff)
             }
           }
-          if (entries.length === 0) continue
           laneSets++
           laneEntries += entries.length
           lanesClearingPositionCost++
@@ -822,7 +822,7 @@ export function progressLastNLanes(input: {
           let bookedEntries = 0
           let wins = 0
           let losses = 0
-          for (const trade of entries) {
+          for (const trade of window) {
             if (!trade.booked) continue
             bookedEntries++
             bookedNet += trade.netPct
@@ -866,8 +866,9 @@ export function progressLastNLanes(input: {
             coordinate: parent.coordinate,
             takeProfit: parent.takeProfit,
             floors: parent.floors,
-            closes: entries,
-            ancestor: entries,
+            closes: window,
+            ancestor: window,
+            opens: openEntries,
             validatedRatio: ratio,
           })
         } else if (state === "failed") failedEvaluations++
@@ -887,6 +888,12 @@ export function progressLastNLanes(input: {
       if (net > 0) openGp += net
       else if (net < 0) openGl += -net
     }
+    let uniqueGp = 0
+    let uniqueGl = 0
+    for (const trade of unique.values()) {
+      if (trade.netPct > 0) uniqueGp += trade.netPct
+      else if (trade.netPct < 0) uniqueGl += -trade.netPct
+    }
     stageRows.push({
       stage,
       policies: policies.length,
@@ -894,8 +901,8 @@ export function progressLastNLanes(input: {
       laneSets,
       laneEntries,
       uniqueBookedTrades: unique.size,
-      bookedNetUsd: Math.round((acc.gp - acc.gl) * 10000) / 10000,
-      bookedProfitFactor: profitFactor(acc.gp, acc.gl),
+      bookedNetUsd: Math.round((uniqueGp - uniqueGl) * 100) / 100,
+      bookedProfitFactor: profitFactor(uniqueGp, uniqueGl),
       bookedWinRatePct: winRatePct(acc.wins, acc.losses),
       qualifiedEvaluations,
       failedEvaluations,
