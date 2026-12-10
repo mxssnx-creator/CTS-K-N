@@ -1,5 +1,6 @@
 import { LAST_N_STAGES, type LastNStage } from "@/lib/disjoint-last-n"
 import { movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { stageLastNLaneKey } from "@/lib/stage-last-n-lineage"
 import { profitFactor, winRatePct, type ProfitFactorValue } from "@/lib/stats-canonical"
 import {
   blockPrefix,
@@ -20,10 +21,12 @@ import {
  * passed. An insufficient own window bootstraps from the Base-admitted ancestor
  * tape. A mature block or stage failure does not. Passing any one policy passes
  * the stage. This is not the engine's private ring per policy path. Closes here
- * have no drawdown minutes, so the drawdown-time gate is not applied. No orders.
+ * have no drawdown minutes, so the drawdown-time gate is not applied. A block the
+ * policy validates is admitted and is not rejected again because a negative Last
+ * pulls the combined profit factor down. No orders.
  */
 export const LAST_N_PAPER_MODEL =
-  "Shared causal tape per symbol|type|direction (the Base-gate bucket, not split by rule). A stage runs only after the previous stage passed. Its own window is closes that passed the previous stage; an insufficient window bootstraps from the Base-admitted ancestor, and a mature failure does not. One pass among the stage policies admits the trade. Private per-policy rings are not forked. Drawdown time is not on these closes. No orders."
+  "Shared causal tape per symbol|type|direction (the Base-gate bucket, not split by rule). A stage runs only after the previous stage passed. Its own window is closes that passed the previous stage; an insufficient window bootstraps from the Base-admitted ancestor, and a mature failure does not. One pass among the stage policies admits the trade. A block the policy validates is not rejected again because a negative Last pulls the combined profit factor down. Private per-policy rings are not forked here. Drawdown time is not on these closes. No orders."
 
 export interface LastNScoreTrade {
   symbol: string
@@ -61,11 +64,13 @@ export interface LastNStageScore {
   policyEvaluations: number
   qualifiedEvaluations: number
   failedEvaluations: number
-  /** Block passed, then the whole-window PF or stage PositionCost ratio did not. */
+  /** Block passed, then an older scorer rejected the blended window. That veto is gone. */
   blockQualifiedStageRejected: number
   insufficientEvaluations: number
   unknownEvaluations: number
   policiesQualifiedAtLeastOnce: number
+  /** Coordinate × policy pairs that validated and therefore continue. */
+  continuedLaneSets: number
   policiesQualifiedOnAnyFinalTape: number
   meanQualifyingPoliciesOnFinalTape: number
   meanQualifyingPoliciesWhenEntered: number
@@ -134,7 +139,6 @@ function scanPolicies(
   newestFirst: readonly number[],
   policies: readonly BlockPolicy[],
   stagePf: number,
-  positionCostPct: number,
 ): PolicyState[] {
   const states = new Array<PolicyState>(policies.length)
   const prefix = blockPrefix(newestFirst, newestFirst.length)
@@ -152,12 +156,7 @@ function scanPolicies(
     if (decision.state === "insufficient") { states[i] = "insufficient"; continue }
     if (decision.state === "unknown") { states[i] = "unknown"; continue }
     if (decision.state !== "qualified") { states[i] = "failed"; continue }
-    const gp = decision.long.gp + decision.short.gp + decision.minimal.gp
-    const gl = decision.long.gl + decision.short.gl + decision.minimal.gl
-    const windowPf = gl > 0 ? gp / gl : gp > 0 ? Number.POSITIVE_INFINITY : 0
-    let ratio = 0
-    for (let k = 0; k < required; k++) ratio += movePctToMainTradePfRatio(newestFirst[k], positionCostPct)
-    states[i] = windowPf >= floor && ratio / required >= stagePf ? "qualified" : "rejected"
+    states[i] = "qualified"
   }
   return states
 }
@@ -269,7 +268,10 @@ export function scoreLastNStageWindow(input: {
     return { last, short, long }
   })
 
+  const continued = stages.map(() => new Set<string>())
+  let coordinate = 0
   for (const list of groups.values()) {
+    const coordinateId = coordinate++
     list.sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
     // Closes are kept in exit-time order (the order they became known), so the
     // newest-N window is the N most recent exits, not the N latest entries.
@@ -285,16 +287,19 @@ export function scoreLastNStageWindow(input: {
         entered[stageIndex]++
         if (trade.booked) bookedEntered[stageIndex]++
         const ownRows = stageIndex === 0 ? visible : visible.filter(close => close.passed[stageIndex - 1])
-        const ownStates = scanPolicies(toNewest(ownRows), policies, input.stagePf[stages[stageIndex]], input.positionCostPct)
+        const ownStates = scanPolicies(toNewest(ownRows), policies, input.stagePf[stages[stageIndex]])
         const states = resolveStates(
           ownStates,
           stageIndex === 0 || !ownStates.includes("insufficient") ? null
-            : scanPolicies(toNewest(visible), policies, input.stagePf[stages[stageIndex]], input.positionCostPct),
+            : scanPolicies(toNewest(visible), policies, input.stagePf[stages[stageIndex]]),
         )
         const qualified: number[] = []
         for (let policyIndex = 0; policyIndex < states.length; policyIndex++) {
           const state = states[policyIndex]
-          if (state === "qualified") qualified.push(policyIndex)
+          if (state === "qualified") {
+            qualified.push(policyIndex)
+            continued[stageIndex].add(`${coordinateId}:${policyIndex}`)
+          }
           else if (state === "failed") failedEvaluations[stageIndex]++
           else if (state === "rejected") blockQualifiedStageRejected[stageIndex]++
           else if (state === "unknown") unknownEvaluations[stageIndex]++
@@ -328,11 +333,11 @@ export function scoreLastNStageWindow(input: {
     }
     for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
       const ownRows = stageIndex === 0 ? closes : closes.filter(close => close.passed[stageIndex - 1])
-      const ownStates = scanPolicies(toNewest(ownRows), policies, input.stagePf[stages[stageIndex]], input.positionCostPct)
+      const ownStates = scanPolicies(toNewest(ownRows), policies, input.stagePf[stages[stageIndex]])
       const states = resolveStates(
         ownStates,
         stageIndex === 0 || !ownStates.includes("insufficient") ? null
-          : scanPolicies(toNewest(closes), policies, input.stagePf[stages[stageIndex]], input.positionCostPct),
+          : scanPolicies(toNewest(closes), policies, input.stagePf[stages[stageIndex]]),
       )
       for (let policyIndex = 0; policyIndex < states.length; policyIndex++) {
         if (states[policyIndex] !== "qualified") continue
@@ -395,6 +400,7 @@ export function scoreLastNStageWindow(input: {
         insufficientEvaluations: insufficientEvaluations[stageIndex],
         unknownEvaluations: unknownEvaluations[stageIndex],
         policiesQualifiedAtLeastOnce: everCount,
+        continuedLaneSets: continued[stageIndex].size,
         policiesQualifiedOnAnyFinalTape: finalAny,
         meanQualifyingPoliciesOnFinalTape: coordinates > 0 ? Math.round((finalCounts[stageIndex] / coordinates) * 100) / 100 : 0,
         meanQualifyingPoliciesWhenEntered: entered[stageIndex] > 0
@@ -407,3 +413,306 @@ export function scoreLastNStageWindow(input: {
     }),
   }
 }
+
+/**
+ * Live stage order. Each policy that validates becomes its own Set. That Set's
+ * entries are only the trades the policy admitted. The next stage reads those
+ * entries first. While that window is short it uses the ancestor tape, and a
+ * mature failure does not fall through. A validated block is not rejected
+ * again because a negative Last lowers the blended profit factor.
+ */
+export const LAST_N_LIVE_PROGRESS_MODEL =
+  "Each validated policy is a new Set. Its entries are the trades that policy admitted. The next stage uses that Set's own entries, then the ancestor tape while the window is short. A mature failure does not fall through. A negative Last does not cancel a block the policy already validated."
+
+export interface LastNLaneSample {
+  setKey: string
+  stage: LastNStage
+  coordinate: string
+  entries: number
+  bookedEntries: number
+  bookedNetPct: number
+  bookedProfitFactor: ProfitFactorValue
+  positionCostRatio: number
+  /** Newest-first nets of the window that last validated this lane. */
+  window: number[]
+}
+
+export interface LastNStageProgress {
+  stage: LastNStage
+  policies: number
+  parents: number
+  laneSets: number
+  laneEntries: number
+  uniqueBookedTrades: number
+  bookedNetUsd: number
+  bookedProfitFactor: ProfitFactorValue
+  bookedWinRatePct: number | null
+  qualifiedEvaluations: number
+  failedEvaluations: number
+  insufficientEvaluations: number
+  bootstrappedEvaluations: number
+  lanesClearingPositionCost: number
+}
+
+export interface LastNAdmittedTrade {
+  stage: LastNStage
+  symbol: string
+  type: string
+  direction: string
+  rule: string
+  entryTime: number
+  exitTime: number
+  netPct: number
+  lanes: number
+}
+
+export interface LastNLiveProgress {
+  model: string
+  coordinateKey: "symbol|type|direction"
+  coordinates: number
+  stages: LastNStageProgress[]
+  admitted: LastNAdmittedTrade[]
+  sampleLanes: LastNLaneSample[]
+}
+
+interface ProgressClose {
+  id: number
+  symbol: string
+  type: string
+  direction: string
+  rule: string
+  entryTime: number
+  exitTime: number
+  netPct: number
+  booked: boolean
+}
+
+interface ProgressParent {
+  setKey: string
+  coordinate: string
+  /** Exit-sorted trades this Set itself admitted. */
+  closes: ProgressClose[]
+  /** Exit-sorted ancestor tape. A short own window bootstraps from this. */
+  ancestor: ProgressClose[]
+}
+
+function visibleEnd(closes: readonly { exitTime: number }[], entryTime: number): number {
+  let lo = 0
+  let hi = closes.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (closes[mid].exitTime <= entryTime) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function newestNets(closes: readonly { netPct: number }[], end: number): number[] {
+  const nets = new Array<number>(end)
+  for (let i = 0; i < end; i++) nets[i] = closes[end - 1 - i].netPct
+  return nets
+}
+
+function windowRatio(nets: readonly number[], positionCostPct: number): number {
+  if (nets.length === 0) return 0
+  let sum = 0
+  for (const net of nets) sum += movePctToMainTradePfRatio(net, positionCostPct)
+  return sum / nets.length
+}
+
+/** Post-stage progress: validated lanes continue as Sets with their own entries. */
+export function progressLastNLanes(input: {
+  trades: readonly LastNScoreTrade[]
+  policiesByStage: Readonly<Partial<Record<LastNStage, readonly BlockPolicy[]>>>
+  stages?: readonly LastNStage[]
+  stagePf: Readonly<Record<LastNStage, number>>
+  positionCostPct: number
+  stakeUsd: number
+}): LastNLiveProgress {
+  const stages = input.stages ?? LAST_N_STAGES
+  const groups = new Map<string, ProgressClose[]>()
+  let nextId = 1
+  for (const trade of input.trades) {
+    const key = `${trade.symbol}|${trade.type}|${trade.direction}`
+    const close: ProgressClose = {
+      id: nextId++,
+      symbol: trade.symbol,
+      type: trade.type,
+      direction: trade.direction,
+      rule: trade.rule,
+      entryTime: trade.entryTime,
+      exitTime: trade.exitTime,
+      netPct: trade.netPct,
+      booked: trade.booked,
+    }
+    const list = groups.get(key)
+    if (list) list.push(close)
+    else groups.set(key, [close])
+  }
+  for (const list of groups.values()) {
+    list.sort((a, b) => a.exitTime - b.exitTime || a.entryTime - b.entryTime)
+  }
+
+  let parents: ProgressParent[] = []
+  for (const [coordinate, closes] of groups) {
+    parents.push({ setKey: coordinate, coordinate, closes, ancestor: closes })
+  }
+
+  const stageRows: LastNStageProgress[] = []
+  const admitted: LastNAdmittedTrade[] = []
+  const sampleLanes: LastNLaneSample[] = []
+
+  for (const stage of stages) {
+    const policies = input.policiesByStage[stage] ?? []
+    const floor = input.stagePf[stage]
+    const required = policies.map(policy => blockRequired(policy))
+    const acc = emptyAcc()
+    const unique = new Map<number, LastNAdmittedTrade>()
+    let laneSets = 0
+    let laneEntries = 0
+    let qualifiedEvaluations = 0
+    let failedEvaluations = 0
+    let insufficientEvaluations = 0
+    let bootstrappedEvaluations = 0
+    let lanesClearingPositionCost = 0
+    const nextParents: ProgressParent[] = []
+    const samples: LastNLaneSample[] = []
+
+    for (const parent of parents) {
+      if (policies.length === 0 || parent.ancestor.length === 0) continue
+      const ownKnown: ProgressClose[][] = policies.map(() => [])
+      const ownAdmitted: ProgressClose[][] = policies.map(() => [])
+      const lastWindow: number[][] = policies.map(() => [])
+      const ordered = parent.ancestor.slice().sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
+      const specificIsAncestor = parent.closes === parent.ancestor
+      for (const trade of ordered) {
+        const ancestorEnd = visibleEnd(parent.ancestor, trade.entryTime)
+        if (ancestorEnd === 0) {
+          insufficientEvaluations += policies.length
+          continue
+        }
+        const ancestorNets = newestNets(parent.ancestor, ancestorEnd)
+        const ancestorStates = scanPolicies(ancestorNets, policies, floor)
+        const specificEnd = specificIsAncestor ? 0 : visibleEnd(parent.closes, trade.entryTime)
+        const specificNets = specificEnd > 0 ? newestNets(parent.closes, specificEnd) : null
+        const specificStates = specificNets ? scanPolicies(specificNets, policies, floor) : null
+        for (let index = 0; index < policies.length; index++) {
+          const ownEnd = visibleEnd(ownKnown[index], trade.entryTime)
+          let state: PolicyState
+          let windowNets: number[]
+          if (ownEnd >= required[index]) {
+            windowNets = newestNets(ownKnown[index], ownEnd)
+            state = scanPolicies(windowNets, [policies[index]], floor)[0]
+          } else if (specificStates && specificEnd >= required[index]) {
+            bootstrappedEvaluations++
+            windowNets = specificNets!
+            state = specificStates[index]
+          } else {
+            bootstrappedEvaluations++
+            windowNets = ancestorNets
+            state = ancestorStates[index]
+          }
+          if (state === "qualified") {
+            qualifiedEvaluations++
+            lastWindow[index] = windowNets.slice(0, required[index])
+            ownAdmitted[index].push(trade)
+            insertCloseByExit(ownKnown[index], trade)
+          } else if (state === "failed") failedEvaluations++
+          else insufficientEvaluations++
+        }
+      }
+      for (let index = 0; index < policies.length; index++) {
+        const entries = ownAdmitted[index]
+        if (entries.length === 0) continue
+        laneSets++
+        laneEntries += entries.length
+        const setKey = parent.setKey + stageLastNLaneKey("", stage, policies[index])
+        const ratio = windowRatio(lastWindow[index], input.positionCostPct)
+        if (ratio + 1e-9 >= floor) lanesClearingPositionCost++
+        let bookedNet = 0
+        let bookedEntries = 0
+        let wins = 0
+        let losses = 0
+        for (const trade of entries) {
+          if (!trade.booked) continue
+          bookedEntries++
+          bookedNet += trade.netPct
+          if (trade.netPct > 0) wins += trade.netPct
+          else if (trade.netPct < 0) losses += -trade.netPct
+          const prior = unique.get(trade.id)
+          if (prior) prior.lanes++
+          else unique.set(trade.id, {
+            stage,
+            symbol: trade.symbol,
+            type: trade.type,
+            direction: trade.direction,
+            rule: trade.rule,
+            entryTime: trade.entryTime,
+            exitTime: trade.exitTime,
+            netPct: trade.netPct,
+            lanes: 1,
+          })
+        }
+        const sample: LastNLaneSample = {
+          setKey,
+          stage,
+          coordinate: parent.coordinate,
+          entries: entries.length,
+          bookedEntries,
+          bookedNetPct: Math.round(bookedNet * 10000) / 10000,
+          bookedProfitFactor: profitFactor(wins, losses),
+          positionCostRatio: Math.round(ratio * 10000) / 10000,
+          window: lastWindow[index],
+        }
+        if (bookedEntries > 0) {
+          samples.push(sample)
+          if (samples.length > 24) {
+            samples.sort((a, b) => sampleRank(b) - sampleRank(a))
+            samples.length = 12
+          }
+        }
+        nextParents.push({ setKey, coordinate: parent.coordinate, closes: ownKnown[index], ancestor: parent.ancestor })
+      }
+    }
+
+    for (const trade of unique.values()) {
+      admitted.push(trade)
+      if (trade.netPct !== 0) addPass(acc, trade.netPct, input.stakeUsd)
+    }
+    samples.sort((a, b) => sampleRank(b) - sampleRank(a))
+    sampleLanes.push(...samples.slice(0, 8))
+    stageRows.push({
+      stage,
+      policies: policies.length,
+      parents: parents.length,
+      laneSets,
+      laneEntries,
+      uniqueBookedTrades: unique.size,
+      bookedNetUsd: Math.round((acc.gp - acc.gl) * 10000) / 10000,
+      bookedProfitFactor: profitFactor(acc.gp, acc.gl),
+      bookedWinRatePct: winRatePct(acc.wins, acc.losses),
+      qualifiedEvaluations,
+      failedEvaluations,
+      insufficientEvaluations,
+      bootstrappedEvaluations,
+      lanesClearingPositionCost,
+    })
+    parents = nextParents
+  }
+
+  return {
+    model: LAST_N_LIVE_PROGRESS_MODEL,
+    coordinateKey: "symbol|type|direction",
+    coordinates: groups.size,
+    stages: stageRows,
+    admitted,
+    sampleLanes,
+  }
+}
+
+function sampleRank(sample: LastNLaneSample): number {
+  const pf = sample.bookedProfitFactor
+  const score = pf.infinite ? 99 : pf.value ?? 0
+  return score * 1000 + sample.bookedEntries
+}
+

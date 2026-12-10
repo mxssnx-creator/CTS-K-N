@@ -2,7 +2,9 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { LAST_N_STAGES } from "@/lib/disjoint-last-n"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
-import { scoreLastNStageWindow } from "./last-n-stage-score.ts"
+import { prepareStageLastNTape, selectStageLastNWindow } from "@/lib/stage-last-n-lineage"
+import { strategyOutcomeRecord } from "@/lib/pos-history"
+import { progressLastNLanes, scoreLastNStageWindow } from "./last-n-stage-score.ts"
 import type { BlockPolicy } from "@/shared/cts-lastn/blocks"
 
 const policy = (minimalPolarity: "positive" | "negative"): BlockPolicy => ({
@@ -57,3 +59,92 @@ test("a full window that fails the Last sign is not admitted and does not open t
   assert.equal(result.stages[1].bookedEntered, 1)
   assert.equal(result.stages[1].bookedPassed, 1)
 })
+
+test("a validated negative Last keeps the set going and opens that lane's own entries", () => {
+  const lane: BlockPolicy = { long: 0, short: 2, minimal: 4, shortPolarity: "positive", minimalPolarity: "negative" }
+  const wins = [0, 1, 2, 3].map((index) => ({
+    symbol: "ETH-USDT", type: "trend_break", direction: "long", rule: "lane",
+    entryTime: index, exitTime: index + 1, netPct: 1.2, booked: true,
+  }))
+  const losses = [4, 5, 6, 7].map((index) => ({
+    symbol: "ETH-USDT", type: "trend_break", direction: "long", rule: "lane",
+    entryTime: index, exitTime: index + 1, netPct: -0.4, booked: false,
+  }))
+  const carried = {
+    symbol: "ETH-USDT", type: "trend_break", direction: "long", rule: "lane",
+    entryTime: 9, exitTime: 10, netPct: 1.2, booked: true,
+  }
+  const result = scoreLastNStageWindow({
+    policies: [lane],
+    stages: LAST_N_STAGES,
+    stagePf: { base: 1.15, main: 1.2, real: 1.25, live: 1.3 },
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades: [...wins, ...losses, carried],
+  })
+  assert.ok(result.stages[0].bookedPassed > 0)
+  assert.ok(result.stages[0].continuedLaneSets > 0)
+  assert.ok(result.stages[1].bookedEntered > 0)
+})
+
+test("a block-qualified negative Last is not failed by the blended profit factor", () => {
+  // Newest first. One large loss, then six wins. Combined classic PF is 15/8 = 1.875,
+  // under a stage floor of 2, but each positive window is a pure win and the Last is a loss.
+  const moves = [-8, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5]
+  const records = moves.map((move) => strategyOutcomeRecord({
+    pnl: move, pnlPct: move, positionCostPct: 0.1, drawdownMinutes: 1,
+  })!)
+  const lane = { long: 4, short: 2, minimal: 1, shortPolarity: "positive" as const, minimalPolarity: "negative" as const }
+  const decision = prepareStageLastNTape(records, 2)(lane)
+  assert.equal(decision.state, "qualified")
+  assert.ok((decision.stats?.profitFactor ?? 0) < 2)
+  assert.ok((decision.stats?.positionCostRatio ?? 0) >= 2)
+  const selected = selectStageLastNWindow(["lane"], new Map([["lane", prepareStageLastNTape(records, 2)]]), lane, {
+    minProfitFactor: 2, maxDrawdownTime: 60, maxDrawdownRatio: 0,
+  })
+  assert.ok(selected)
+  const weak = moves.map((move) => move / 4)
+  const weakRecords = weak.map((move) => strategyOutcomeRecord({
+    pnl: move, pnlPct: move, positionCostPct: 0.1, drawdownMinutes: 1,
+  })!)
+  assert.equal(prepareStageLastNTape(weakRecords, 2)(lane).state, "qualified")
+  assert.equal(selectStageLastNWindow(
+    ["lane"],
+    new Map([["lane", prepareStageLastNTape(weakRecords, 2)]]),
+    lane,
+    { minProfitFactor: 2, maxDrawdownTime: 60, maxDrawdownRatio: 0 },
+  ), undefined)
+})
+
+test("a validated lane is a new set and the next stage sees only that lane's entries", () => {
+  const base = { long: 0, short: 2, minimal: 0, shortPolarity: "positive" as const, minimalPolarity: "positive" as const }
+  const main = { long: 0, short: 2, minimal: 0, shortPolarity: "positive" as const, minimalPolarity: "positive" as const }
+  const losing = { long: 0, short: 2, minimal: 0, shortPolarity: "negative" as const, minimalPolarity: "positive" as const }
+  const trade = (entryTime: number, netPct: number) => ({
+    symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
+    entryTime, exitTime: entryTime + 1, netPct, booked: true,
+  })
+  const result = progressLastNLanes({
+    policiesByStage: { base: [base, losing], main: [main], real: [], live: [] },
+    stages: LAST_N_STAGES,
+    stagePf: { base: 1.15, main: 1.2, real: 1.25, live: 1.3 },
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades: [0, 1, 2, 3, 4].map((index) => trade(index * 2, 1.2)),
+  })
+  const baseStage = result.stages[0]
+  assert.equal(baseStage.laneSets, 1)
+  assert.ok(baseStage.uniqueBookedTrades > 0)
+  const lane = result.sampleLanes.find((item) => item.stage === "base")
+  assert.ok(lane)
+  assert.match(lane.setKey, /#lastn-base:l0:s2p:m0p:a0$/)
+  assert.ok(lane.entries >= 1)
+  assert.ok(lane.window.length === 2)
+  assert.ok(result.admitted.filter((item) => item.stage === "base").every((item) => item.netPct > 0))
+  assert.ok(result.stages[1].parents >= 1)
+  assert.ok(result.stages[1].laneSets >= 1)
+  const mainTrades = result.admitted.filter((item) => item.stage === "main")
+  assert.ok(mainTrades.length > 0)
+  assert.ok(mainTrades.every((item) => item.netPct > 0))
+})
+

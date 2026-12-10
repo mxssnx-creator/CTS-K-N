@@ -1,3 +1,9 @@
+## 2026-12-10 — Validated Last-N lanes continue
+
+A block the policy already validated is no longer failed because a negative Last pulls the blended classic profit factor under the stage floor. That second check was dropping sets `evaluateBlocks` had passed, so the next stage never saw them. Each validated policy is now its own Set. The Set's entries are the trades that policy admitted. The next stage reads those entries, and uses the ancestor tape only while its own window is short. A mature failure still does not fall through.
+
+The 25-symbol, 3-day BingX 15-minute book (all 25 loaded, 7–10 Dec 2026, 0.08% round trip) is not a profitable book. After collapsing configs that took the same bar the same way: 3,744 trades, profit factor 0.695, net −532%, drawdown 535. Trend-break was the only raw family above 1 (profit factor 1.601, net +30.5%, drawdown 6.2, 140 trades) and it did not clear a Last-N window at the stage floor, so it opened no lane. Floors were Base 2, Main 2.1, Real 2.21, Live 2.331, with 360 / 18 / 18 / 24 policies. Continued unique trades: Base 172 sets 188, PF 0.60; Main 547 sets 2,708, PF 0.67; Real 553 sets 40,244, PF 0.67; Live 550 sets 839,347, PF 0.66. Pattern, range and signal are what continued, and each stayed under 1. The lane count is the grid on those parents, not 839,347 different prices.
+
 ## 2026-12-10 — Trend-break situation
 
 A trend break is now its own indication. It fires only when the close breaks the prior window, the last third agrees, that third is at least as active as the earlier part, and the earlier part (the prehistoric window) was already going the same way but not faster. Price drawdown during the window has to stay inside the last-part move. On 24 mixed tapes the kept breaks stayed above a 1.25 profit factor, with chop trades under a third of the book. The existing family book still clears.
