@@ -1,3 +1,7 @@
+## 2026-12-10 — A new lane Set is created empty, then filled from open positions
+
+A lane Set on a new stage is created with no entries. It is then filled from the connection's open book, and only with positions that are actually open, above 1, and on that lane or its parent. A closed fill, a catalog "new" slot, a position at or under 1, and another lane's open position stay out. The measured window remains the bootstrap used to judge the next stage. It is not copied into the entries. Retest of one Main lane: created `[]`, kept `open-valid` and `open-on-lane`, dropped the closed 1.9, the 0.8 open, the catalog slot, the sibling, and the other symbol.
+
 ## 2026-12-10 — Continued Sets stay above 1
 
 Base minimum is above 1, so a Set that continues has to stay above 1. The new stage Set is a fresh copy of the window that just cleared, not the fills that came after it and not the earlier tape. The next stage starts on that new Set. A window that is not above 1 is not processed. On the 25-symbol, 3-day resim the raw book is still a loss (3,820 trades, profit factor 0.629, net -687%). The windows that cleared are not: unique profit factor Base 1.487, Main 1.456, Real 1.647, Live 1.649. The lowest window ratio rises with the floor: 1.103, 1.113, 1.126, 1.133. Floors were not lowered.
