@@ -39,6 +39,25 @@ interface RawTrade {
   netPct: number
   booked: true
 }
+interface OpenPosition {
+  symbol: string
+  type: string
+  direction: string
+  rule: string
+  entryTime: number
+  exitTime: number
+  netPct: number
+  booked: false
+}
+
+function unrealizedPct(closes: number[], bar: number, direction: "long" | "short"): number | null {
+  if (bar >= closes.length - 1) return null
+  const entry = closes[bar]
+  const last = closes[closes.length - 1]
+  if (!(entry > 0) || !(last > 0)) return null
+  const sign = direction === "long" ? 1 : -1
+  return ((last - entry) / entry * 100 * sign) - COST
+}
 
 function num(value: unknown): number {
   const n = Number(value)
@@ -165,6 +184,7 @@ async function main() {
   const blocks = ensureProcessingStageLastN({}, 4, "full")
   const policiesByStage = Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLastNChoices(blocks, stage)])) as Record<LastNStage, ReturnType<typeof stageLastNChoices>>
   const trades: RawTrade[] = []
+  const opens: OpenPosition[] = []
   const missed: string[] = []
   const loaded: { symbol: string; bars: number }[] = []
 
@@ -187,17 +207,30 @@ async function main() {
       const busy = new Map<string, number>()
       for (let bar = 40; bar < page.bars.length - 8; bar++) {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
-        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; pnl: number }[] = []
+        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; pnl: number; open?: boolean }[] = []
         for (const signal of evaluateIndicationFamilies(closes.slice(0, bar + 1), settings)) {
-          const pnl = holdReturnPct(closes, bar, signal.direction, signalHoldBars(signal), COST)
-          if (pnl === null || !Number.isFinite(pnl)) continue
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold: signalHoldBars(signal), pnl })
+          const hold = signalHoldBars(signal)
+          const pnl = holdReturnPct(closes, bar, signal.direction, hold, COST)
+          if (pnl === null || !Number.isFinite(pnl)) {
+            if (bar + hold >= closes.length) {
+              const mark = unrealizedPct(closes, bar, signal.direction)
+              if (mark !== null) entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, pnl: mark, open: true })
+            }
+            continue
+          }
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, pnl })
         }
         for (const profile of RANGE_INDICATION_PROFILES) {
           const signal = rangeContinuationSignal(closes.slice(0, bar + 1), profile)
           if (!signal) continue
           const pnl = rangeTradePnl(closes, bar, signal.direction, profile, signal.size)
-          if (!Number.isFinite(pnl)) continue
+          if (pnl === null || !Number.isFinite(pnl)) {
+            if (bar + profile.holdBars >= closes.length) {
+              const mark = unrealizedPct(closes, bar, signal.direction)
+              if (mark !== null) entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, pnl: mark, open: true })
+            }
+            continue
+          }
           entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, pnl })
         }
         for (const config of signalConfigs) {
@@ -205,8 +238,13 @@ async function main() {
           if (!direction) continue
           const hold = Math.min(config.holdBars, 48)
           const entry = page.bars[bar].c
-          const last = Math.min(page.bars.length - 1, bar + hold)
-          if (!(entry > 0) || last <= bar) continue
+          if (!(entry > 0)) continue
+          if (bar + hold >= page.bars.length) {
+            const mark = unrealizedPct(closes, bar, direction)
+            if (mark !== null) entries.push({ family: "signal", name: config.id, direction, hold, pnl: mark, open: true })
+            continue
+          }
+          const last = bar + hold
           const sign = direction === "long" ? 1 : -1
           const pnl = ((page.bars[last].c - entry) / entry * 100 * sign) - COST
           entries.push({ family: "signal", name: config.id, direction, hold, pnl })
@@ -215,6 +253,19 @@ async function main() {
           const key = `${entry.family}|${entry.name}|${entry.direction}`
           if (busy.has(key)) continue
           busy.set(key, bar + entry.hold)
+          if (entry.open) {
+            opens.push({
+              symbol: page.symbol,
+              type: entry.family,
+              direction: entry.direction,
+              rule: entry.name,
+              entryTime: page.bars[bar].t,
+              exitTime: page.bars[page.bars.length - 1].t,
+              netPct: entry.pnl,
+              booked: false,
+            })
+            continue
+          }
           trades.push({
             symbol: page.symbol,
             type: entry.family,
@@ -239,8 +290,17 @@ async function main() {
     return true
   })
 
+  const copied = progressLastNLanes({
+    trades: book,
+    policiesByStage,
+    stages: LAST_N_STAGES,
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    positionCostPct: COST,
+    stakeUsd: STAKE,
+  })
   const progress = progressLastNLanes({
     trades: book,
+    openPositions: opens,
     policiesByStage,
     stages: LAST_N_STAGES,
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
@@ -269,6 +329,21 @@ async function main() {
     coordinates: progress.coordinates,
     stages: progress.stages,
     stageBook,
+    entryDiff: progress.stages.map((row) => {
+      const before = copied.stages.find((item) => item.stage === row.stage)
+      return {
+        stage: row.stage,
+        setsCreatedEmpty: row.setsCreatedEmpty ?? 0,
+        stillEmpty: row.setsStillEmpty ?? 0,
+        filledOpen: row.entriesFilledOpen ?? 0,
+        oldCopiedCloses: row.entriesCopiedBefore ?? 0,
+        oldLaneEntries: before?.laneEntries ?? 0,
+        newLaneEntries: row.laneEntries,
+        oldLanes: before?.laneSets ?? 0,
+        newLanes: row.laneSets,
+      }
+    }),
+    openPositions: opens.length,
     sampleLanes: progress.sampleLanes.map((lane) => ({ ...lane, window: lane.window.map((net) => +net.toFixed(3)) })),
   }
   const outDir = "/workspace/artifacts"
@@ -312,7 +387,17 @@ ${progress.stages.map((row) => {
     return `<tr><th>${row.stage}</th><td>${row.parents}</td><td>${row.policies}</td><td>${row.laneSets}</td><td>${row.laneEntries}</td><td>${row.uniqueBookedTrades}</td><td>${book.net}</td><td>${book.profitFactor}</td><td>${book.winRate}</td><td>${book.drawdown}</td><td>${row.qualifiedEvaluations}</td><td>${row.failedEvaluations}</td><td>${row.insufficientEvaluations}</td><td>${row.bootstrappedEvaluations}</td><td>${row.lanesClearingPositionCost}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">Unique trades are the closes inside a window that cleared. Each new lane is that window only, copied fresh. The next stage starts from that Set. A window that is not above 1 does not continue. The profit factor of a continued Set stays above 1.</p>
+<p class="muted">A new lane Set is created with no entries. It is then filled only with positions that are still open on that lane. The closed window that used to be copied in is the diff, not the Set.</p>
+<section><h2>Trade sim diff: empty new Sets, then open positions</h2><div class="scroll"><table>
+<thead><tr><th>Stage</th><th>Created empty</th><th>Still empty</th><th>Filled with open</th><th>Old copied closes</th><th>Old lane entries</th><th>New lane entries</th><th>Old lanes</th><th>New lanes</th></tr></thead>
+<tbody>
+${progress.stages.map((row) => {
+    const before = copied.stages.find((item) => item.stage === row.stage)
+    return `<tr><th>${row.stage}</th><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.setsStillEmpty ?? 0}</td><td>${row.entriesFilledOpen ?? 0}</td><td>${row.entriesCopiedBefore ?? 0}</td><td>${before?.laneEntries ?? 0}</td><td>${row.laneEntries}</td><td>${before?.laneSets ?? 0}</td><td>${row.laneSets}</td></tr>`
+  }).join("")}
+</tbody></table></div>
+<p class="muted">${opens.length} positions were still open at the end of the window. A Set with no open position stays empty and does not continue.</p>
+</section>
 </section>
 <section><h2>Sample lane sets and the window that validated them</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Entries</th><th>Net %</th><th>PF</th><th>Ratio</th><th>Newest-first window</th></tr></thead>
@@ -348,7 +433,21 @@ ${families.map((family) => {
       failed: row.failedEvaluations,
       insufficient: row.insufficientEvaluations,
     })),
-    floors: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    openPositions: opens.length,
+    entryDiff: progress.stages.map((row) => {
+      const before = copied.stages.find((item) => item.stage === row.stage)
+      return {
+        stage: row.stage,
+        createdEmpty: row.setsCreatedEmpty ?? 0,
+        stillEmpty: row.setsStillEmpty ?? 0,
+        filledOpen: row.entriesFilledOpen ?? 0,
+        oldCopied: row.entriesCopiedBefore ?? 0,
+        oldEntries: before?.laneEntries ?? 0,
+        newEntries: row.laneEntries,
+        oldLanes: before?.laneSets ?? 0,
+        newLanes: row.laneSets,
+      }
+    }),
   }, null, 2))
 }
 

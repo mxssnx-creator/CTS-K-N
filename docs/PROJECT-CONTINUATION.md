@@ -1,3 +1,7 @@
+## 2026-12-10 — Trade sim diff: new Sets start empty
+
+The 25-symbol, 3-day sim now runs both ways. The old lane Set copied its closed window in. The new one is created empty and is filled only with positions still open on that coordinate. 764 positions were open at the end. Base created 77 Sets empty: 41 stayed empty, 36 were filled, 447 open entries against 1,477 closed rows copied before. Main 52 filled Sets and 812 open entries against 5,966 copied closes. Real 284 against 20,692. Live 2,872 against 109,650. One open position is written into every lane of its coordinate, so the live fill count is not 41,048 distinct positions. The raw book is still a loss, profit factor 0.646.
+
 ## 2026-12-10 — A new lane Set is created empty, then filled from open positions
 
 A lane Set on a new stage is created with no entries. It is then filled from the connection's open book, and only with positions that are actually open, above 1, and on that lane or its parent. A closed fill, a catalog "new" slot, a position at or under 1, and another lane's open position stay out. The measured window remains the bootstrap used to judge the next stage. It is not copied into the entries. Retest of one Main lane: created `[]`, kept `open-valid` and `open-on-lane`, dropped the closed 1.9, the 0.8 open, the catalog slot, the sibling, and the other symbol.

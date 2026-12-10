@@ -526,6 +526,12 @@ export interface LastNStageProgress {
   /** Floors actually applied. A set with its own take-profit is not judged on another set's ladder. */
   appliedFloorMin: number | null
   appliedFloorMax: number | null
+  /** New lane Sets are created with no entries. This is how many were then filled from open positions. */
+  setsCreatedEmpty?: number
+  setsStillEmpty?: number
+  entriesFilledOpen?: number
+  /** Closed window rows the previous model copied into the new Set. */
+  entriesCopiedBefore?: number
 }
 
 export interface LastNAdmittedTrade {
@@ -608,6 +614,11 @@ export function progressLastNLanes(input: {
   stagePf: Readonly<Record<LastNStage, number>>
   positionCostPct: number
   stakeUsd: number
+  /**
+   * When set, a new lane Set is created empty and then filled with these open
+   * positions. The closed window is not copied in. Absent keeps the window copy.
+   */
+  openPositions?: readonly LastNScoreTrade[]
 }): LastNLiveProgress {
   const stages = input.stages ?? LAST_N_STAGES
   const groups = new Map<string, { closes: ProgressClose[]; takeProfit: number }>()
@@ -635,6 +646,27 @@ export function progressLastNLanes(input: {
   }
   for (const group of groups.values()) {
     group.closes.sort((a, b) => a.exitTime - b.exitTime || a.entryTime - b.entryTime)
+  }
+  const fillFromOpen = input.openPositions != null
+  const openByCoordinate = new Map<string, ProgressClose[]>()
+  if (fillFromOpen) {
+    for (const trade of input.openPositions ?? []) {
+      const key = groupKey(trade)
+      const close: ProgressClose = {
+        id: nextId++,
+        symbol: trade.symbol,
+        type: trade.type,
+        direction: trade.direction,
+        rule: trade.rule,
+        entryTime: trade.entryTime,
+        exitTime: trade.exitTime,
+        netPct: trade.netPct,
+        booked: false,
+      }
+      const list = openByCoordinate.get(key)
+      if (list) list.push(close)
+      else openByCoordinate.set(key, [close])
+    }
   }
 
   let parents: ProgressParent[] = []
@@ -666,6 +698,10 @@ export function progressLastNLanes(input: {
     let insufficientEvaluations = 0
     let bootstrappedEvaluations = 0
     let lanesClearingPositionCost = 0
+    let setsCreatedEmpty = 0
+    let setsStillEmpty = 0
+    let entriesFilledOpen = 0
+    let entriesCopiedBefore = 0
     let evalSum = 0
     let evalCount = 0
     let evalMin = Number.POSITIVE_INFINITY
@@ -700,15 +736,27 @@ export function progressLastNLanes(input: {
           evalCount++
           if (ratio < evalMin) evalMin = ratio
           const window = parent.closes.slice(parent.closes.length - required[index]).map((close) => ({ ...close }))
+          const openEntries = fillFromOpen
+            ? (openByCoordinate.get(parent.coordinate) ?? []).map((close) => ({ ...close }))
+            : null
+          // Created empty, then filled. The closed window is the diff, not the Set.
+          const entries = openEntries ?? window
+          if (openEntries) {
+            setsCreatedEmpty++
+            entriesCopiedBefore += window.length
+            entriesFilledOpen += openEntries.length
+            if (openEntries.length === 0) setsStillEmpty++
+          }
+          if (entries.length === 0) continue
           laneSets++
-          laneEntries += window.length
+          laneEntries += entries.length
           lanesClearingPositionCost++
           const setKey = parent.setKey + stageLastNLaneKey("", stage, policies[index])
           let bookedNet = 0
           let bookedEntries = 0
           let wins = 0
           let losses = 0
-          for (const trade of window) {
+          for (const trade of entries) {
             if (!trade.booked) continue
             bookedEntries++
             bookedNet += trade.netPct
@@ -733,7 +781,7 @@ export function progressLastNLanes(input: {
             setKey,
             stage,
             coordinate: parent.coordinate,
-            entries: window.length,
+            entries: entries.length,
             bookedEntries,
             bookedNetPct: Math.round(bookedNet * 10000) / 10000,
             bookedProfitFactor: profitFactor(wins, losses),
@@ -752,8 +800,8 @@ export function progressLastNLanes(input: {
             coordinate: parent.coordinate,
             takeProfit: parent.takeProfit,
             floors: parent.floors,
-            closes: window,
-            ancestor: window,
+            closes: entries,
+            ancestor: entries,
             validatedRatio: ratio,
           })
         } else if (state === "failed") failedEvaluations++
@@ -785,6 +833,12 @@ export function progressLastNLanes(input: {
       evalMeanRatio: evalCount > 0 ? Math.round((evalSum / evalCount) * 10000) / 10000 : null,
       appliedFloorMin: floorSeen ? round4(floorMin) : null,
       appliedFloorMax: floorSeen ? round4(floorMax) : null,
+      ...(fillFromOpen ? {
+        setsCreatedEmpty,
+        setsStillEmpty,
+        entriesFilledOpen,
+        entriesCopiedBefore,
+      } : {}),
     })
     parents = nextParents
   }
