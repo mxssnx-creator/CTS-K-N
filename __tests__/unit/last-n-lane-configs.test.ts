@@ -124,13 +124,15 @@ describe("the shipped default is one of the named configurations", () => {
     expect(new Set(lanes("base").map(policy => policy.minimal === 0 ? "0" : `${policy.minimal}${policy.minimalPolarity[0]}`)))
       .toEqual(new Set(["0", "1n", "2n", "3n", "4n", "5n"]))
     expect(lanes("base")).toHaveLength(6 * 10 * 6)
-    // Main and Real: no Long, performing Short 4/8/12, Last 0-5.
-    for (const stage of ["main", "real"] as const) {
-      expect(stageLongMode(resolved, stage)).toBe("none")
-      expect(new Set(lanes(stage).map(policy => policy.long))).toEqual(new Set([0]))
-      expect(new Set(lanes(stage).map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p"]))
-      expect(lanes(stage)).toHaveLength(18)
-    }
+    // Main: no Long, Short 4/8/12/10, Last 0-5. Real: no Long, Short 4/8/12, Last 0-5.
+    expect(stageLongMode(resolved, "main")).toBe("none")
+    expect(new Set(lanes("main").map(policy => policy.long))).toEqual(new Set([0]))
+    expect(new Set(lanes("main").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "10p", "12p"]))
+    expect(lanes("main")).toHaveLength(24)
+    expect(stageLongMode(resolved, "real")).toBe("none")
+    expect(new Set(lanes("real").map(policy => policy.long))).toEqual(new Set([0]))
+    expect(new Set(lanes("real").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p"]))
+    expect(lanes("real")).toHaveLength(18)
     // Exec: no Long, Short 4/8/12/10 on positive results with two wins, Last 0-5.
     expect(stageLongMode(resolved, "live")).toBe("none")
     expect(lanes("live")).toHaveLength(24)

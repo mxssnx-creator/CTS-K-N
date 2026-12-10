@@ -36,10 +36,10 @@ beforeAll(() => {
 
 test("empty settings show the lanes the engine actually runs, with their counts", () => {
   const base = section(empty, "base Last-N blocks", "main Last-N blocks")
-  // Default grid is full: Base 252 lanes per Set, Main and Real 18 per parent lane, Exec 24.
+  // Default grid is full: Base 360 lanes per Set, Main 24 per parent lane, Real 18, Exec 24.
   expect(base).toContain("360 lanes per Set")
   expect(section(leanGrid, "base Last-N blocks", "main Last-N blocks")).toContain("40 lanes per Set")
-  expect(section(empty, "main Last-N blocks", "real Last-N blocks")).toContain("18 lanes per parent lane")
+  expect(section(empty, "main Last-N blocks", "real Last-N blocks")).toContain("24 lanes per parent lane")
   expect(section(empty, "real Last-N blocks", "live Last-N blocks")).toContain("18 lanes per parent lane")
   expect(empty.slice(empty.indexOf("Exec / Live Last-N blocks"))).toContain("24 lanes per parent lane")
   // There is no End stage: Exec carries the last evaluation before execution.
@@ -55,6 +55,7 @@ test("Short and Last are edited as explicit window choices, and an omitted block
   expect(main).toMatch(/aria-label="main Short 4 positive" checked=""/)
   expect(main).toMatch(/aria-label="main Short 8 positive" checked=""/)
   expect(main).toMatch(/aria-label="main Short 12 positive" checked=""/)
+  expect(main).toMatch(/aria-label="main Short 10 positive" checked=""/)
   expect(main).not.toMatch(/aria-label="main Short omitted" checked=""/)
   expect(main).not.toMatch(/aria-label="main Last 1 positive" checked=""/)
   expect(main).toMatch(/aria-label="main Last 1 negative" checked=""/)

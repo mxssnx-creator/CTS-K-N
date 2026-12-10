@@ -19,7 +19,6 @@ import { blockPolicyKey, blockRequired, type BlockPolicy } from "@/shared/cts-la
 import {
   prepareStageLastNTape,
   selectStageLastNWindow,
-  stageLaneCarry,
   stageLastNLaneKey,
   stageLastNRetention,
   type StageLastNLane,
@@ -2061,7 +2060,7 @@ export function materializeContinuousStageRows(
     let drawdownTime = Number(source.avgDrawdownTime) || 0
     let drawdownRatioValue = Number((source as any).avgDrawdownRatio) || 0
     let realizedProfitFactor: number | undefined
-    let entries = fallbackEntries.length > 0 ? fallbackEntries : allEntries
+    let entries = allEntries
 
     if (exactWindow) {
       // PositionCost-relative PF and DDT are calculated from the exact same
@@ -2073,7 +2072,9 @@ export function materializeContinuousStageRows(
       realizedProfitFactor = exactWindow.profitFactor
       drawdownTime = exactWindow.avgDDT
       drawdownRatioValue = exactWindow.drawdownRatio ?? 0
-      entries = []
+      // The window decided the profit factor. The new stage Set still carries
+      // the positions that already cleared the previous minimum.
+      entries = allEntries
     } else {
       // Bootstrap / backwards-compatible fallback: a Base-derived `prevPos`
       // snapshot is already a bounded position window.  Only when neither
@@ -2099,7 +2100,7 @@ export function materializeContinuousStageRows(
         drawdownTime = Number(prev?.avgDDT) || drawdownTime
         drawdownRatioValue = drawdownRatioNewestFirst(pnls.slice(0, count))
         if (count >= minimumSamples) realizedProfitFactor = measured ? (losses > 0 ? gains / losses : gains > 0 ? 99 : 0) : 0
-        entries = []
+        entries = allEntries
       } else {
         const finiteEntries = fallbackEntries
           .map((entry) => ({
@@ -3406,18 +3407,6 @@ export class StrategyCoordinator {
       await ensureLoaded(keys)
       assertStrategyGenerationCurrent(shouldContinue)
       const tapes = new Map<string, StageLastNTape>()
-      const windowByKey = new Map<string, string[]>()
-      const validatingWindow = (key: string, count: number): string[] | undefined => {
-        if (!(count > 0)) return undefined
-        const cacheKey = `${key}|${count}`
-        const cached = windowByKey.get(cacheKey)
-        if (cached) return cached
-        const records = exchangeAll.get(key) ?? paperAll.get(key)
-        if (!records || records.length === 0) return undefined
-        const window = records.slice(0, count)
-        windowByKey.set(cacheKey, window)
-        return window
-      }
       for (const key of keys) {
         const rows = paperAll.get(key)
         if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
@@ -3438,17 +3427,13 @@ export class StrategyCoordinator {
         })
         if (!selection) continue
         const { stats, historySetKey } = selection
-        // The new Set is this lane only. Base keeps the full config catalog.
-        // This Set carries the previous Set's active positions, and the next
-        // Last-N reads the window that just validated, not every Base close.
-        const { entries: sourceEntries, lastNBootstrap: _parentBootstrap, entryCount: _parentCount, ...laneSource } = source
-        const carry = stageLaneCarry(sourceEntries, validatingWindow(historySetKey, stats.count))
+        // A validated lane continues as its own Set. The positions that cleared
+        // this stage's minimum stay on the new Set; the next stage reads those,
+        // not a fresh copy of every Base catalog slot and not an empty Set.
         const row: StrategySet = {
-          ...laneSource,
-          entries: carry.entries,
-          entryCount: carry.entryCount,
-          ...(carry.lastNBootstrap ? { lastNBootstrap: carry.lastNBootstrap } : {}),
+          ...source,
           setKey,
+          parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
           prevPos: stats,
           avgProfitFactor: stats.positionCostRatio,
@@ -3459,8 +3444,6 @@ export class StrategyCoordinator {
           _hasLivePositions: undefined,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        if (carry.entries.length > 0) row.confirmedActiveCount = carry.entries.length
-        else delete row.confirmedActiveCount
         if (stage === "real" || stage === "live") {
           row.rowStage = stage
           row.rowSourceSetKey = source.rowSourceSetKey || source.setKey
@@ -12684,7 +12667,8 @@ export class StrategyCoordinator {
     // Previously this function allocated a full entries[] by cross-joining
     // baseSet.entries × profile.configs — ~800 array allocations/sec and
     // ~80 000 object allocations/sec at 20-symbol live-trading scale.
-    // New design: compute avgPF/DDT/Cnf as scalars; return entries: [].
+    // New design: the profit factor is a scalar. The new Set keeps the parent's
+    // entry array by reference, so a validated lane continues without cloning it.
     // createLiveSets (line ~3774) already handles entries.length === 0 by
     // resolving Base entries via coordIndex.base.byKey.get(parentSetKey) —
     // O(1), zero-copy.  The Real-stage tuner for-loop over s.entries becomes
@@ -12726,7 +12710,17 @@ export class StrategyCoordinator {
       }
     }
 
-    if (count === 0) return null
+    if (count === 0) {
+      // A lane that already cleared its minimum continues even when this
+      // profile has no separate entry rows. Its measured profit factor is the
+      // one that passed. Dropping it here is how a validated lane vanished.
+      if (!independentMain || !Number.isFinite(measuredBasePf)) return null
+      const continued = Math.max(1, Number(baseSet.entryCount) || 1)
+      sumPF = measuredBasePf * continued
+      sumDDT = baseDDTFallback * continued
+      sumCnf = (Number(baseSet.avgConfidence) || 0) * continued
+      count = continued
+    }
 
     const avgPF  = sumPF  / count
     // Do not manufacture a valid variant by clamping every constituent to the
@@ -12761,10 +12755,10 @@ export class StrategyCoordinator {
       avgConfidence:   avgCnf,
       avgDrawdownTime: avgDDT,
       entryCount:      count,
-      // EMPTY entries[] — Base entries resolved at dispatch via
-      // coordIndex.base.byKey.get(parentSetKey).  Eliminates the primary
-      // V8 heap driver (~80 000 object allocations per second).
-      entries:         [],
+      // The new stage Set keeps the validated parent's positions (one shared
+      // array, no clone). An empty array made the next stage look the parent
+      // up and process every Base slot, or skip the lane entirely.
+      entries:         baseSet.entries,
       // Variant size/leverage coordination — carried as scalars so dispatch
       // applies the Adjust variant's OWN sizing (block vol-ratio-scaled,
       // dca 0.5×) instead of the Base entry's 1.0×/1×. Trailing is a

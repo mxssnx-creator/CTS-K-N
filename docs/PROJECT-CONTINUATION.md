@@ -1,3 +1,7 @@
+## 2026-12-10 — Validated lanes continue, and Main adds Short 10
+
+A lane that clears its minimum profit factor continues. The new Set at the next stage keeps that lane's positions (the same entry array, not a clone and not an empty Set). Empty Sets were the bug: Main built nothing from them, and Real/Live rows dropped the positions after the window passed. Main's Last-N Short range is now 4, 8, 12 and 10, all on positive results, with no extra win rule. Real stays 4, 8 and 12. Exec still adds the two-win rule. No new trade book was run, and none is claimed profitable.
+
 ## 2026-12-10 — Each stage Set carries only its lane
 
 Base still calculates every config Set and keeps a Set only when its profit factor and drawdown time pass. Each Last-N config is its own lane and its own new Set on the next stage. That Set does not copy the Base catalog. It carries the previous Set's active positions, and when none are open it carries the window that just validated. The next Last-N reads that window, then the lane's own closes. A window under its floor still does not continue. No new trade book was run, and none is claimed profitable.

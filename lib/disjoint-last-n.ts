@@ -237,7 +237,11 @@ export const FORWARD_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.f
   { count: 8, polarity: "positive" },
   { count: 12, polarity: "positive" },
 ])
-/** Exec: those same performing shorts, plus Short 10, each needing at least two wins. */
+/** Main re-checks the forward shorts and adds Short 10. Real stays on 4, 8 and 12. */
+export const MAIN_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
+  ...FORWARD_STAGE_SHORT_OPTIONS.map(option => ({ ...option })),
+  { count: 10, polarity: "positive" },
+])
 export const EXEC_STAGE_SHORT = 10
 export const EXEC_STAGE_SHORT_MIN_WINS = 2
 export const EXEC_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
@@ -259,21 +263,25 @@ function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: re
 
 /**
  * The full-mode policy of a continuing stage:
- *   Main, Real  no Long; Short 4, 8 and 12 on positive results; Last 0-5 (1-5 on negative results)
+ *   Main        no Long; Short 4, 8, 12 and 10 on positive results; Last 0-5 (1-5 on negative results)
+ *   Real        no Long; Short 4, 8 and 12 on positive results; Last 0-5 (1-5 on negative results)
  *   Exec        no Long; Short 4, 8, 12 and 10 on positive results, each with at least two wins; Last 0-5. Its evaluation is the last one before execution.
  */
 export function fullStageBlockPolicy(stage: Exclude<LastNStage, "base">, autoPfRatio?: number): StageBlockPolicy {
-  const exec = stage === "live"
-  const shortOptions = exec ? EXEC_STAGE_SHORT_OPTIONS : FORWARD_STAGE_SHORT_OPTIONS
+  const shortOptions = stage === "live"
+    ? EXEC_STAGE_SHORT_OPTIONS
+    : stage === "main"
+      ? MAIN_STAGE_SHORT_OPTIONS
+      : FORWARD_STAGE_SHORT_OPTIONS
   const grid = rangeGrid(shortOptions, STAGE_LAST_RANGE_OPTIONS)
   return {
     long: 0,
     short: shortOptions[0].count,
     // Scalar placeholder (a policy needs one nonempty window); the grid decides which lanes run.
-    minimal: exec ? 0 : 1,
+    minimal: stage === "live" ? 0 : 1,
     shortPolarity: "positive",
     minimalPolarity: "positive",
-    ...(exec ? { shortMinWins: EXEC_STAGE_SHORT_MIN_WINS } : {}),
+    ...(stage === "live" ? { shortMinWins: EXEC_STAGE_SHORT_MIN_WINS } : {}),
     ...(autoPfRatio === undefined ? {} : { autoPfRatio }),
     grid: { ...grid, long: [0] },
     longMode: "none",
@@ -370,8 +378,8 @@ export function defaultStageBlockPolicy(autoPfRatio?: number, mode: "full" | "le
 /**
  * Empty or scalar Last-N settings process every stage. Base crosses Long 10-60 step 10 with the
  * performing Short counts (6, 9, 12, 15, 16, 20, 24 positive, and 4, 8, 12 negative) and Last none or 1-5 on negative
- * results. Main and Real re-check Short 4, 8 and 12 on positive results. Exec adds Short 10 and requires
- * two wins on every Short. A stage that already has an explicit grid is left unchanged.
+ * results. Main re-checks Short 4, 8, 12 and 10 on positive results. Real re-checks Short 4, 8 and 12.
+ * Exec keeps Short 4, 8, 12 and 10, and every Exec Short needs two wins. A stage that already has an explicit grid is left unchanged.
  */
 export function ensureProcessingStageLastN(
   policies: StageBlockPolicies,
