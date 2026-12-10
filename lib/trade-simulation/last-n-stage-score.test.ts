@@ -340,3 +340,36 @@ test("fresh sets: no lookahead, a later close never changes an earlier admission
     assert.deepEqual(prefix, full.filter((key) => Number(key.split("@")[1]) <= cutTime), `cut ${cut}`)
   }
 })
+
+test("a new stage set is created empty and filled only with active-valid open positions", () => {
+  // Four closed wins: the lane is valid from the third entry. Two positions are still open at the
+  // end: one entered while the lane was valid, one entered while it was not (before two closes).
+  const trades = [0, 1, 2, 3].map((index) => freshTrade(index * 2, 1.2))
+  const open = (entryTime: number, netPct: number) => ({
+    symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
+    entryTime, exitTime: 21, netPct, booked: false,
+  })
+  const filled = progressLastNLanes({
+    policiesByStage: { base: [short2], main: [short2], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10,
+    trades,
+    openPositions: [open(0.5, 0.3), open(20, 0.4)],
+  })
+  const base = filled.stages[0]
+  assert.equal(base.setsCreatedEmpty, 1)
+  // Only the open position taken while valid. The one opened at 0.5 saw no closes.
+  assert.equal(base.entriesFilledOpen, 1)
+  assert.equal(base.openOrders, 1)
+  assert.equal(base.setsStillEmpty, 0)
+  // Nothing is copied now; the old model would have copied its Short 2 window.
+  assert.equal(base.entriesCopiedBefore, 2)
+  // Active-valid closed entries (4, 6) plus the active-valid open one (20).
+  assert.equal(base.laneEntries, 3)
+  // An open position is not a close: it is not booked and is never part of a window.
+  assert.deepEqual(filled.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [4, 6])
+  // Main's Set is 4, 6 closed and 20 open. At 20 Main's own closes (4, 6) are valid, so Main takes
+  // the open position; nothing is booked there yet.
+  assert.equal(filled.stages[1].laneSets, 1)
+  assert.equal(filled.stages[1].entriesFilledOpen, 1)
+  assert.equal(filled.admitted.filter((item) => item.stage === "main").length, 0)
+})

@@ -1,3 +1,19 @@
+## 2026-12-10 — New stage Sets are evaluated from new, no bootstrap
+
+A lane that validates becomes a new Set at the next stage. It starts empty and holds only the entries its lane took while valid, the ones that closed later and the ones still open. The next stage judges it only on its own closes; too few is not evaluated and does not pass. The cleared window is no longer kept as `lastNBootstrap` on a lane row, and a lane Set never takes a bootstrap tape (Base Sets keep their bucket cold start). The paper score no longer falls back to the ancestor tape. `progressLastNLanes` is causal per lane: each entry is judged on the closes known at its entry. Same 25 symbols, 3 days, same cached bars (`SIM_END`, `SIM_BARS`): the old copied windows booked Base 400 orders at PF 1.505 and Main 294 at PF 1.578, but those were the very closes that validated the lane. Judged causally, the active-valid entries are Base 132 orders at PF 0.625 and Main 7 at PF 0.093; Real and Live get no lane. The raw book is a loss (PF 0.644), and the lanes do not turn it into a profit out of sample.
+
+## 2026-12-10 — Trade sim orders and profit factor
+
+Same 25-symbol, 3-day run. Raw book: 3,759 closed orders, profit factor 0.647, net −624%. The old copied windows stay above 1 (Base 399 orders, PF 1.531; Main 313, PF 1.457; Real 288, PF 1.435; Live 287, PF 1.408). The new Sets are filled from open orders: Base 197 open, mark PF 0.935; the ones that still clear the next floor are 105 open orders, all marked positive. Window ratios stay above the floors (1.102, 1.147, 1.147, 1.147). The open mark at Base is not a profit.
+
+## 2026-12-10 — Trade sim diff: new Sets start empty
+
+The 25-symbol, 3-day sim now runs both ways. The old lane Set copied its closed window in. The new one is created empty and is filled only with positions still open on that coordinate. 764 positions were open at the end. Base created 77 Sets empty: 41 stayed empty, 36 were filled, 447 open entries against 1,477 closed rows copied before. Main 52 filled Sets and 812 open entries against 5,966 copied closes. Real 284 against 20,692. Live 2,872 against 109,650. One open position is written into every lane of its coordinate, so the live fill count is not 41,048 distinct positions. The raw book is still a loss, profit factor 0.646.
+
+## 2026-12-10 — A new lane Set is created empty, then filled from open positions
+
+A lane Set on a new stage is created with no entries. It is then filled from the connection's open book, and only with positions that are actually open, above 1, and on that lane or its parent. A closed fill, a catalog "new" slot, a position at or under 1, and another lane's open position stay out. The measured window remains the bootstrap used to judge the next stage. It is not copied into the entries. Retest of one Main lane: created `[]`, kept `open-valid` and `open-on-lane`, dropped the closed 1.9, the 0.8 open, the catalog slot, the sibling, and the other symbol.
+
 ## 2026-12-10 — Continued Sets stay above 1
 
 Base minimum is above 1, so a Set that continues has to stay above 1. The new stage Set is a fresh copy of the window that just cleared, not the fills that came after it and not the earlier tape. The next stage starts on that new Set. A window that is not above 1 is not processed. On the 25-symbol, 3-day resim the raw book is still a loss (3,820 trades, profit factor 0.629, net -687%). The windows that cleared are not: unique profit factor Base 1.487, Main 1.456, Real 1.647, Live 1.649. The lowest window ratio rises with the floor: 1.103, 1.113, 1.126, 1.133. Floors were not lowered.

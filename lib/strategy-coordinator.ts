@@ -24,6 +24,7 @@ import {
   type StageLastNLane,
   type StageLastNTape,
 } from "@/lib/stage-last-n-lineage"
+import { fillEmptyLaneSet, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
@@ -1155,19 +1156,6 @@ export interface StrategySetEntry {
   specialTakeProfitPct?: number
   specialLogicalPositionCount?: number
   specialTotalVolumeRatio?: number
-}
-
-/** Open positions already above 1. A new stage Set gets a fresh copy of these, not the Base catalog. */
-function freshActiveValidEntries(entries: readonly StrategySetEntry[] | undefined): StrategySetEntry[] {
-  if (!entries?.length) return []
-  const fresh: StrategySetEntry[] = []
-  for (const entry of entries) {
-    if (!(Number(entry.profitFactor) > 1)) continue
-    const state = String(entry.positionState || "")
-    if (!state || state === "new" || state === "closed" || state.startsWith("axis")) continue
-    fresh.push({ ...entry })
-  }
-  return fresh
 }
 
 /**
@@ -3370,6 +3358,34 @@ export class StrategyCoordinator {
     return totals
   }
 
+  /** Open positions for this connection, read once per lane expansion. Prehistoric has none. */
+  private async laneOpenPositions(isPrehistoric: boolean): Promise<LaneOpenPosition[]> {
+    if (isPrehistoric) return []
+    try {
+      const { PseudoPositionManager } = await import("@/lib/trade-engine/pseudo-position-manager")
+      const active = await new PseudoPositionManager(this.connectionId).getActivePositions()
+      const book: LaneOpenPosition[] = []
+      for (const position of active) {
+        const id = String(position?.id || position?.position_id || "").trim()
+        if (!id) continue
+        book.push({
+          id,
+          setKey: String(position.strategy_set_key || position.strategySetKey || position.setKey || "").trim() || undefined,
+          parentSetKey: String(position.parent_set_key || position.parentSetKey || "").trim() || undefined,
+          profitFactor: Number(position.profit_factor ?? position.profitFactor ?? position.effective_profit_factor),
+          status: String(position.status || "open"),
+          sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
+          leverage: Number(position.leverage) || undefined,
+          drawdownTime: Number(position.drawdown_time ?? position.drawdownTime) || undefined,
+          confidence: Number(position.confidence),
+        })
+      }
+      return book
+    } catch {
+      return []
+    }
+  }
+
   private async expandLastNLanes(
     stage: LastNStage,
     sources: StrategySet[],
@@ -3379,6 +3395,7 @@ export class StrategyCoordinator {
   ): Promise<{ sets: StrategySet[]; evaluated: number; blockEvaluated: number }> {
     const choices = this._coordinationSettings.lastNLaneChoices?.[stage]
     if (!choices?.length || sources.length === 0) return { sets: sources, evaluated: sources.length, blockEvaluated: 0 }
+    const openBook = await this.laneOpenPositions(isPrehistoric)
     const predecessor = LAST_N_STAGES.slice(0, LAST_N_STAGES.indexOf(stage)).reverse()
       .find(value => this._coordinationSettings.lastNLaneChoices?.[value].length)
     const retention = stageLastNRetention(choices)
@@ -3443,14 +3460,14 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
-        const entries = freshActiveValidEntries(source.entries)
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // Complete new Set. It starts empty and holds only the active-valid open positions (above 1).
-        // It carries no copy of the window that cleared: the next stage evaluates it from new on its own closes.
+        // The new Set is created empty and is filled after, from the live book, with only the active-valid
+        // open positions (above 1). It carries no copy of the window that cleared: the next stage evaluates
+        // it from new on its own closes, and too few own closes is not evaluated.
         const row: StrategySet = {
           ...laneSource,
-          entries,
-          entryCount: entries.length,
+          entries: [],
+          entryCount: 0,
           setKey,
           parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
@@ -3460,9 +3477,13 @@ export class StrategyCoordinator {
           avgDrawdownTime: stats.avgDDT,
           avgDrawdownRatio: stats.drawdownRatio,
           rowEntryQualified: true,
-          _hasLivePositions: entries.length > 0,
-          ...(entries.length > 0 ? { confirmedActiveCount: entries.length } : {}),
+          _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
+        }
+        const filled = fillEmptyLaneSet(row, openBook)
+        if (filled.after.length > 0) {
+          row._hasLivePositions = true
+          row.confirmedActiveCount = filled.after.length
         }
         if (stage === "real" || stage === "live") {
           row.rowStage = stage
