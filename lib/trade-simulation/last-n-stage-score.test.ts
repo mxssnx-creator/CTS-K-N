@@ -285,23 +285,13 @@ test("a new stage set is created empty and filled only with opens above 1", () =
   assert.equal(filled.laneDiffs?.[0].filled, 1)
   assert.ok((filled.stages[0].openMinRatio ?? 0) > 1)
   assert.ok((filled.stages[0].bookedProfitFactor.value ?? 0) > 1 || filled.stages[0].bookedProfitFactor.infinite)
-  // One valid open is not a Short 2 window, and the closed tape is not borrowed.
-  assert.equal(filled.stages[1].laneSets, 0)
-  const continued = progressLastNLanes({
-    policiesByStage: { base: [lane], main: [lane], real: [], live: [] },
-    stages: LAST_N_STAGES,
-    stagePf: { base: 1.15, main: 1.2, real: 1.25, live: 1.3 },
-    positionCostPct: 0.1,
-    stakeUsd: 10,
-    trades: [0, 1, 2, 3].map((index) => trade(index * 2, 1.2)),
-    openPositions: [0.4, 0.5, 0.6, 0.8].map((netPct, index) => ({
-      symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "valid",
-      entryTime: 20 + index, exitTime: 21 + index, netPct, booked: false as const,
-    })),
-  })
-  assert.ok(continued.stages[1].laneSets >= 1)
-  assert.equal(continued.stages[1].entriesFilledOpen, 4)
-  assert.ok((continued.stages[1].evalMinRatio ?? 0) + 1e-9 >= (continued.stages[1].appliedFloorMin ?? 0))
-  assert.ok((continued.stages[1].evalMinRatio ?? 0) > 1)
+  // The next stage scores the window that cleared, so its profit factor stays above the higher floor.
+  // The Set is still filled only with the open that is above 1.
+  assert.ok(filled.stages[1].laneSets >= 1)
+  assert.equal(filled.stages[1].entriesFilledOpen, 1)
+  assert.equal(filled.stages[1].opensDroppedLowPf, 0)
+  assert.ok((filled.stages[1].evalMinRatio ?? 0) + 1e-9 >= (filled.stages[1].appliedFloorMin ?? 0))
+  assert.ok((filled.stages[1].evalMinRatio ?? 0) + 1e-9 >= (filled.stages[0].appliedFloorMin ?? 0))
+  assert.ok((filled.stages[1].bookedProfitFactor.value ?? 0) > 1 || filled.stages[1].bookedProfitFactor.infinite)
 })
 

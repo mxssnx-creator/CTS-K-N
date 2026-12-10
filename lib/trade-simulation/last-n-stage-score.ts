@@ -488,7 +488,7 @@ export function scoreLastNStageWindow(input: {
  * and it does not read the earlier tape.
  */
 export const LAST_N_LIVE_PROGRESS_MODEL =
-  "Each stage is independent. A lane that clears becomes its own new Set, filled with that lane's valid entries and nothing older. The next stage's Last-N reads those entries, and the profit factor it publishes is that evaluation."
+  "Only a window above 1 and at the stage minimum continues. That window is a new Set: a fresh copy of the closes that cleared, not the earlier tape and not the fills that came after. The next stage evaluates that new Set from the start, so the profit factor stays the one that cleared and rises with the stage floor."
 
 export interface LastNLaneSample {
   setKey: string
@@ -823,6 +823,7 @@ export function progressLastNLanes(input: {
           let wins = 0
           let losses = 0
           for (const trade of window) {
+            if (!trade.booked) continue
             bookedEntries++
             bookedNet += trade.netPct
             if (trade.netPct > 0) wins += trade.netPct
@@ -860,15 +861,13 @@ export function progressLastNLanes(input: {
               samples.length = 12
             }
           }
-          const carried = fillFromOpen ? openEntries.map((entry) => ({ ...entry })) : window
-          if (fillFromOpen && carried.length === 0) continue
           nextParents.push({
             setKey,
             coordinate: parent.coordinate,
             takeProfit: parent.takeProfit,
             floors: parent.floors,
-            closes: carried,
-            ancestor: carried,
+            closes: window,
+            ancestor: window,
             opens: openEntries,
             validatedRatio: ratio,
           })

@@ -1,5 +1,4 @@
 import type { StrategySetEntry } from "@/lib/strategy-coordinator"
-import { strategyOutcomeRecord } from "@/lib/pos-history"
 
 /** A position the exchange or the paper book currently holds. Closed history is not an entry. */
 export interface LaneOpenPosition {
@@ -107,31 +106,4 @@ export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: stri
   set.entries = after
   set.entryCount = after.length
   return { before, after, kept: after.map((entry) => entry.id), dropped }
-}
-
-/**
- * The next stage's tape. It is these entries, not the window that qualified the parent.
- * A profit factor of 1 is neutral, so the stored net is the distance above 1.
- */
-export function recordsFromValidEntries(
-  entries: readonly { profitFactor?: number; positionState?: string; drawdownTime?: number }[],
-  positionCostPct = 0.1,
-): string[] {
-  const cost = positionCostPct > 0 ? positionCostPct : 0.1
-  const records: string[] = []
-  for (const entry of entries) {
-    const ratio = Number(entry.profitFactor)
-    const state = String(entry.positionState || "").trim().toLowerCase()
-    if (!(ratio > 1)) continue
-    if (state !== "open" && state !== "active" && state !== "running") continue
-    const net = ((ratio - 1) / 0.1) * cost
-    const record = strategyOutcomeRecord({
-      pnl: net,
-      pnlPct: net,
-      positionCostPct: cost,
-      drawdownMinutes: Number(entry.drawdownTime) > 0 ? Number(entry.drawdownTime) : 0,
-    })
-    if (record) records.push(record)
-  }
-  return records
 }

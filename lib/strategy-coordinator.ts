@@ -24,7 +24,7 @@ import {
   type StageLastNLane,
   type StageLastNTape,
 } from "@/lib/stage-last-n-lineage"
-import { fillEmptyLaneSet, recordsFromValidEntries, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
+import { fillEmptyLaneSet, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
@@ -3460,13 +3460,17 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
+        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
+        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // The new Set is created empty. It is then filled with this lane's valid open
-        // positions. The next stage reads that tape, not the window that qualified the parent.
+        // The new Set is created empty. Open positions are filled in after, from the
+        // live book. The measured window stays on the bootstrap so the next stage
+        // can judge it, and it is not copied into the entries.
         const row: StrategySet = {
           ...laneSource,
           entries: [],
           entryCount: 0,
+          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
@@ -3480,8 +3484,6 @@ export class StrategyCoordinator {
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
         const filled = fillEmptyLaneSet(row, openBook)
-        const entryTape = recordsFromValidEntries(filled.after)
-        if (entryTape.length > 0) row.lastNBootstrap = entryTape
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length
@@ -3537,9 +3539,13 @@ export class StrategyCoordinator {
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
     assertStrategyGenerationCurrent(shouldContinue)
-    // A lane Set is judged on its own valid entries. The parent window is not installed
-    // in their place. A Base Set with no ring of its own still uses the measured closes
-    // it already carries, because those are its entries.
+    // Cold start. A Base Set has no result ring of its own until one of its positions has closed, and only Sets
+    // that passed the gate open positions, so lanes judged on Set rings alone could never qualify on a fresh
+    // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
+    // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
+    // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
+    // The same window stays the parent tape at every later stage until a Set has closes of its own: a Main/Real/Live
+    // lane judges its parent Set's results, and a parent that only just qualified has none yet.
     for (const { source } of parents) {
       const key = source.setKey
       if (!source.lastNBootstrap?.length) continue
