@@ -3463,9 +3463,9 @@ export class StrategyCoordinator {
         const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
         const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // The new Set is created empty. Open positions are filled in after, from the
-        // live book. The measured window stays on the bootstrap so the next stage
-        // can judge it, and it is not copied into the entries.
+        // The new Set owns a fresh copy of the entries that just cleared. The next
+        // stage processes this Set and evaluates Last-N on that copy, then builds
+        // its lanes from that evaluation. It does not keep the parent catalog.
         const row: StrategySet = {
           ...laneSource,
           entries: [],
