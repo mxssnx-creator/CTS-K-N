@@ -1,3 +1,7 @@
+## 2026-12-10 — Stage minimum uses the take-profit price distance
+
+The stage floor was using the take-profit step count. One step is 0.1% of market price, so 5 steps is a 0.5% target, not 5. Base is neutral 1 plus 20% of that distance. Each later stage adds 10% of the premium. The default target is 0.5%: Base 1.10, Main 1.11, Real 1.121, Live 1.1331. A 5% distance is still Base 2, Main 2.1, Real 2.21, Live 2.331. An explicit market percent is used as that percent. A step-only config is converted at 0.1% per step. A window under its own floor still does not continue. The 12-symbol book was not rerun.
+
 ## 2026-12-10 — Stage minimum comes from each set's take-profit
 
 Each config Set is judged on a floor calculated from its own take-profit PositionCost multiple, and each later stage raises that premium on its own. Base is neutral 1 plus 20% of the multiple (factor 2). Each later stage adds 10% of the premium above 1 (factor 1). Take-profit 5 stays Base 2, Main 2.1, Real 2.21, Live 2.331. Take-profit 1 is Base 1.2, Main 1.22, Real 1.242, Live 1.2662. A set with no take-profit keeps the connection fallback. A window under its own floor does not continue. The published stage figure is that evaluated PositionCost ratio, and it is omitted when nothing clears. The earlier 12-symbol book was not rerun: that report used Base 2 for every set.

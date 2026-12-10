@@ -59,6 +59,7 @@ import {
   STAGE_PF_INCREASE_FACTOR_MAX,
   STAGE_PF_INCREASE_FACTOR_STEP,
   stageThresholdsFromTakeProfit,
+  takeProfitStepsToMarketPercent,
   formatStagePf,
   normalizeBaseTpPfFactor,
   normalizeStagePfIncreaseFactor,
@@ -227,7 +228,7 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
   const [strategyMainSubTab, setStrategyMainSubTab] = useState("base")
   const [lastNError, setLastNError] = useState("")
   const stagePf = stageThresholdsFromTakeProfit(
-    settings.takeProfitPositionCostRatio ?? DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO,
+    takeProfitStepsToMarketPercent(settings.takeProfitPositionCostRatio ?? DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO),
     settings.baseTpPfFactor,
     settings.stagePfIncreaseFactor,
   )
@@ -499,7 +500,8 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                   <div className="space-y-2">
                     <h3 className="text-lg font-semibold">Main Trade PositionCost Ratios</h3>
                     <p className="text-xs text-muted-foreground">
-                      Base is neutral 1 plus a share of the take-profit PositionCost multiple.
+                      Base is neutral 1 plus a share of the take-profit market-price distance.
+                      One step is 0.1% of price, so 5 steps is a 0.5% target, not a floor built from 5.
                       Each later stage raises that premium. The numbers below are the evaluation
                       minimums: a post stage only keeps a Set at or above its own minimum.
                       Auto PF is calibrated per Set and then held for the sample pause.

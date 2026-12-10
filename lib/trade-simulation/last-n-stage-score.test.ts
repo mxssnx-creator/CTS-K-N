@@ -152,9 +152,9 @@ test("a validated lane is a new set and the next stage sees only that lane's ent
 })
 
 test("each take-profit range keeps its own rising stage ladder", () => {
-  // net 0.5% at cost 0.1% is PositionCost ratio 1.50.
-  // Take-profit 1 → base 1.20, main 1.22. Take-profit 5 → base 2.00.
-  // The shared default ladder (base 2) must not reject the smaller target.
+  // takeProfit on a tape is the market-price percent, not the step count.
+  // 1% → base 1.20, main 1.22. 5% → base 2.00. Five steps is only 0.5% (base 1.10)
+  // and must not be judged as if the step count were the distance.
   const lane: BlockPolicy = { long: 0, short: 2, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
   const low = stageThresholdsFromTakeProfit(1)
   const high = stageThresholdsFromTakeProfit(5)

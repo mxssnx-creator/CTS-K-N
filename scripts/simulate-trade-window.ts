@@ -522,7 +522,7 @@ function liveProgressHtml(report: any): string {
 </style></head><body><main>
 <h1>Live progress: engine indications, 1 day plus 1 day prehistory</h1>
 <p class="muted">${report.symbolsUsed} of ${report.symbolsRequested} symbols. ${report.window?.prehistFromUtc || ""} prehistory through ${report.window?.tradeToUtc || ""}. BingX public 1-minute bars. Stage profit factor is the PositionCost ratio of the window that was evaluated. It is omitted when nothing cleared that set's own floor. The forward book is the trades those sets then opened, and it is not the evaluation.</p>
-<p class="muted">Each set's floor is 20% of its own take-profit at Base, then 10% more of the premium at each later stage. A set without its own take-profit keeps the default ladder (base ${floors.base}, main ${floors.main}, real ${floors.real}, live ${floors.live}). Eval min is the lowest window that cleared its own floor. Eval means: ${stages.map((stage) => stage.evalMeanRatio ?? "none").join(", ")}. A blank eval means no window cleared its floor, so no stage profit factor is published.</p>
+<p class="muted">Each set's floor is 20% of its take-profit market distance at Base, then 10% more of the premium at each later stage. One step is 0.1% of price, so the default 5 steps is a 0.5% target (Base ${floors.base}), not the step count. A set without its own distance keeps that ladder. Eval min is the lowest window that cleared its own floor. Eval means: ${stages.map((stage) => stage.evalMeanRatio ?? "none").join(", ")}. A blank eval means no window cleared its floor, so no stage profit factor is published.</p>
 <section><h2>Normal-family equity</h2><svg viewBox="0 0 920 240" width="100%"><path d="${path}" fill="none" stroke="#7eb6ff" stroke-width="2"></path></svg></section>
 <section><h2>Stages</h2><table><thead><tr><th>Stage</th><th>Floor</th><th>Eval min</th><th>Eval mean</th><th>Parents</th><th>Lane sets</th><th>Unique trades</th><th>Block failed</th><th>Window short</th><th>Under floor</th></tr></thead><tbody>
 ${stages.map((stage) => `<tr><th>${stage.stage}</th><td>${floorText(stage)}</td><td>${stage.evalMinRatio ?? "–"}</td><td>${stage.evalMeanRatio ?? "–"}</td><td>${stage.parents}</td><td>${stage.laneSets}</td><td>${stage.uniqueBookedTrades}</td><td>${stage.failedEvaluations}</td><td>${stage.insufficientEvaluations}</td><td>${stage.rejectedEvaluations}</td></tr>`).join("")}
@@ -655,9 +655,9 @@ async function main(): Promise<void> {
     }))
   }
 
-  const takeProfitMultiple = (trade: BacktestTrade) => {
+  const takeProfitMarketPercent = (trade: BacktestTrade) => {
     const pct = Number(trade.takeProfitPct)
-    return pct > 0 && positionCostPct > 0 ? pct / positionCostPct : undefined
+    return pct > 0 ? pct : undefined
   }
   const lastNTrade = (t: BacktestTrade) => ({
     symbol: t.symbol,
@@ -668,7 +668,7 @@ async function main(): Promise<void> {
     exitTime: t.exitTime,
     netPct: t.netPct,
     booked: t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs,
-    takeProfit: takeProfitMultiple(t),
+    takeProfit: takeProfitMarketPercent(t),
   })
   const lastNStarted = Date.now()
   const lastNPolicies = ensureProcessingStageLastN({}, DEFAULT_AUTO_PF_RATIO)

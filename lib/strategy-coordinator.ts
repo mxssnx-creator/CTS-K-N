@@ -140,7 +140,7 @@ import {
   PREVIOUS_POSITION_MIN_PF_RATIO,
   stageThresholdsFromTakeProfit,
   stageMinimumForTakeProfit,
-  takeProfitMultipleFromConfig,
+  takeProfitMarketPercentFromConfig,
   effectiveStageFloors,
   normalizeBaseTpPfFactor,
   normalizeStagePfIncreaseFactor,
@@ -796,8 +796,8 @@ export interface StrategySet {
   indicationType: string
   direction: "long" | "short"
   avgProfitFactor: number
-  /** Take-profit as a PositionCost multiple. Stage floors are calculated from this, not from the connection default. */
-  takeprofit_factor?: number
+  /** Market-price take-profit in percent. One step is 0.1%, so step 5 is 0.5. Stage floors use this distance, not the step count. */
+  takeProfitMarketPct?: number
   /** Gate this row cleared. Absent on a row that has not been stage-judged. */
   stageMinProfitFactor?: number
   avgConfidence: number
@@ -1958,7 +1958,7 @@ export function selectLiveSetsWithActivePriority(
     if (activeSetKeys.has(set.setKey)) {
       active.push(set)
     } else if (
-      set.avgProfitFactor >= stageMinimumForTakeProfit("live", set.takeprofit_factor, metrics.minProfitFactor) &&
+      set.avgProfitFactor >= stageMinimumForTakeProfit("live", set.takeProfitMarketPct, metrics.minProfitFactor) &&
       set.avgDrawdownTime <= metrics.maxDrawdownTime
     ) {
       candidates.push(set)
@@ -2147,7 +2147,7 @@ export function materializeContinuousStageRows(
       (realizedProfitFactor === undefined || (Number.isFinite(realizedProfitFactor) && realizedProfitFactor > 1)) &&
       profitFactor >= stageMinimumForTakeProfit(
         options.stage,
-        source.takeprofit_factor,
+        source.takeProfitMarketPct,
         options.metrics.minProfitFactor,
         options.baseFactor,
         options.increaseFactor,
@@ -2225,7 +2225,7 @@ export function applyExactBlockRowWindows(
     const drawdownRatioValue = window.drawdownRatio ?? 0
     const stageFloor = stageMinimumForTakeProfit(
       "live",
-      row.takeprofit_factor,
+      row.takeProfitMarketPct,
       metrics.minProfitFactor,
       factors?.baseFactor,
       factors?.increaseFactor,
@@ -3415,7 +3415,7 @@ export class StrategyCoordinator {
       }
       const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
-        const setTakeProfit = Number((source as { takeprofit_factor?: unknown }).takeprofit_factor)
+        const setTakeProfit = Number((source as { takeProfitMarketPct?: unknown }).takeProfitMarketPct)
         const stageMin = setTakeProfit > 0
           ? stageThresholdsFromTakeProfit(setTakeProfit, this._pfBaseFactor, this._pfIncreaseFactor)[stage]
           : metrics.minProfitFactor
@@ -4063,19 +4063,19 @@ export class StrategyCoordinator {
   }
 
   /**
-   * Stage minimum for this Set. A stamped take-profit uses that multiple's
-   * own ladder (Base is a share of it; each later stage raises the premium).
-   * A Set without one keeps the connection fallback.
+   * Stage minimum for this Set. A stamped take-profit is a market-price
+   * percent (1 step = 0.1%). Base is a share of that distance; each later
+   * stage raises the premium. A Set without one keeps the connection fallback.
    */
   private stageFloor(
-    set: { takeprofit_factor?: number } | null | undefined,
+    set: { takeProfitMarketPct?: number } | null | undefined,
     stage: "base" | "main" | "real" | "live",
     fallback?: number,
   ): number {
     const metricsFallback = Number.isFinite(fallback) ? Number(fallback) : this.METRICS[stage].minProfitFactor
     return stageMinimumForTakeProfit(
       stage,
-      set?.takeprofit_factor,
+      set?.takeProfitMarketPct,
       metricsFallback,
       this._pfBaseFactor,
       this._pfIncreaseFactor,
@@ -5619,11 +5619,11 @@ export class StrategyCoordinator {
         let stampedTakeProfit: number | undefined
         for (let index = group.indications.length - 1; index >= 0; index--) {
           const indication = group.indications[index]
-          const multiple = takeProfitMultipleFromConfig(indication?.config)
-            ?? takeProfitMultipleFromConfig(indication?.metadata)
-            ?? takeProfitMultipleFromConfig(indication)
-          if (multiple != null) {
-            stampedTakeProfit = multiple
+          const marketPercent = takeProfitMarketPercentFromConfig(indication?.config)
+            ?? takeProfitMarketPercentFromConfig(indication?.metadata)
+            ?? takeProfitMarketPercentFromConfig(indication)
+          if (marketPercent != null) {
+            stampedTakeProfit = marketPercent
             break
           }
         }
@@ -5634,7 +5634,7 @@ export class StrategyCoordinator {
           indicationType: group.indicationType,
           direction: group.direction,
           avgProfitFactor: avgPF,
-          ...(stampedTakeProfit != null && { takeprofit_factor: stampedTakeProfit }),
+          ...(stampedTakeProfit != null && { takeProfitMarketPct: stampedTakeProfit }),
           avgConfidence: avgConf,
           avgDrawdownTime: avgDDT,
           entryCount: entries.length,
@@ -12498,7 +12498,7 @@ export class StrategyCoordinator {
                   // Pos-count Sets carry their reduced volume ratio for Live dispatch.
                   posCountsVolumeRatio,
                   trailingProfile: baseDefault.trailingProfile,
-                  ...(baseDefault.takeprofit_factor != null && { takeprofit_factor: baseDefault.takeprofit_factor }),
+                  ...(baseDefault.takeProfitMarketPct != null && { takeProfitMarketPct: baseDefault.takeProfitMarketPct }),
                   ...(baseDefault.signalRisk && { signalRisk: baseDefault.signalRisk }),
                   ...(baseDefault.prevPos && { prevPos: baseDefault.prevPos }),
                 }
@@ -12759,7 +12759,7 @@ export class StrategyCoordinator {
       // all resolve the exact same trailing range without relying on a later
       // mutable cache patch.
       ...(baseSet.trailingProfile && { trailingProfile: baseSet.trailingProfile }),
-      ...(baseSet.takeprofit_factor != null && { takeprofit_factor: baseSet.takeprofit_factor }),
+      ...(baseSet.takeProfitMarketPct != null && { takeProfitMarketPct: baseSet.takeProfitMarketPct }),
       ...(baseSet.signalRisk && { signalRisk: baseSet.signalRisk }),
       ...(baseSet.prevPos && { prevPos: baseSet.prevPos }),
       ...(baseSet.lastNBootstrap && { lastNBootstrap: baseSet.lastNBootstrap }),

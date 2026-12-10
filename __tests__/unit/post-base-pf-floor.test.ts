@@ -25,7 +25,7 @@ function records(seed: number, count: number): string[] {
   return out
 }
 
-// The shipped stage minimums come from the take-profit formula (base 2.00, then higher).
+// The shipped stage minimums come from the take-profit market distance (5 steps × 0.1% = 0.5%, base 1.10, then higher).
 const MIN = MAIN_TRADE_STAGE_PF_DEFAULTS
 
 describe("post-Base admission respects the stage PF floor", () => {

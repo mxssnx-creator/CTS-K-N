@@ -77,7 +77,7 @@ import {
   netMovePctAfterPositionCost,
   normalizeMainTradeStagePfRatio,
   stageThresholdsFromTakeProfit,
-  takeProfitMultipleFromConfig,
+  takeProfitMarketPercentFromConfig,
 } from "@/lib/main-trade-profit-factor"
 import {
   indicationPauseDecision,
@@ -2117,14 +2117,14 @@ export class IndicationSetsProcessor {
     }
   }
 
-  /** Base floor from this candidate's own take-profit. No take-profit keeps the connection fallback. */
+  /** Base floor from this candidate's market-price take-profit. No distance keeps the connection fallback. */
   private baseFloorForCandidate(candidate: { config?: unknown; indication?: unknown }): number {
     const indication = candidate.indication as { metadata?: unknown } | undefined
-    const multiple = takeProfitMultipleFromConfig(candidate.config)
-      ?? takeProfitMultipleFromConfig(indication?.metadata)
-      ?? takeProfitMultipleFromConfig(candidate.indication)
-    if (multiple == null) return this.baseMinimumPfRatio
-    return stageThresholdsFromTakeProfit(multiple).base
+    const marketPercent = takeProfitMarketPercentFromConfig(candidate.config)
+      ?? takeProfitMarketPercentFromConfig(indication?.metadata)
+      ?? takeProfitMarketPercentFromConfig(candidate.indication)
+    if (marketPercent == null) return this.baseMinimumPfRatio
+    return stageThresholdsFromTakeProfit(marketPercent).base
   }
 
   private async attachQualifiedCandidates(

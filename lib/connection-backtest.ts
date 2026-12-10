@@ -248,19 +248,18 @@ export function backtestTradesForSymbol(input: {
 }
 
 /** The coordinator's Base gate (strategy-coordinator: prevPosMinCount 5, prevPosWindow 25). */
-// A row with its own take-profit is judged on that multiple's Base floor.
-// A row without one keeps the connection default (1.20).
+// A row with its own take-profit is judged on that market-price distance.
+// One step is 0.1% of price. A row without a distance keeps the connection default (1.20).
 export const BACKTEST_BASE_GATE = { minCount: 5, window: 25, stagePf: MAIN_TRADE_BASE_PF_RATIO_DEFAULT } as const
 
-/** Base floor from this trade's take-profit PositionCost multiple, or the shared fallback. */
+/** Base floor from this trade's take-profit market-price percent, or the shared fallback. */
 export function baseStageFloorForTrade(
   trade: { takeProfitPct?: number },
-  positionCostPct: number,
+  _positionCostPct: number,
   fallback: number,
 ): number {
   const pct = Number(trade.takeProfitPct)
-  const cost = Number(positionCostPct)
-  if (pct > 0 && cost > 0) return stageThresholdsFromTakeProfit(pct / cost).base
+  if (pct > 0) return stageThresholdsFromTakeProfit(pct).base
   return fallback
 }
 

@@ -37,7 +37,7 @@ export interface LastNScoreTrade {
   exitTime: number
   netPct: number
   booked: boolean
-  /** PositionCost multiple of this config's take-profit. The stage ladder is calculated from it. */
+  /** Market-price take-profit in percent. One step is 0.1%. The stage ladder is calculated from this distance. */
   takeProfit?: number
 }
 

@@ -8,6 +8,7 @@ import {
   effectiveStageFloors,
   formatStagePf,
   stageThresholdsFromTakeProfit,
+  takeProfitStepsToMarketPercent,
   mainTradePfRatioToGrossMovePct,
   mainTradeStagePfMin,
   mainTradePfRatioPasses,
@@ -30,10 +31,10 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
     expect(MAIN_TRADE_PF_RATIO_MAX).toBe(2.3)
     expect(MAIN_TRADE_PF_RATIO_STEP).toBe(0.02)
     expect(MAIN_TRADE_STAGE_PF_DEFAULTS).toEqual({
-      base: 2,
-      main: 2.1,
-      real: 2.21,
-      live: 2.331,
+      base: 1.1,
+      main: 1.11,
+      real: 1.121,
+      live: 1.1331,
     })
     expect(normalizeMainTradePfRatio(0.079)).toBe(1.02)
     expect(normalizeMainTradePfRatio(1.0)).toBe(1.02)
@@ -44,9 +45,15 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
     expect(normalizeMainTradePfRatio(1.1)).toBe(1.1)
     expect(normalizeMainTradePfRatio(1.15)).toBe(1.16)
     expect(normalizeMainTradePfRatio(99)).toBe(2.3)
+    expect(takeProfitStepsToMarketPercent(1)).toBe(0.1)
+    expect(takeProfitStepsToMarketPercent(5)).toBe(0.5)
+    expect(baseMinPfFromTakeProfit(0.5, 2)).toBe(1.1)
     expect(baseMinPfFromTakeProfit(5, 2)).toBe(2)
     expect(nextStageMinPf(1.2, 1)).toBe(1.22)
-    expect(stageThresholdsFromTakeProfit(5, 2, 1)).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
+    expect(stageThresholdsFromTakeProfit()).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
+    expect(stageThresholdsFromTakeProfit(0.5, 2, 1)).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
+    expect(stageThresholdsFromTakeProfit(5, 2, 1)).toEqual({ base: 2, main: 2.1, real: 2.21, live: 2.331 })
+    expect(stageThresholdsFromTakeProfit(takeProfitStepsToMarketPercent(5), 2, 1).base).toBe(1.1)
     expect(stageThresholdsFromTakeProfit(5, 2, 1).live).toBeGreaterThan(stageThresholdsFromTakeProfit(5, 2, 1).real)
     const higher = stageThresholdsFromTakeProfit(8, 2, 1)
     expect(higher.base).toBeGreaterThan(2.3)
@@ -54,8 +61,13 @@ describe("Main Trade PositionCost-relative PF ratios", () => {
     expect(higher.real).toBeGreaterThan(higher.main)
     expect(higher.live).toBeGreaterThan(higher.real)
     expect(effectiveStageFloors(null)).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
-    expect(effectiveStageFloors({ baseProfitFactor: 1.2, mainProfitFactor: 1.3 })).toEqual(MAIN_TRADE_STAGE_PF_DEFAULTS)
-    expect(effectiveStageFloors({ baseProfitFactor: 7 }).base).toBe(2)
+    expect(effectiveStageFloors({ baseProfitFactor: 1.02 }).base).toBe(1.1)
+    expect(effectiveStageFloors({ takeProfitPositionCostRatio: 10 }).base).toBe(1.2)
+    const savedAbove = effectiveStageFloors({ baseProfitFactor: 1.2, mainProfitFactor: 1.3 })
+    expect(savedAbove.base).toBe(1.2)
+    expect(savedAbove.main).toBe(1.3)
+    expect(savedAbove.real).toBeGreaterThan(savedAbove.main)
+    expect(effectiveStageFloors({ baseProfitFactor: 7 }).base).toBe(1.1)
     const raised = effectiveStageFloors({ mainProfitFactor: 2.2 })
     expect(raised.main).toBe(2.2)
     expect(raised.real).toBeGreaterThan(raised.main)

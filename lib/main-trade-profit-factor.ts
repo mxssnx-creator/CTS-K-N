@@ -88,7 +88,7 @@ function round(value: number, decimals = 8): number {
   return Math.round((value + Number.EPSILON) * factor) / factor
 }
 
-/** Share of the take-profit PositionCost multiple added to neutral PF 1. Factor 2 = 20%. */
+/** Share of the take-profit market-price distance added to neutral PF 1. Factor 2 = 20%. */
 export const BASE_TP_PF_FACTOR_MIN = 1
 export const BASE_TP_PF_FACTOR_MAX = 10
 export const BASE_TP_PF_FACTOR_STEP = 0.5
@@ -98,6 +98,8 @@ export const STAGE_PF_INCREASE_FACTOR_MIN = 1
 export const STAGE_PF_INCREASE_FACTOR_MAX = 10
 export const STAGE_PF_INCREASE_FACTOR_STEP = 0.5
 export const STAGE_PF_INCREASE_FACTOR_DEFAULT = 1
+/** One configuration step is 0.1% of market price. Step 5 is a 0.5% target, not 5. */
+export const TAKE_PROFIT_STEP_MARKET_PERCENT = 0.1
 
 function snapFactor(value: unknown, min: number, max: number, step: number, fallback: number): number {
   const parsed = Number(value)
@@ -121,14 +123,22 @@ export function normalizeStagePfIncreaseFactor(value: unknown): number {
   )
 }
 
-function takeProfitMultiple(value: unknown): number {
+function takeProfitMarketPercent(value: unknown): number {
   const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO
+  const fallback = DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO * TAKE_PROFIT_STEP_MARKET_PERCENT
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
-/** Neutral 1 plus `factor/10` of the take-profit multiple. Factor 2 and TP 5 → 2.00. */
-export function baseMinPfFromTakeProfit(takeProfit: unknown, baseFactor: unknown = BASE_TP_PF_FACTOR_DEFAULT): number {
-  const raw = 1 + (normalizeBaseTpPfFactor(baseFactor) / 10) * takeProfitMultiple(takeProfit)
+/** Configuration steps to a market-price percent. 5 steps → 0.5%. Absent when the step count is not positive. */
+export function takeProfitStepsToMarketPercent(steps: unknown): number | null {
+  const parsed = Number(steps)
+  if (!(Number.isFinite(parsed) && parsed > 0)) return null
+  return parsed * TAKE_PROFIT_STEP_MARKET_PERCENT
+}
+
+/** Neutral 1 plus `factor/10` of the take-profit market-price percent. Factor 2 and 0.5% → 1.10. A 5% distance → 2.00. */
+export function baseMinPfFromTakeProfit(takeProfitMarketPercentValue: unknown, baseFactor: unknown = BASE_TP_PF_FACTOR_DEFAULT): number {
+  const raw = 1 + (normalizeBaseTpPfFactor(baseFactor) / 10) * takeProfitMarketPercent(takeProfitMarketPercentValue)
   return Math.min(STAGE_FORMULA_PF_CEILING, Math.max(1, round(raw, 4)))
 }
 
@@ -142,49 +152,51 @@ export function nextStageMinPf(previous: unknown, increaseFactor: unknown = STAG
 }
 
 export function stageThresholdsFromTakeProfit(
-  takeProfit: unknown = DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO,
+  takeProfitMarketPercentValue: unknown = DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO * TAKE_PROFIT_STEP_MARKET_PERCENT,
   baseFactor: unknown = BASE_TP_PF_FACTOR_DEFAULT,
   increaseFactor: unknown = STAGE_PF_INCREASE_FACTOR_DEFAULT,
 ): Record<MainTradeStage, number> {
-  const base = baseMinPfFromTakeProfit(takeProfit, baseFactor)
+  const base = baseMinPfFromTakeProfit(takeProfitMarketPercentValue, baseFactor)
   const main = nextStageMinPf(base, increaseFactor)
   const real = nextStageMinPf(main, increaseFactor)
   const live = nextStageMinPf(real, increaseFactor)
   return { base, main, real, live }
 }
 
+function positiveNumber(value: unknown): number | null {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+function smallestPositive(list: unknown): number | null {
+  if (!Array.isArray(list)) return null
+  const values = list.map(Number).filter((value) => Number.isFinite(value) && value > 0).sort((left, right) => left - right)
+  return values.length > 0 ? values[0] : null
+}
+
 /**
- * PositionCost multiple on a config, set, or trade. Absent when the source
- * has no take-profit of its own, so the caller keeps its fallback ladder.
- * A market percent is converted only when the source also carries PositionCost.
+ * Market-price take-profit in percent. An explicit distance (`takeProfitPct`)
+ * is that percent. A configuration step (`takeprofit_factor`, tp factor) is
+ * not: 1 step = 0.1% of price. Absent when the source has neither.
  */
-export function takeProfitMultipleFromConfig(source: unknown): number | null {
+export function takeProfitMarketPercentFromConfig(source: unknown): number | null {
   if (!source || typeof source !== "object") return null
   const row = source as Record<string, unknown>
-  const direct = Number(row.takeprofit_factor ?? row.takeProfitFactor ?? row.takeProfitPositionCostRatio)
-  if (Number.isFinite(direct) && direct > 0) return direct
-  const lists = [
-    row.tpFactors,
-    row.adaptiveTpFactors,
-    (row.tpRange as { factors?: unknown } | undefined)?.factors,
-    (row.adaptiveTpRange as { factors?: unknown } | undefined)?.factors,
-  ]
-  for (const list of lists) {
-    if (!Array.isArray(list)) continue
-    const values = list.map(Number).filter((value) => Number.isFinite(value) && value > 0).sort((left, right) => left - right)
-    if (values.length > 0) return values[0]
-  }
-  const pct = Number(
-    row.takeProfitPct ?? row.activeTakeProfitPct ?? row.specialTakeProfitPct
+  const explicit = positiveNumber(
+    row.takeProfitPct ?? row.takeProfitMarketPct ?? row.activeTakeProfitPct ?? row.specialTakeProfitPct
       ?? (row.activeProtection as { takeProfitPct?: unknown } | undefined)?.takeProfitPct
       ?? (row.signal as { takeProfitPct?: unknown } | undefined)?.takeProfitPct,
   )
-  const cost = Number(row.positionCostPct ?? row.positionCost ?? row.position_cost)
-  if (Number.isFinite(pct) && pct > 0 && Number.isFinite(cost) && cost > 0) return pct / cost
-  return null
+  if (explicit != null) return explicit
+  const steps = positiveNumber(row.takeprofit_factor ?? row.takeProfitFactor ?? row.takeProfitPositionCostRatio)
+    ?? smallestPositive(row.tpFactors)
+    ?? smallestPositive(row.adaptiveTpFactors)
+    ?? smallestPositive((row.tpRange as { factors?: unknown } | undefined)?.factors)
+    ?? smallestPositive((row.adaptiveTpRange as { factors?: unknown } | undefined)?.factors)
+  return steps == null ? null : steps * TAKE_PROFIT_STEP_MARKET_PERCENT
 }
 
-/** This set's stage minimum. A missing take-profit keeps the caller's fallback. */
+/** This set's stage minimum. `takeProfit` is a market-price percent. Missing keeps the fallback. */
 export function stageMinimumForTakeProfit(
   stage: MainTradeStage,
   takeProfit: unknown,
@@ -192,21 +204,21 @@ export function stageMinimumForTakeProfit(
   baseFactor?: unknown,
   increaseFactor?: unknown,
 ): number {
-  const multiple = Number(takeProfit)
-  if (!(Number.isFinite(multiple) && multiple > 0)) return fallback
-  return stageThresholdsFromTakeProfit(multiple, baseFactor, increaseFactor)[stage]
+  const marketPercent = Number(takeProfit)
+  if (!(Number.isFinite(marketPercent) && marketPercent > 0)) return fallback
+  return stageThresholdsFromTakeProfit(marketPercent, baseFactor, increaseFactor)[stage]
 }
 
-/** The full ladder for one take-profit, or the shared fallback when it has none. */
+/** The full ladder for one market-price take-profit, or the shared fallback when it has none. */
 export function stageFloorsForTakeProfit(
   takeProfit: unknown,
   fallback: Readonly<Record<MainTradeStage, number>>,
   baseFactor?: unknown,
   increaseFactor?: unknown,
 ): Readonly<Record<MainTradeStage, number>> {
-  const multiple = Number(takeProfit)
-  if (!(Number.isFinite(multiple) && multiple > 0)) return fallback
-  return stageThresholdsFromTakeProfit(multiple, baseFactor, increaseFactor)
+  const marketPercent = Number(takeProfit)
+  if (!(Number.isFinite(marketPercent) && marketPercent > 0)) return fallback
+  return stageThresholdsFromTakeProfit(marketPercent, baseFactor, increaseFactor)
 }
 
 /**
@@ -219,8 +231,11 @@ export function stageFloorsForTakeProfit(
 export function effectiveStageFloors(settings?: Record<string, unknown> | null): Record<MainTradeStage, number> {
   const source = settings ?? {}
   const increase = source.stagePfIncreaseFactor ?? source.stage_pf_increase_factor
+  const steps = source.takeProfitPositionCostRatio ?? source.takeprofit_factor
+  const marketPercent = takeProfitStepsToMarketPercent(steps)
+    ?? DEFAULT_TAKE_PROFIT_POSITION_COST_RATIO * TAKE_PROFIT_STEP_MARKET_PERCENT
   const formula = stageThresholdsFromTakeProfit(
-    source.takeProfitPositionCostRatio ?? source.takeprofit_factor,
+    marketPercent,
     source.baseTpPfFactor ?? source.base_tp_pf_factor,
     increase,
   )
@@ -256,7 +271,7 @@ export function formatStagePf(value: number): string {
   return value.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")
 }
 
-/** Default stage gates: TP multiple 5, 20% of it at Base, then +10% of the premium at each later stage. */
+/** Default stage gates: 5 steps × 0.1% = a 0.5% target. Base is 20% of that distance, then +10% of the premium. */
 export const MAIN_TRADE_STAGE_PF_DEFAULTS: Readonly<Record<MainTradeStage, number>> = stageThresholdsFromTakeProfit()
 
 /**
