@@ -64,7 +64,7 @@ test("a validated negative Last keeps the set going and opens that lane's own en
   const lane: BlockPolicy = { long: 0, short: 2, minimal: 4, shortPolarity: "positive", minimalPolarity: "negative" }
   const wins = [0, 1, 2, 3].map((index) => ({
     symbol: "ETH-USDT", type: "trend_break", direction: "long", rule: "lane",
-    entryTime: index, exitTime: index + 1, netPct: 1.2, booked: true,
+    entryTime: index, exitTime: index + 1, netPct: 2, booked: true,
   }))
   const losses = [4, 5, 6, 7].map((index) => ({
     symbol: "ETH-USDT", type: "trend_break", direction: "long", rule: "lane",
@@ -72,7 +72,7 @@ test("a validated negative Last keeps the set going and opens that lane's own en
   }))
   const carried = {
     symbol: "ETH-USDT", type: "trend_break", direction: "long", rule: "lane",
-    entryTime: 9, exitTime: 10, netPct: 1.2, booked: true,
+    entryTime: 9, exitTime: 10, netPct: 2, booked: true,
   }
   const result = scoreLastNStageWindow({
     policies: [lane],
@@ -84,6 +84,7 @@ test("a validated negative Last keeps the set going and opens that lane's own en
   })
   assert.ok(result.stages[0].bookedPassed > 0)
   assert.ok(result.stages[0].continuedLaneSets > 0)
+  assert.ok((result.stages[0].evalMinRatio ?? 0) >= 1.15)
   assert.ok(result.stages[1].bookedEntered > 0)
 })
 
@@ -107,7 +108,7 @@ test("a block-qualified negative Last is not failed by the blended profit factor
   const weakRecords = weak.map((move) => strategyOutcomeRecord({
     pnl: move, pnlPct: move, positionCostPct: 0.1, drawdownMinutes: 1,
   })!)
-  assert.equal(prepareStageLastNTape(weakRecords, 2)(lane).state, "qualified")
+  assert.equal(prepareStageLastNTape(weakRecords, 2)(lane).state, "failed")
   assert.equal(selectStageLastNWindow(
     ["lane"],
     new Map([["lane", prepareStageLastNTape(weakRecords, 2)]]),
@@ -135,6 +136,8 @@ test("a validated lane is a new set and the next stage sees only that lane's ent
   const baseStage = result.stages[0]
   assert.equal(baseStage.laneSets, 1)
   assert.ok(baseStage.uniqueBookedTrades > 0)
+  assert.ok((baseStage.evalMinRatio ?? 0) >= 1.15)
+  assert.ok((baseStage.evalMeanRatio ?? 0) >= (baseStage.evalMinRatio ?? 0))
   const lane = result.sampleLanes.find((item) => item.stage === "base")
   assert.ok(lane)
   assert.match(lane.setKey, /#lastn-base:l0:s2p:m0p:a0$/)

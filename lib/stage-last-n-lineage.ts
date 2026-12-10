@@ -73,10 +73,11 @@ export function prepareStageLastNTape(
       aggregate = derivePosWindowStats(records, required)
       aggregates.set(required, aggregate)
     }
-    // Each window already cleared the stage floor, including a negative Last
-    // that is required to be losses. A second classic profit factor of the
-    // blended window used to fail that validated lane, so the set never continued.
-    if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.profitFactor)) return { state: "unknown" }
+    // A negative Last stays a loss window and is not folded into a second classic
+    // profit factor. The stage minimum is the PositionCost ratio, and a set whose
+    // window is under that minimum does not continue.
+    if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.positionCostRatio)) return { state: "unknown" }
+    if (aggregate.positionCostRatio + 1e-9 < minPf) return { state: "failed" }
     return {
       state: "qualified",
       stats: {

@@ -686,10 +686,11 @@ export function derivePosWindowStats(
     const aggregate = derivePosWindowStats(records, required)
     let state = decision.state
     if (state === "qualified") {
-      // Incomplete rows stay unknown. A blended classic profit factor is not a
-      // second veto: a negative Last is supposed to be losses, and the stage
-      // floor was already applied to each window.
-      if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.profitFactor)) state = "unknown"
+      // Incomplete rows stay unknown. The stage minimum is a PositionCost ratio.
+      // A blended classic profit factor is not a second veto, but a window under
+      // that ratio does not pass the stage.
+      if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.positionCostRatio)) state = "unknown"
+      else if (aggregate.positionCostRatio + 1e-9 < minPf) state = "failed"
     }
     return {
       ...aggregate,

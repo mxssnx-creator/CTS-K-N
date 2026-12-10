@@ -55,8 +55,9 @@ import { StepBasedIndicators } from "@/lib/step-based-indicators"
 import * as coordinator from "@/lib/strategy-coordinator"
 import { applyBaseGate, backtestTradesForSymbol, BACKTEST_BASE_GATE, type BacktestTrade } from "@/lib/connection-backtest"
 import { movePctToMainTradePfRatio, MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
-import { DEFAULT_AUTO_PF_RATIO, ensureProcessingStageLastN, stageLastNChoices } from "@/lib/disjoint-last-n"
-import { scoreLastNStageWindow } from "@/lib/trade-simulation/last-n-stage-score"
+import { DEFAULT_AUTO_PF_RATIO, LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices } from "@/lib/disjoint-last-n"
+import { progressLastNLanes, scoreLastNStageWindow } from "@/lib/trade-simulation/last-n-stage-score"
+import { DEFAULT_COMMON_INDICATION_SETTINGS, enabledCommonIndicatorTypes, normalizeCommonIndicationSettings } from "@/lib/common-indicator-config"
 import { normalizePositionCostPercent } from "@/lib/position-cost"
 import { deriveAxisTrades, deriveBlockTrades } from "@/lib/historic-test-family-derivations"
 import { replayTrailing } from "@/lib/historic-test-family-replay"
@@ -469,6 +470,71 @@ function buildFamilies(
   }
 }
 
+function liveProgressHtml(report: any): string {
+  const floors = MAIN_TRADE_STAGE_PF_DEFAULTS
+  const stages = report.liveProgress.stages as Array<any>
+  const types = report.indicationTypes as Array<any>
+  const byType = new Map<string, Map<string, any>>()
+  for (const block of report.liveProgress.byType as Array<any>) {
+    byType.set(block.stage, new Map(block.types.map((row: any) => [row.type, row])))
+  }
+  const stageNames = stages.map((stage) => stage.stage)
+  const typeNames = types.map((row) => row.type)
+  const pfCell = (stage: string, type: string) => {
+    const row = byType.get(stage)?.get(type)
+    if (!row || !row.trades) return "–"
+    return row.profitFactor == null ? "∞" : Number(row.profitFactor).toFixed(2)
+  }
+  const paint = (text: string) => {
+    const n = Number(text)
+    if (!Number.isFinite(n)) return "#2a3142"
+    if (n >= 1.5) return "#1f8a4c"
+    if (n >= 1.05) return "#3d7a44"
+    if (n >= 0.95) return "#8a6a2f"
+    return "#8a3340"
+  }
+  const equity = (report.series?.normal || []) as Array<{ equity?: number; balance?: number }>
+  const points = equity.map((row) => Number(row.equity ?? row.balance ?? 0)).filter((n) => Number.isFinite(n))
+  const min = Math.min(0, ...points)
+  const max = Math.max(1, ...points)
+  const span = max - min || 1
+  const path = points.map((point, index) => {
+    const x = 40 + (index / Math.max(1, points.length - 1)) * 860
+    const y = 20 + (1 - (point - min) / span) * 200
+    return `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(" ")
+  return `<!doctype html><html><head><meta charset="utf-8"><title>12 symbols, 1 day, live progress</title>
+<style>
+  body{margin:0;background:#10141c;color:#e7eef8;font:14px/1.45 ui-sans-serif,system-ui}
+  main{max-width:1100px;margin:auto;padding:28px}
+  h1{font-size:28px;margin:0 0 8px} h2{font-size:18px;margin:0 0 10px}
+  section{background:#191f2b;border:1px solid #2c3548;border-radius:12px;padding:14px;margin:12px 0}
+  .muted{color:#93a0b5} table{border-collapse:collapse;width:100%} td,th{padding:6px 8px;text-align:right;font-size:12px}
+  th:first-child,td:first-child{text-align:left} .heat td,.heat th{min-width:72px;color:#fff;text-align:center}
+  code{font-size:11px}
+</style></head><body><main>
+<h1>Live progress: engine indications, 1 day plus 1 day prehistory</h1>
+<p class="muted">${report.symbolsUsed} of ${report.symbolsRequested} symbols. ${report.window?.prehistFromUtc || ""} prehistory through ${report.window?.tradeToUtc || ""}. BingX public 1-minute bars. Stage profit factor is the PositionCost ratio of the window that was evaluated. It is omitted when nothing cleared the floor. The forward book is the trades those sets then opened, and it is not the evaluation.</p>
+<p class="muted">Eval means: ${stages.map((stage) => stage.evalMeanRatio ?? "none").join(", ")}. Floors: base ${floors.base}, main ${floors.main}, real ${floors.real}, live ${floors.live}. A blank eval means no window cleared that floor, so no stage profit factor is published.</p>
+<section><h2>Normal-family equity</h2><svg viewBox="0 0 920 240" width="100%"><path d="${path}" fill="none" stroke="#7eb6ff" stroke-width="2"></path></svg></section>
+<section><h2>Stages</h2><table><thead><tr><th>Stage</th><th>Floor</th><th>Eval min</th><th>Eval mean</th><th>Parents</th><th>Lane sets</th><th>Unique trades</th><th>Block failed</th><th>Window short</th><th>Under floor</th></tr></thead><tbody>
+${stages.map((stage) => `<tr><th>${stage.stage}</th><td>${floors[stage.stage]}</td><td>${stage.evalMinRatio ?? "–"}</td><td>${stage.evalMeanRatio ?? "–"}</td><td>${stage.parents}</td><td>${stage.laneSets}</td><td>${stage.uniqueBookedTrades}</td><td>${stage.failedEvaluations}</td><td>${stage.insufficientEvaluations}</td><td>${stage.rejectedEvaluations}</td></tr>`).join("")}
+</tbody></table></section>
+<section><h2>Engine indications</h2><table><thead><tr><th>Type</th><th>Signals</th><th>Trade signals</th><th>Admitted</th><th>Net %</th></tr></thead><tbody>
+${types.map((row) => `<tr><th>${row.type === "auto" ? "auto · Common alignment" : row.type === "common" ? "common · indicators inside Auto" : row.type}</th><td>${row.signalsAll}</td><td>${row.signalsTrade}</td><td>${row.admitted}</td><td>${row.admittedNetPctSum}</td></tr>`).join("")}
+</tbody></table><p class="muted">Common indicators run on every bar inside Auto: ${(report.commonIndicators || []).join(", ") || "none"}.</p></section>
+<section><h2>Forward profit factor of continued trades</h2><table class="heat"><thead><tr><th></th>${stageNames.map((stage) => `<th>${stage}</th>`).join("")}</tr></thead><tbody>
+${typeNames.map((type) => `<tr><th>${type}</th>${stageNames.map((stage) => {
+    const text = pfCell(stage, type)
+    return `<td style="background:${paint(text)}">${text}</td>`
+  }).join("")}</tr>`).join("")}
+</tbody></table></section>
+<section><h2>Sample lanes</h2><table><thead><tr><th>Stage</th><th>Set</th><th>Entries</th><th>Eval ratio</th><th>Window</th></tr></thead><tbody>
+${(report.liveProgress.sampleLanes || []).map((lane: any) => `<tr><th>${lane.stage}</th><td><code>${lane.setKey}</code></td><td>${lane.entries}</td><td>${lane.positionCostRatio}</td><td><code>${(lane.window || []).slice(0, 8).join(", ")}</code></td></tr>`).join("")}
+</tbody></table></section>
+</main></body></html>`
+}
+
 async function main(): Promise<void> {
   const startedAt = Date.now()
   const tradeHoursRequested = envInt("SIM_TRADE_HOURS", 0, 0, 14 * 24)
@@ -601,7 +667,31 @@ async function main(): Promise<void> {
     stakeUsd: STAKE,
   })
   const lastNScoreMs = Date.now() - lastNStarted
-  console.error(`[sim] last-n paper score ${lastNScoreMs} ms, ${lastN.choicesPerStage} choices × ${lastN.stages.length} stages, ${lastN.coordinates} coordinates`)
+  const policiesByStage = {
+    base: stageLastNChoices(lastNPolicies, "base"),
+    main: stageLastNChoices(lastNPolicies, "main"),
+    real: stageLastNChoices(lastNPolicies, "real"),
+    live: stageLastNChoices(lastNPolicies, "live"),
+  }
+  const liveProgressStarted = Date.now()
+  const liveProgress = progressLastNLanes({
+    trades: gated.admitted.map((t) => ({
+      symbol: t.symbol,
+      type: t.type,
+      direction: t.direction,
+      rule: t.rule,
+      entryTime: t.entryTime,
+      exitTime: t.exitTime,
+      netPct: t.netPct,
+      booked: t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs,
+    })),
+    policiesByStage,
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    positionCostPct,
+    stakeUsd: STAKE,
+  })
+  const liveProgressMs = Date.now() - liveProgressStarted
+  console.error(`[sim] last-n paper score ${lastNScoreMs} ms; live progress ${liveProgressMs} ms, coordinates ${liveProgress.coordinates}`)
 
   const { families, blockFactors } = buildFamilies(booked, candlesBySymbol, usable, plan)
 
@@ -748,7 +838,7 @@ async function main(): Promise<void> {
     for (const [type, n] of Object.entries(w.signals)) signalsAllByType[type] = (signalsAllByType[type] || 0) + n
     for (const [type, n] of Object.entries(w.signalsTrade)) signalsTradeByType[type] = (signalsTradeByType[type] || 0) + n
   }
-  const enabledIndications = ["direction", "move", "active", "optimal", "auto", "trend"]
+  const enabledIndications = ["direction", "move", "active", "optimal", "auto", "trend", "common"]
   const indicationTypes = [...new Set([...enabledIndications, ...Object.keys(signalsAllByType)])].sort().map((type) => {
     const rows = coordinates.filter((c) => c.type === type)
     const candidatesTrade = rows.reduce((s, c) => s + c.tradeCandidates, 0)
@@ -811,6 +901,36 @@ async function main(): Promise<void> {
     indicationFlags: Object.fromEntries(INDICATION_FLAGS.map((flag) => [flag, true])),
     gateExplanation: gateCheck,
     lastN: { ...lastN, scoreMs: lastNScoreMs },
+    liveProgress: {
+      model: liveProgress.model,
+      ms: liveProgressMs,
+      coordinates: liveProgress.coordinates,
+      policies: Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, policiesByStage[stage].length])),
+      stages: liveProgress.stages,
+      sampleLanes: liveProgress.sampleLanes,
+      byType: LAST_N_STAGES.map((stage) => {
+        const rows = liveProgress.admitted.filter((trade) => trade.stage === stage)
+        const by = new Map<string, { trades: number; net: number; win: number; loss: number }>()
+        for (const trade of rows) {
+          const cell = by.get(trade.type) || { trades: 0, net: 0, win: 0, loss: 0 }
+          cell.trades++
+          cell.net += trade.netPct
+          if (trade.netPct > 0) cell.win += trade.netPct
+          else if (trade.netPct < 0) cell.loss += -trade.netPct
+          by.set(trade.type, cell)
+        }
+        return {
+          stage,
+          types: [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([type, cell]) => ({
+            type,
+            trades: cell.trades,
+            netPct: Math.round(cell.net * 100) / 100,
+            profitFactor: cell.loss > 0 ? Math.round((cell.win / cell.loss) * 1000) / 1000 : cell.win > 0 ? null : 0,
+          })),
+        }
+      }),
+    },
+    commonIndicators: enabledCommonIndicatorTypes(normalizeCommonIndicationSettings(DEFAULT_COMMON_INDICATION_SETTINGS)),
     bucketFunnel: bucketFunnel.map((cell, index) => ({
       index,
       fromMs: tradeStartMs + index * bucketMsRequested,
@@ -830,6 +950,7 @@ async function main(): Promise<void> {
   mkdirSync(outDir, { recursive: true })
   writeFileSync(join(outDir, "trade-window-simulation.json"), JSON.stringify(report, null, 2))
   writeFileSync(join(outDir, "trade-window-series.json"), JSON.stringify(Object.fromEntries(FAMILIES.map((f) => [f, series[f]]))))
+  writeFileSync(join(outDir, "trade-window.html"), liveProgressHtml(report))
   rmSync(workDir, { recursive: true, force: true })
   console.log(JSON.stringify({
     outDir,
@@ -841,12 +962,28 @@ async function main(): Promise<void> {
       choicesPerStage: lastN.choicesPerStage,
       stages: lastN.stages.map((stage) => ({
         stage: stage.stage,
+        floor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage.stage],
+        evalMinRatio: stage.evalMinRatio,
+        evalMeanRatio: stage.evalMeanRatio,
         bookedPassed: stage.bookedPassed,
         bookedNetUsd: stage.bookedNetUsd,
-        profitFactor: stage.bookedProfitFactor,
+        forwardProfitFactor: stage.bookedProfitFactor,
         policiesQualifiedAtLeastOnce: stage.policiesQualifiedAtLeastOnce,
+        rejectedUnderFloor: stage.blockQualifiedStageRejected,
       })),
     },
+    liveProgress: report.liveProgress.stages.map((stage) => ({
+      stage: stage.stage,
+      floor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage.stage],
+      parents: stage.parents,
+      laneSets: stage.laneSets,
+      unique: stage.uniqueBookedTrades,
+      evalMinRatio: stage.evalMinRatio,
+      evalMeanRatio: stage.evalMeanRatio,
+      forwardProfitFactor: stage.bookedProfitFactor,
+      forwardNetUsd: stage.bookedNetUsd,
+      rejected: stage.rejectedEvaluations,
+    })),
     families: summaryByFamily,
     typesWithoutResults,
     coordinatesWithoutResults: coordinatesWithoutResults.length,
