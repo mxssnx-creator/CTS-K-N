@@ -1,3 +1,18 @@
+## 2026-12-10 — Before and after the empty Set
+
+The sim was writing every open mark into the new Set, including marks at or under 1, and a later stage read that whole coordinate book again. A new Set is created empty. Only an open position whose profit factor is already above 1 is filled in. 90 Base opens were dropped for that. The closed window is the before column, not the Set.
+
+25 symbols, 3 days. Raw book 3,753 orders, profit factor 0.646. Before means the closed window copied into the Set. After means the empty Set filled with opens above 1.
+
+| Stage | Before orders | Before PF | Before entries | Created empty | Still empty | Dropped ≤1 | After orders | After min ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Base | 395 | 1.537 | 1,305 | 70 | 57 | 90 | 114 | 1.019 |
+| Main | 310 | 1.452 | 5,378 | 30 | 0 | 0 | 70 | 1.153 |
+| Real | 288 | 1.428 | 18,875 | 86 | 0 | 0 | 70 | 1.153 |
+| Live | 287 | 1.397 | 101,521 | 338 | 0 | 0 | 70 | 1.153 |
+
+After profit factor is infinite because every filled open is marked positive. BTC-USDT signal long was created empty, dropped 14 opens under 1, and stayed empty instead of keeping its 19 closed rows. DOGE-USDT signal short was created empty and filled with 21 opens at 1.238.
+
 ## 2026-12-10 — Trade sim orders and profit factor
 
 Same 25-symbol, 3-day run. Raw book: 3,759 closed orders, profit factor 0.647, net −624%. The old copied windows stay above 1 (Base 399 orders, PF 1.531; Main 313, PF 1.457; Real 288, PF 1.435; Live 287, PF 1.408). The new Sets are filled from open orders: Base 197 open, mark PF 0.935; the ones that still clear the next floor are 105 open orders, all marked positive. Window ratios stay above the floors (1.102, 1.147, 1.147, 1.147). The open mark at Base is not a profit.

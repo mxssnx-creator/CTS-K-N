@@ -536,6 +536,9 @@ export interface LastNStageProgress {
   openOrders?: number
   openProfitFactor?: ProfitFactorValue
   openNetPct?: number
+  /** Opens left out because their profit factor was not above 1. */
+  opensDroppedLowPf?: number
+  openMinRatio?: number | null
 }
 
 export interface LastNAdmittedTrade {
@@ -550,6 +553,17 @@ export interface LastNAdmittedTrade {
   lanes: number
 }
 
+export interface LastNLaneEntryDiff {
+  stage: LastNStage
+  setKey: string
+  /** Closed rows the old Set copied in. The new Set does not have these. */
+  beforeClosed: number
+  createdEntries: 0
+  filled: number
+  droppedLowPf: number
+  filledRatios: number[]
+}
+
 export interface LastNLiveProgress {
   model: string
   coordinateKey: string
@@ -557,6 +571,7 @@ export interface LastNLiveProgress {
   stages: LastNStageProgress[]
   admitted: LastNAdmittedTrade[]
   sampleLanes: LastNLaneSample[]
+  laneDiffs?: LastNLaneEntryDiff[]
 }
 
 interface ProgressClose {
@@ -569,6 +584,8 @@ interface ProgressClose {
   exitTime: number
   netPct: number
   booked: boolean
+  /** PositionCost ratio of an open mark. Above 1 is a valid open. Closed history has none. */
+  profitFactor?: number
 }
 
 interface ProgressParent {
@@ -666,6 +683,7 @@ export function progressLastNLanes(input: {
         exitTime: trade.exitTime,
         netPct: trade.netPct,
         booked: false,
+        profitFactor: movePctToMainTradePfRatio(trade.netPct, input.positionCostPct),
       }
       const list = openByCoordinate.get(key)
       if (list) list.push(close)
@@ -688,6 +706,7 @@ export function progressLastNLanes(input: {
   const stageRows: LastNStageProgress[] = []
   const admitted: LastNAdmittedTrade[] = []
   const sampleLanes: LastNLaneSample[] = []
+  const laneDiffs: LastNLaneEntryDiff[] = []
 
   for (const stage of stages) {
     const policies = input.policiesByStage[stage] ?? []
@@ -707,6 +726,8 @@ export function progressLastNLanes(input: {
     let entriesFilledOpen = 0
     let entriesCopiedBefore = 0
     const seenOpen = new Map<number, number>()
+    const droppedLowPf = new Set<number>()
+    let openMinRatio = Number.POSITIVE_INFINITY
     let evalSum = 0
     let evalCount = 0
     let evalMin = Number.POSITIVE_INFINITY
@@ -741,17 +762,56 @@ export function progressLastNLanes(input: {
           evalCount++
           if (ratio < evalMin) evalMin = ratio
           const window = parent.closes.slice(parent.closes.length - required[index]).map((close) => ({ ...close }))
-          const openEntries = fillFromOpen
-            ? (openByCoordinate.get(parent.coordinate) ?? []).map((close) => ({ ...close }))
+          // A later stage fills from the opens that Set already kept. Base fills from
+          // the coordinate book. Either way the Set is created empty, then only an
+          // open whose profit factor is above 1 is written in. The closed window is not.
+          const openSource = fillFromOpen
+            ? (parent.validatedRatio != null ? parent.closes : (openByCoordinate.get(parent.coordinate) ?? []))
             : null
-          // Created empty, then filled. The closed window is the diff, not the Set.
-          const entries = openEntries ?? window
-          if (openEntries) {
+          const openEntries: ProgressClose[] = []
+          let droppedHere = 0
+          if (openSource) {
+            const seenHere = new Set<number>()
+            for (const close of openSource) {
+              if (close.booked || seenHere.has(close.id)) continue
+              seenHere.add(close.id)
+              if (!(Number(close.profitFactor) > 1)) {
+                droppedLowPf.add(close.id)
+                droppedHere++
+                continue
+              }
+              openEntries.push({ ...close })
+            }
+          }
+          const entries = openSource ? openEntries : window
+          if (openSource) {
             setsCreatedEmpty++
             entriesCopiedBefore += window.length
             entriesFilledOpen += openEntries.length
             if (openEntries.length === 0) setsStillEmpty++
-            for (const trade of openEntries) if (!seenOpen.has(trade.id)) seenOpen.set(trade.id, trade.netPct)
+            for (const trade of openEntries) {
+              if (!seenOpen.has(trade.id)) seenOpen.set(trade.id, trade.netPct)
+              const ratio = Number(trade.profitFactor)
+              if (ratio < openMinRatio) openMinRatio = ratio
+            }
+            const diff = {
+              stage,
+              setKey: parent.setKey + stageLastNLaneKey("", stage, policies[index]),
+              beforeClosed: window.length,
+              createdEntries: 0 as const,
+              filled: openEntries.length,
+              droppedLowPf: droppedHere,
+              filledRatios: openEntries.slice(0, 6).map((trade) => Math.round(Number(trade.profitFactor) * 1000) / 1000),
+            }
+            const filledShown = laneDiffs.filter((row) => row.filled > 0).length
+            const emptyShown = laneDiffs.length - filledShown
+            if (openEntries.length > 0 && filledShown < 8) {
+              const replace = laneDiffs.length >= 12 ? laneDiffs.findIndex((row) => row.filled === 0 && emptyShown > 4) : -1
+              if (replace >= 0) laneDiffs[replace] = diff
+              else if (laneDiffs.length < 12) laneDiffs.push(diff)
+            } else if (openEntries.length === 0 && emptyShown < 4 && laneDiffs.length < 12) {
+              laneDiffs.push(diff)
+            }
           }
           if (entries.length === 0) continue
           laneSets++
@@ -855,6 +915,8 @@ export function progressLastNLanes(input: {
         openOrders: seenOpen.size,
         openProfitFactor: profitFactor(openGp, openGl),
         openNetPct: Math.round(openNet * 100) / 100,
+        opensDroppedLowPf: droppedLowPf.size,
+        openMinRatio: seenOpen.size > 0 ? Math.round(openMinRatio * 10000) / 10000 : null,
       } : {}),
     })
     parents = nextParents
@@ -867,6 +929,7 @@ export function progressLastNLanes(input: {
     stages: stageRows,
     admitted,
     sampleLanes,
+    ...(fillFromOpen ? { laneDiffs } : {}),
   }
 }
 
