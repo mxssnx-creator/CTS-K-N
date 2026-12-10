@@ -3839,11 +3839,7 @@ export class StrategyCoordinator {
           ...(Array.isArray(position?.accumulatedSetKeys) ? position.accumulatedSetKeys : []),
         ]) {
           const setKey = String(raw || "").trim()
-          if (!setKey) continue
-          keys.add(setKey)
-          for (const stageKey of stageLastNAncestors(setKey)) keys.add(stageKey)
-          const parent = setKey.split("#")[0]
-          if (parent) keys.add(parent)
+          if (setKey) keys.add(setKey)
         }
       }
     } catch { /* fail-open: empty set just means no exemption this cycle */ }
@@ -3872,12 +3868,7 @@ export class StrategyCoordinator {
         { count: 250 },
       ).catch(() => [])).map(String).filter(Boolean)
     const keys = new Set<string>()
-    for (const setKey of raw) {
-      keys.add(setKey)
-      for (const stageKey of stageLastNAncestors(setKey)) keys.add(stageKey)
-      const parent = setKey.split("#")[0]
-      if (parent) keys.add(parent)
-    }
+    for (const setKey of raw) keys.add(setKey)
     return keys
   }
 

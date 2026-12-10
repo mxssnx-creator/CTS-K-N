@@ -751,6 +751,24 @@ export function progressLastNLanes(input: {
       floorSeen = true
       const nets = newestNets(parent.closes, parent.closes.length)
       const states = scanPolicies(nets, policies, floor, input.positionCostPct)
+      // One listing of the valid opens, shared by the lanes of this Set. Each lane gets its own array.
+      const validOpens: ProgressClose[] = []
+      let droppedHere = 0
+      if (fillFromOpen) {
+        const seenHere = new Set<number>()
+        for (const close of parent.opens) {
+          if (close.booked || seenHere.has(close.id)) continue
+          seenHere.add(close.id)
+          if (!(Number(close.profitFactor) > 1)) {
+            droppedLowPf.add(close.id)
+            droppedHere++
+            continue
+          }
+          validOpens.push(close)
+        }
+      }
+      // One window per length. A lane copies the array, not the whole parent book.
+      const windowByLength = new Map<number, ProgressClose[]>()
       for (let index = 0; index < policies.length; index++) {
         const state = states[index]
         if (state === "qualified") {
@@ -764,25 +782,17 @@ export function progressLastNLanes(input: {
           evalSum += ratio
           evalCount++
           if (ratio < evalMin) evalMin = ratio
-          const window = parent.closes.slice(parent.closes.length - required[index]).map((close) => ({ ...close }))
-          // The Set starts empty. Its entries are only the active opens that are
-          // already above 1, added from the related parent. Closed orders stay the
-          // evaluation tape and are not copied in as entries.
-          const openEntries: ProgressClose[] = []
+          let shared = windowByLength.get(required[index])
+          if (!shared) {
+            shared = parent.closes.slice(parent.closes.length - required[index])
+            windowByLength.set(required[index], shared)
+          }
+          const window = shared.slice()
+          // The Set starts empty. Its own listing is the active opens already above 1.
+          // Closed orders stay the evaluation tape and are not copied in as entries.
+          const openEntries = fillFromOpen ? validOpens.slice() : []
           if (fillFromOpen) {
-            const seenHere = new Set<number>()
-            let droppedHere = 0
             setsCreatedEmpty++
-            for (const close of parent.opens) {
-              if (close.booked || seenHere.has(close.id)) continue
-              seenHere.add(close.id)
-              if (!(Number(close.profitFactor) > 1)) {
-                droppedLowPf.add(close.id)
-                droppedHere++
-                continue
-              }
-              openEntries.push({ ...close })
-            }
             entriesFilledOpen += openEntries.length
             if (openEntries.length === 0) setsStillEmpty++
             for (const trade of openEntries) {

@@ -76,13 +76,12 @@ async function build(scenario: Scenario) {
   await coordinator.loadAppPFThresholds()
   expect(coordinator._coordinationSettings.lastNLaneChoices?.main.length).toBeGreaterThan(0)
 
-  // What the ledger holds: ring per key, newest first. Booking under a lane key also books its lane ancestors.
+  // Each key is its own listing, newest first. A close is not copied onto ancestor stages.
   const rings = new Map<string, string[]>()
   let closes = 0
   const book = async (key: string, pct: number) => {
     const record = strategyOutcomeRecord(outcomeOf(pct))!
-    const keys = [...new Set([key, ...(key.includes("#lastn-") ? stageLastNAncestors(key) : [])])]
-    for (const member of keys) rings.set(member, [record, ...(rings.get(member) ?? [])])
+    rings.set(key, [record, ...(rings.get(key) ?? [])])
     await recordStrategySetCloseOutcome(id, `close-${closes++}`, [key], outcomeOf(pct))
   }
   const history = async (key: string, length: number, winRate: number) => {

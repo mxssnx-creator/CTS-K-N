@@ -1,6 +1,5 @@
 import {AUTO_PF_CALIBRATION,LAST_N_OUTCOME_RING_CAP,blockPolicyKey,blockPrefix,blockRequired,settledBlockProfitFactorFloor,evaluateBlocks,type BlockPolicy} from "@/shared/cts-lastn/blocks";
 import { autoPfFloorFor } from "@/lib/auto-pf-cache";
-import { stageLastNAncestors } from "@/lib/disjoint-last-n"
 import { scriptedLaneClosedCounts, type LaneCloseHits } from "@/lib/lane-closed-counts"
 /**
  * Position (Pos) History — lifetime, atomic, hot-path-safe.
@@ -1421,9 +1420,7 @@ async function recordStrategyCloseOutcomes(
 ): Promise<void> {
   const record = outcome ? strategyOutcomeRecord(outcome) : null
   if (memberships.length === 0 || record === null) return
-  if (memberships.some(key => key.includes("#lastn-"))) {
-    memberships = [...new Set(memberships.flatMap(key => [key, ...stageLastNAncestors(key)]))]
-  }
+  // Each stage Set keeps its own listing. A close is not copied onto ancestor stages.
   const closeIdsKey = STRATEGY_SET_CLOSE_IDS_KEY(connectionId)
   const closedCountsKey = STRATEGY_SET_CLOSED_COUNTS_KEY(connectionId)
   const closedSetKeysKey = STRATEGY_CLOSED_SET_KEYS_KEY(connectionId)

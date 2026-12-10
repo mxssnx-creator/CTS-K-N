@@ -196,7 +196,7 @@ test("an insufficient exact lane can bootstrap from its parent while mature fail
   expect(selectStageLastNWindow(["parent"], maps, positive, { ...metrics, maxDrawdownTime: 1 })).toBeUndefined()
 })
 
-test("a settled signed child updates only its own ancestor path exactly once", async () => {
+test("a settled signed child is listed only on its own stage", async () => {
   await initRedis()
   const id = "last-n-position-attribution"
   const root = "BTCUSDT:direction:long:cfg:exact"
@@ -214,7 +214,7 @@ test("a settled signed child updates only its own ancestor path exactly once", a
   expect(stageLastNBaseLong(winBase)).toBe(withWins.long)
   await Promise.all([1, 2].map(() => recordStrategySetCloseOutcome(id, "fill-1", [live], outcome(0.5))))
   expect((await getStrategySetLedgerBatch(id, [root, base, main, real, live, sibling])).closed).toEqual({
-    [base]: 1, [main]: 1, [real]: 1, [live]: 1,
+    [live]: 1,
   })
 })
 

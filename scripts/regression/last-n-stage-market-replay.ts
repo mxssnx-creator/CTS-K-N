@@ -3,7 +3,6 @@ import { performance } from "node:perf_hooks"
 import {
   LAST_N_STAGES,
   lanePoliciesForParent,
-  stageLastNAncestors,
   stageLastNBaseLong,
   stageLastNChoices,
   stageLongMode,
@@ -236,8 +235,8 @@ function replay(marketTapes: readonly (readonly HoldStudyTrade[])[], grid: Grid,
       pnl: modelNet, pnlPct: modelNet, positionCostPct: POSITION_COST, drawdownMinutes: trade.drawdownTimeMin,
     })
     if (record) {
-      // Every qualified lane records the trade once, so no lane depends on which sibling was chosen for the position.
-      const keys = [...new Set([rootOf(trade), ...qualified.flatMap(lane => stageLastNAncestors(lane.key))])]
+      // Each qualified lane records the trade on its own key. Ancestor stages are not copied.
+      const keys = [...new Set([rootOf(trade), ...qualified.map(lane => lane.key)])]
       for (const key of keys) {
         const ring = rings.get(key) ?? []
         ring.unshift(record)
