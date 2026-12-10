@@ -481,15 +481,14 @@ export function scoreLastNStageWindow(input: {
 }
 
 /**
- * Live stage order. Each policy that validates becomes its own Set. That Set's
- * entries are the trades the policy admitted. The next stage reads that Set.
- * It does not borrow closes from the earlier Base tape. A short window stays
- * on this Set's own entries, and a mature failure does not fall through. The
- * stage minimum is a PositionCost ratio: a window under that minimum does not
- * continue, and a negative Last is not a second classic profit-factor veto.
+ * Live stage order. A Set continues only when its current window is above 1 and
+ * at this stage's minimum. That window becomes a complete new Set: a fresh copy
+ * of those closes, nothing before them and nothing after them. The next stage
+ * evaluates that new Set from the start. It does not keep later losing fills
+ * and it does not read the earlier tape.
  */
 export const LAST_N_LIVE_PROGRESS_MODEL =
-  "Each validated policy is a new Set. Its entries are the trades that policy admitted. The next stage reads that Set and does not borrow closes the Set never kept. A short window stays on those entries. A mature failure does not fall through. The stage minimum is calculated from that Set's own take-profit and rises independently at each later stage. The window's PositionCost ratio has to clear that minimum. A negative Last does not cancel a block by a second classic profit factor."
+  "Only a window above 1 and at the stage minimum continues. That window is a new Set: a fresh copy of the closes that cleared, not the earlier tape and not the fills that came after. The next stage evaluates that new Set from the start, so the profit factor stays the one that cleared and rises with the stage floor."
 
 export interface LastNLaneSample {
   setKey: string
@@ -569,10 +568,12 @@ interface ProgressParent {
   takeProfit: number
   /** This Set's own stage ladder. Children keep it; the floor rises, the take-profit does not. */
   floors: Readonly<Record<LastNStage, number>>
-  /** Exit-sorted trades this Set itself admitted. */
+  /** Exit-sorted closes of this Set. A validated lane holds only the window that cleared. */
   closes: ProgressClose[]
-  /** Exit-sorted ancestor tape. A short own window bootstraps from this. */
+  /** Same closes. Kept so a caller that still reads the ancestor sees this Set, not an older tape. */
   ancestor: ProgressClose[]
+  /** PositionCost ratio of the window that created this Set. Absent on the raw coordinate. */
+  validatedRatio?: number
 }
 
 function visibleEnd(closes: readonly { exitTime: number }[], entryTime: number): number {
@@ -675,123 +676,93 @@ export function progressLastNLanes(input: {
     const samples: LastNLaneSample[] = []
 
     for (const parent of parents) {
-      if (policies.length === 0 || parent.ancestor.length === 0) continue
+      if (policies.length === 0 || parent.closes.length === 0) continue
+      // A Set that already validated has to still be above 1. The raw coordinate has not validated yet.
+      if (parent.validatedRatio != null && !(parent.validatedRatio > 1)) continue
       const floor = parent.floors[stage]
+      if (!(floor > 1)) continue
       if (floor < floorMin) floorMin = floor
       if (floor > floorMax) floorMax = floor
       floorSeen = true
-      const ownKnown: ProgressClose[][] = policies.map(() => [])
-      const ownAdmitted: ProgressClose[][] = policies.map(() => [])
-      const lastWindow: number[][] = policies.map(() => [])
-      const ordered = parent.ancestor.slice().sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
-      const specificIsAncestor = parent.closes === parent.ancestor
-      for (const trade of ordered) {
-        const ancestorEnd = visibleEnd(parent.ancestor, trade.entryTime)
-        if (ancestorEnd === 0) {
-          insufficientEvaluations += policies.length
-          continue
-        }
-        const ancestorNets = newestNets(parent.ancestor, ancestorEnd)
-        const ancestorStates = scanPolicies(ancestorNets, policies, floor, input.positionCostPct)
-        const specificEnd = specificIsAncestor ? 0 : visibleEnd(parent.closes, trade.entryTime)
-        const specificNets = specificEnd > 0 ? newestNets(parent.closes, specificEnd) : null
-        const specificStates = specificNets ? scanPolicies(specificNets, policies, floor, input.positionCostPct) : null
-        for (let index = 0; index < policies.length; index++) {
-          const ownEnd = visibleEnd(ownKnown[index], trade.entryTime)
-          let state: PolicyState
-          let windowNets: number[]
-          if (ownEnd >= required[index]) {
-            windowNets = newestNets(ownKnown[index], ownEnd)
-            state = scanPolicies(windowNets, [policies[index]], floor, input.positionCostPct)[0]
-          } else if (specificStates && specificEnd >= required[index]) {
-            bootstrappedEvaluations++
-            windowNets = specificNets!
-            state = specificStates[index]
-          } else {
-            bootstrappedEvaluations++
-            windowNets = ancestorNets
-            state = ancestorStates[index]
-          }
-          if (state === "qualified") {
-            qualifiedEvaluations++
-            const ratio = windowStageRatio(windowNets, required[index], input.positionCostPct)
-            evalSum += ratio
-            evalCount++
-            if (ratio < evalMin) evalMin = ratio
-            lastWindow[index] = windowNets.slice(0, required[index])
-            ownAdmitted[index].push(trade)
-            insertCloseByExit(ownKnown[index], trade)
-          } else if (state === "failed") failedEvaluations++
-          else if (state === "rejected") rejectedEvaluations++
-          else insufficientEvaluations++
-        }
-      }
+      const nets = newestNets(parent.closes, parent.closes.length)
+      const states = scanPolicies(nets, policies, floor, input.positionCostPct)
       for (let index = 0; index < policies.length; index++) {
-        const entries = ownAdmitted[index]
-        if (entries.length === 0) continue
-        laneSets++
-        laneEntries += entries.length
-        const setKey = parent.setKey + stageLastNLaneKey("", stage, policies[index])
-        const ratio = windowRatio(lastWindow[index], input.positionCostPct)
-        if (ratio + 1e-9 >= floor) lanesClearingPositionCost++
-        let bookedNet = 0
-        let bookedEntries = 0
-        let wins = 0
-        let losses = 0
-        for (const trade of entries) {
-          if (!trade.booked) continue
-          bookedEntries++
-          bookedNet += trade.netPct
-          if (trade.netPct > 0) wins += trade.netPct
-          else if (trade.netPct < 0) losses += -trade.netPct
-          const prior = unique.get(trade.id)
-          if (prior) prior.lanes++
-          else unique.set(trade.id, {
-            stage,
-            symbol: trade.symbol,
-            type: trade.type,
-            direction: trade.direction,
-            rule: trade.rule,
-            entryTime: trade.entryTime,
-            exitTime: trade.exitTime,
-            netPct: trade.netPct,
-            lanes: 1,
-          })
-        }
-        const sample: LastNLaneSample = {
-          setKey,
-          stage,
-          coordinate: parent.coordinate,
-          entries: entries.length,
-          bookedEntries,
-          bookedNetPct: Math.round(bookedNet * 10000) / 10000,
-          bookedProfitFactor: profitFactor(wins, losses),
-          positionCostRatio: Math.round(ratio * 10000) / 10000,
-          window: lastWindow[index],
-        }
-        if (bookedEntries > 0) {
-          samples.push(sample)
-          if (samples.length > 24) {
-            samples.sort((a, b) => sampleRank(b) - sampleRank(a))
-            samples.length = 12
+        const state = states[index]
+        if (state === "qualified") {
+          const ratio = windowStageRatio(nets, required[index], input.positionCostPct)
+          // Base minimum is above 1. A window under that, or not above 1, does not become a Set.
+          if (!(ratio > 1) || ratio + 1e-9 < floor) {
+            rejectedEvaluations++
+            continue
           }
-        }
-        nextParents.push({
-          setKey,
-          coordinate: parent.coordinate,
-          takeProfit: parent.takeProfit,
-          floors: parent.floors,
-          closes: ownKnown[index],
-          // The new Set is this lane. The next stage must not see the Base tape behind it.
-          ancestor: ownKnown[index],
-        })
+          qualifiedEvaluations++
+          evalSum += ratio
+          evalCount++
+          if (ratio < evalMin) evalMin = ratio
+          const window = parent.closes.slice(parent.closes.length - required[index]).map((close) => ({ ...close }))
+          laneSets++
+          laneEntries += window.length
+          lanesClearingPositionCost++
+          const setKey = parent.setKey + stageLastNLaneKey("", stage, policies[index])
+          let bookedNet = 0
+          let bookedEntries = 0
+          let wins = 0
+          let losses = 0
+          for (const trade of window) {
+            if (!trade.booked) continue
+            bookedEntries++
+            bookedNet += trade.netPct
+            if (trade.netPct > 0) wins += trade.netPct
+            else if (trade.netPct < 0) losses += -trade.netPct
+            if (trade.netPct !== 0) addPass(acc, trade.netPct, input.stakeUsd)
+            const prior = unique.get(trade.id)
+            if (prior) prior.lanes++
+            else unique.set(trade.id, {
+              stage,
+              symbol: trade.symbol,
+              type: trade.type,
+              direction: trade.direction,
+              rule: trade.rule,
+              entryTime: trade.entryTime,
+              exitTime: trade.exitTime,
+              netPct: trade.netPct,
+              lanes: 1,
+            })
+          }
+          const sample: LastNLaneSample = {
+            setKey,
+            stage,
+            coordinate: parent.coordinate,
+            entries: window.length,
+            bookedEntries,
+            bookedNetPct: Math.round(bookedNet * 10000) / 10000,
+            bookedProfitFactor: profitFactor(wins, losses),
+            positionCostRatio: Math.round(ratio * 10000) / 10000,
+            window: nets.slice(0, required[index]),
+          }
+          if (bookedEntries > 0) {
+            samples.push(sample)
+            if (samples.length > 24) {
+              samples.sort((a, b) => sampleRank(b) - sampleRank(a))
+              samples.length = 12
+            }
+          }
+          nextParents.push({
+            setKey,
+            coordinate: parent.coordinate,
+            takeProfit: parent.takeProfit,
+            floors: parent.floors,
+            closes: window,
+            ancestor: window,
+            validatedRatio: ratio,
+          })
+        } else if (state === "failed") failedEvaluations++
+        else if (state === "rejected") rejectedEvaluations++
+        else insufficientEvaluations++
       }
     }
 
-    for (const trade of unique.values()) {
-      admitted.push(trade)
-      if (trade.netPct !== 0) addPass(acc, trade.netPct, input.stakeUsd)
-    }
+    for (const trade of unique.values()) admitted.push(trade)
     samples.sort((a, b) => sampleRank(b) - sampleRank(a))
     sampleLanes.push(...samples.slice(0, 8))
     stageRows.push({

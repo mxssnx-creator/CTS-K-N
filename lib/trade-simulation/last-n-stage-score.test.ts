@@ -212,7 +212,7 @@ test("a later stage does not borrow Base trades the lane never kept", () => {
     symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
     entryTime, exitTime: entryTime + 1, netPct, booked: true,
   })
-  // Eight wins. Short 2 admits the last six. Short 6 would also pass if it could read the two lookback wins the lane never kept.
+  // Eight wins. The continued Set is the newest Short 2, both above 1. Short 6 is a different Set and is not given the earlier wins.
   const trades = [0, 1, 2, 3, 4, 5, 6, 7].map((index) => trade(index * 2, 1.5))
   const result = progressLastNLanes({
     policiesByStage: { base: [base], main: [main], real: [], live: [] },
@@ -223,8 +223,38 @@ test("a later stage does not borrow Base trades the lane never kept", () => {
     trades,
   })
   assert.equal(result.stages[0].laneSets, 1)
-  assert.equal(result.stages[0].uniqueBookedTrades, 6)
+  assert.equal(result.stages[0].uniqueBookedTrades, 2)
+  assert.ok((result.stages[0].bookedProfitFactor.value ?? 0) > 1 || result.stages[0].bookedProfitFactor.infinite)
+  assert.ok((result.stages[0].evalMinRatio ?? 0) > 1)
   assert.equal(result.stages[1].laneSets, 0)
   assert.equal(result.admitted.filter((item) => item.stage === "main").length, 0)
+})
+
+test("the current window has to stay above 1 or the lane does not continue", () => {
+  const lane = { long: 0, short: 2, minimal: 0, shortPolarity: "positive" as const, minimalPolarity: "positive" as const }
+  const trade = (entryTime: number, netPct: number) => ({
+    symbol: "SOL-USDT", type: "trend_break", direction: "long", rule: "lane",
+    entryTime, exitTime: entryTime + 1, netPct, booked: true,
+  })
+  const passed = progressLastNLanes({
+    policiesByStage: { base: [lane], main: [lane], real: [], live: [] },
+    stages: LAST_N_STAGES,
+    stagePf: { base: 1.15, main: 1.2, real: 1.25, live: 1.3 },
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades: [0, 1, 2, 3].map((index) => trade(index * 2, 1.2)),
+  })
+  assert.ok(passed.stages[0].laneSets >= 1)
+  assert.ok((passed.stages[0].bookedProfitFactor.value ?? 0) > 1 || passed.stages[0].bookedProfitFactor.infinite)
+  assert.ok(passed.admitted.filter((item) => item.stage === "base").every((item) => item.netPct > 0))
+  const failed = progressLastNLanes({
+    policiesByStage: { base: [lane], main: [], real: [], live: [] },
+    stages: LAST_N_STAGES,
+    stagePf: { base: 1.15, main: 1.2, real: 1.25, live: 1.3 },
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades: [trade(0, 2), trade(2, 2), trade(4, -3), trade(6, -3)],
+  })
+  assert.equal(failed.stages[0].laneSets, 0)
 })
 

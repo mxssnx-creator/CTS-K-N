@@ -1,3 +1,7 @@
+## 2026-12-10 — Continued Sets stay above 1
+
+Base minimum is above 1, so a Set that continues has to stay above 1. The new stage Set is a fresh copy of the window that just cleared, not the fills that came after it and not the earlier tape. The next stage starts on that new Set. A window that is not above 1 is not processed. On the 25-symbol, 3-day resim the raw book is still a loss (3,820 trades, profit factor 0.629, net -687%). The windows that cleared are not: unique profit factor Base 1.487, Main 1.456, Real 1.647, Live 1.649. The lowest window ratio rises with the floor: 1.103, 1.113, 1.126, 1.133. Floors were not lowered.
+
 ## 2026-12-10 — A new stage Set no longer reads the Base tape
 
 The 25-symbol, 3-day resim showed the bug. Base kept 171 lanes. Main then built 3,649 Sets, Real 59,875 and Live 1,313,825, because a short window borrowed every earlier Base close. A new Set now keeps only the trades that lane admitted, and the next stage reads that Set. The same window then gives Base 171 lanes, Main 8 and Real 0. Evaluation ratios still clear the rising floors (Base 1.1003, Main 1.1209). The trades those lanes actually took do not: Base booked profit factor 0.532, Main 0.839. The raw book is 3,839 trades, profit factor 0.633, net -687%. Floors were not lowered. No book here is profitable.

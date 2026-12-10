@@ -1157,6 +1157,19 @@ export interface StrategySetEntry {
   specialTotalVolumeRatio?: number
 }
 
+/** Open positions already above 1. A new stage Set gets a fresh copy of these, not the Base catalog. */
+function freshActiveValidEntries(entries: readonly StrategySetEntry[] | undefined): StrategySetEntry[] {
+  if (!entries?.length) return []
+  const fresh: StrategySetEntry[] = []
+  for (const entry of entries) {
+    if (!(Number(entry.profitFactor) > 1)) continue
+    const state = String(entry.positionState || "")
+    if (!state || state === "new" || state === "closed" || state.startsWith("axis")) continue
+    fresh.push({ ...entry })
+  }
+  return fresh
+}
+
 /**
  * Per-cycle position coordination context used by MAIN to decide which
  * additional variant Sets to produce. Fetched ONCE per cycle (via
@@ -3427,21 +3440,31 @@ export class StrategyCoordinator {
         })
         if (!selection) continue
         const { stats, historySetKey } = selection
-        // A validated lane continues as its own Set. The positions that cleared
-        // this stage's minimum stay on the new Set; the next stage reads those,
-        // not a fresh copy of every Base catalog slot and not an empty Set.
+        const ratio = stats.positionCostRatio
+        // The stage floor is above 1. A window that is not still above 1 does not become a Set.
+        if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
+        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
+        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
+        const entries = freshActiveValidEntries(source.entries)
+        const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
+        // Complete new Set. Its entries are the open positions that are already above 1.
+        // Its measured book is only the window that just cleared, so the next stage starts there.
         const row: StrategySet = {
-          ...source,
+          ...laneSource,
+          entries,
+          entryCount: entries.length,
+          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
           prevPos: stats,
-          avgProfitFactor: stats.positionCostRatio,
+          avgProfitFactor: ratio,
           stageMinProfitFactor: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0),
           avgDrawdownTime: stats.avgDDT,
           avgDrawdownRatio: stats.drawdownRatio,
           rowEntryQualified: true,
-          _hasLivePositions: undefined,
+          _hasLivePositions: entries.length > 0,
+          ...(entries.length > 0 ? { confirmedActiveCount: entries.length } : {}),
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
         if (stage === "real" || stage === "live") {
@@ -3477,13 +3500,18 @@ export class StrategyCoordinator {
     const parents: Array<{ source: StrategySet; parentSetKey: string; predecessorHistory: string[] }> = []
     for (const source of sources) {
       if (!source.setKey || source.rowEntryQualified === false || seenSources.has(source.setKey)) continue
+      // A lane that already validated stays in only while its profit factor is still above 1.
+      if (source.lastNLane && !(Number(source.avgProfitFactor) > 1)) continue
       seenSources.add(source.setKey)
       const ancestors = stageLastNAncestors(source.setKey)
       if (predecessor && !ancestors.at(-1)?.split("#").at(-1)?.startsWith(`lastn-${predecessor}:`)) continue
       const parentSetKey = ancestors.at(-1) ?? source.rowSourceSetKey ?? source.parentSetKey ?? source.setKey
       const root = source.setKey.split("#", 1)[0]
-      const predecessorHistory = [source.setKey, parentSetKey, source.lastNLane?.historySetKey, root]
-        .filter((key): key is string => Boolean(key))
+      // A new stage starts from the new Set. It does not read the Base ring behind that Set.
+      const predecessorHistory = (source.lastNLane
+        ? [source.setKey]
+        : [source.setKey, parentSetKey, root]
+      ).filter((key, index, list): key is string => Boolean(key) && list.indexOf(key) === index)
       parents.push({ source, parentSetKey, predecessorHistory })
     }
     // Load every predecessor ring once. A lane's own closes are a subset of its parent's, so the
