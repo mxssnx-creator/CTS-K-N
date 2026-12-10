@@ -23,6 +23,7 @@ import {
   SIGNAL_TRAILING_DEFAULT_UPDATE_STOP_RANGE_RATIO,
   SIGNAL_TRAILING_MIN_STOP_PCT_FLOOR,
 } from "@/lib/signal-trailing"
+import { signalCoordinationRange, signalDistanceForStop } from "@/lib/signal-range-sets"
 import {
   MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
   normalizeProtectionPercentages,
@@ -128,6 +129,11 @@ export interface SignalIndicationSettings {
   performanceMinSamples: number
   performanceDisableBelowPnl: number
   configMinimumPfRatio: number
+  /** Independent lookbacks that must agree before a distance-range config fires. */
+  signalSourcesRequired: number
+  signalAutoPfEnabled: boolean
+  signalAutoPfSamples: number
+  signalAutoPfPause: number
   performanceCooldownMinutes: number
   circuitFailureThreshold: number
   circuitCooldownSeconds: number
@@ -350,6 +356,10 @@ export const DEFAULT_SIGNAL_INDICATION_SETTINGS: SignalIndicationSettings = {
   performanceMinSamples: SIGNAL_PERFORMANCE_LOOKBACK,
   performanceDisableBelowPnl: 0,
   configMinimumPfRatio: SIGNAL_CONFIG_MINIMUM_PF_RATIO,
+  signalSourcesRequired: 2,
+  signalAutoPfEnabled: true,
+  signalAutoPfSamples: 24,
+  signalAutoPfPause: 12,
   performanceCooldownMinutes: 60,
   circuitFailureThreshold: 3,
   circuitCooldownSeconds: 120,
@@ -569,6 +579,10 @@ export function normalizeSignalIndicationSettings(input: unknown): SignalIndicat
     // Axis and the Stage pipeline keep. A legacy or missing value (for example
     // the old 0.3) below 1.2 becomes 1.25.
     configMinimumPfRatio: normalizeSignalMinProfitFactor(raw.configMinimumPfRatio),
+    signalSourcesRequired: Math.round(boundedNumber(raw.signalSourcesRequired, 2, 2, 5)),
+    signalAutoPfEnabled: bool(raw.signalAutoPfEnabled, true),
+    signalAutoPfSamples: Math.round(boundedNumber(raw.signalAutoPfSamples, 24, 12, 48)),
+    signalAutoPfPause: Math.round(boundedNumber(raw.signalAutoPfPause, 12, 4, 24)),
     performanceCooldownMinutes: Math.round(boundedNumber(raw.performanceCooldownMinutes, 60, 1, 24 * 60)),
     circuitFailureThreshold: Math.round(boundedNumber(raw.circuitFailureThreshold, 3, 1, 20)),
     circuitCooldownSeconds: Math.round(boundedNumber(raw.circuitCooldownSeconds, 120, 10, 3600)),
@@ -2418,6 +2432,8 @@ async function processSignalIndicationsUncached(
       confidence: evaluation.confidence,
       timestamp: now,
       direction: evaluation.direction,
+      signalRange: signalDistanceForStop(evaluation.stopLossPct),
+      strategyRange: signalCoordinationRange(signalDistanceForStop(evaluation.stopLossPct)),
       metadata: {
         direction: evaluation.direction,
         primary: indications.length === 0,
@@ -2477,6 +2493,8 @@ async function processSignalIndicationsUncached(
         confidence: consensus.risk.confidence,
         timestamp: now,
         direction: consensus.direction,
+        signalRange: signalDistanceForStop(consensus.risk.stopLossPct),
+        strategyRange: signalCoordinationRange(signalDistanceForStop(consensus.risk.stopLossPct)),
         metadata: {
           direction: consensus.direction,
           primary: true,

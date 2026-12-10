@@ -97,6 +97,10 @@ interface SignalSettings {
   performanceMinSamples: number
   performanceDisableBelowPnl: number
   configMinimumPfRatio: number
+  signalSourcesRequired: number
+  signalAutoPfEnabled: boolean
+  signalAutoPfSamples: number
+  signalAutoPfPause: number
   performanceCooldownMinutes: number
   circuitFailureThreshold: number
   circuitCooldownSeconds: number
@@ -512,6 +516,9 @@ export function SignalIndicationSettings() {
                 onValueChange={([value]) => update("trailingPositiveMoveRatio", value)}
                 disabled={!settings.trailingEnabled}
               />
+              <p className="text-[11px] text-muted-foreground">
+                Fixed keeps the stop distance from entry. Dynamic sets it to this ratio of the favorable peak, so 0.20 is 20%. Short, medium and long each coordinate on their own range. Auto PF uses {settings.signalAutoPfSamples ?? 24} closes and then waits {settings.signalAutoPfPause ?? 12}. A range config needs {settings.signalSourcesRequired ?? 2} agreeing sources and at least one signal a day.
+              </p>
             </div>
 
             <div className="space-y-2">

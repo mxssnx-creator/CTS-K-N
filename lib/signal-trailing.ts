@@ -247,7 +247,9 @@ export function calculateSignalTrailingTick(
     if (!advanced) return unchanged
   }
 
-  const nextRange = Math.max(minStopRatio, favorableMoveRatio * positiveMoveRatio)
+  const nextRange = profile.mode === "fixed"
+    ? minStopRatio
+    : Math.max(minStopRatio, favorableMoveRatio * positiveMoveRatio)
   const candidateStop = side === "long"
     ? currentPrice * (1 - nextRange)
     : currentPrice * (1 + nextRange)

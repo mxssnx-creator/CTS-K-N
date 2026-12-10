@@ -1,3 +1,7 @@
+## 2026-12-10 — Signal short, medium and long
+
+Public market-data sources stay the inputs. The signal itself is still calculated locally. Short, medium and long are separate strategy coordination ranges (`signal-short`, `signal-medium`, `signal-long`), chosen from the stop distance. A config fires only when two lookbacks agree. The 5-day, 24-symbol book kept every short, medium and long exit that averaged at least one signal a day with profit factor above 1.25: bracket, fixed trailing, and dynamic trailing at 20% and 40% of the favorable peak. Fixed trailing does not change the stop distance from entry. Auto PF uses 24 closes and then waits 12. A losing sample is rejected by the same gate.
+
 ## 2026-12-10 — Process every config; hold time pauses between calcs
 
 Every thin and intense range config is processed. Last-N minimum profit factor and maximum drawdown time decide which of them validate forward. The Last-N child ceiling is 4,096 (0 is still no limit). A live exposure cap may be set up to 32; 0 is still no limit.
