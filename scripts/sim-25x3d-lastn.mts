@@ -414,7 +414,7 @@ ${progress.stages.map((row) => {
     return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.laneEntries ?? 0}</td><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.entriesFilledOpen ?? 0}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">Before PF is the old Set, which copied the closed window. After PF is the same window counted once, under the next higher floor, so it stays above 1 and rises with the stage. After orders are those window orders. The Set itself is still created empty and filled only with opens already above 1. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
+<p class="muted">Each stage evaluates only its own Set. A new Set is created empty and filled with that lane's valid opens, and the next Last-N reads those entries, not the previous window. After PF is that evaluation, each entry once. After min ratio is the lowest window that cleared the stage floor. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
 </section>
 <section><h2>Set diffs</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Before closed</th><th>Created</th><th>Dropped PF ≤ 1</th><th>Filled</th><th>Filled ratios</th></tr></thead>

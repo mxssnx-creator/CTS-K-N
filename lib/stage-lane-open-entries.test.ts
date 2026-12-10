@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { fillEmptyLaneSet, type LaneOpenPosition } from "./stage-lane-open-entries.ts"
+import { fillEmptyLaneSet, recordsFromValidEntries, type LaneOpenPosition } from "./stage-lane-open-entries.ts"
 
 const parent = "BTCUSDT|pattern|long"
 const laneKey = `${parent}#lastn-main:l0:s4p:m1p:a4`
@@ -40,4 +40,7 @@ test("a new stage set starts empty and is filled only with its open valid positi
     `  filled entries: [${diff.kept.join(", ")}]`,
   ]
   console.log(lines.join("\n"))
+  const tape = recordsFromValidEntries(set.entries, 0.1)
+  assert.equal(tape.length, 2)
+  assert.ok(tape.every((record) => record.includes("0.10000000")))
 })

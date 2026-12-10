@@ -1,3 +1,7 @@
+## 2026-12-10 — Each stage evaluates its own entries
+
+A later stage was still scoring the window that qualified its parent. A new Set is created empty, filled only with that lane's valid opens, and the next Last-N reads those entries. The parent window is not installed as the tape. On the 25-symbol, 3-day book the old window reuse rose 1.488, 1.541, 1.556, 1.558. The independent entry eval is Base 1.488 (394 orders, lowest ratio 1.102). Main, Real and Live then score their own 60 valid opens: classic profit factor is infinite because every one of those entries is a winner, and the lowest Last-N ratio is 1.134, above the 1.11 / 1.121 / 1.133 floors. 53 Base sets had no valid open and did not continue. The raw book is still a loss, profit factor 0.646.
+
 ## 2026-12-10 — After PF rises with the stage again
 
 The open fill had become the scoring tape, so the stage profit factor was either infinite or stuck. A new Set is still created empty and filled only with opens above 1. The profit factor is the validating window, each order once. On the 25-symbol, 3-day book that is Base 1.505, Main 1.540, Real 1.555, Live 1.556. The lowest window ratio rises with the floor: 1.102, 1.113, 1.126, 1.138. The raw book is still a loss, profit factor 0.646.
