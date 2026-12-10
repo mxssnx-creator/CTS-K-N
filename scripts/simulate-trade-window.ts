@@ -473,6 +473,13 @@ function buildFamilies(
 function liveProgressHtml(report: any): string {
   const floors = MAIN_TRADE_STAGE_PF_DEFAULTS
   const stages = report.liveProgress.stages as Array<any>
+  const floorText = (stage: any) => {
+    const min = stage.appliedFloorMin
+    const max = stage.appliedFloorMax
+    if (min == null && max == null) return "–"
+    if (min == null || max == null || min === max) return String(min ?? max)
+    return `${min}–${max}`
+  }
   const types = report.indicationTypes as Array<any>
   const byType = new Map<string, Map<string, any>>()
   for (const block of report.liveProgress.byType as Array<any>) {
@@ -514,11 +521,11 @@ function liveProgressHtml(report: any): string {
   code{font-size:11px}
 </style></head><body><main>
 <h1>Live progress: engine indications, 1 day plus 1 day prehistory</h1>
-<p class="muted">${report.symbolsUsed} of ${report.symbolsRequested} symbols. ${report.window?.prehistFromUtc || ""} prehistory through ${report.window?.tradeToUtc || ""}. BingX public 1-minute bars. Stage profit factor is the PositionCost ratio of the window that was evaluated. It is omitted when nothing cleared the floor. The forward book is the trades those sets then opened, and it is not the evaluation.</p>
-<p class="muted">Eval means: ${stages.map((stage) => stage.evalMeanRatio ?? "none").join(", ")}. Floors: base ${floors.base}, main ${floors.main}, real ${floors.real}, live ${floors.live}. A blank eval means no window cleared that floor, so no stage profit factor is published.</p>
+<p class="muted">${report.symbolsUsed} of ${report.symbolsRequested} symbols. ${report.window?.prehistFromUtc || ""} prehistory through ${report.window?.tradeToUtc || ""}. BingX public 1-minute bars. Stage profit factor is the PositionCost ratio of the window that was evaluated. It is omitted when nothing cleared that set's own floor. The forward book is the trades those sets then opened, and it is not the evaluation.</p>
+<p class="muted">Each set's floor is 20% of its own take-profit at Base, then 10% more of the premium at each later stage. A set without its own take-profit keeps the default ladder (base ${floors.base}, main ${floors.main}, real ${floors.real}, live ${floors.live}). Eval min is the lowest window that cleared its own floor. Eval means: ${stages.map((stage) => stage.evalMeanRatio ?? "none").join(", ")}. A blank eval means no window cleared its floor, so no stage profit factor is published.</p>
 <section><h2>Normal-family equity</h2><svg viewBox="0 0 920 240" width="100%"><path d="${path}" fill="none" stroke="#7eb6ff" stroke-width="2"></path></svg></section>
 <section><h2>Stages</h2><table><thead><tr><th>Stage</th><th>Floor</th><th>Eval min</th><th>Eval mean</th><th>Parents</th><th>Lane sets</th><th>Unique trades</th><th>Block failed</th><th>Window short</th><th>Under floor</th></tr></thead><tbody>
-${stages.map((stage) => `<tr><th>${stage.stage}</th><td>${floors[stage.stage]}</td><td>${stage.evalMinRatio ?? "–"}</td><td>${stage.evalMeanRatio ?? "–"}</td><td>${stage.parents}</td><td>${stage.laneSets}</td><td>${stage.uniqueBookedTrades}</td><td>${stage.failedEvaluations}</td><td>${stage.insufficientEvaluations}</td><td>${stage.rejectedEvaluations}</td></tr>`).join("")}
+${stages.map((stage) => `<tr><th>${stage.stage}</th><td>${floorText(stage)}</td><td>${stage.evalMinRatio ?? "–"}</td><td>${stage.evalMeanRatio ?? "–"}</td><td>${stage.parents}</td><td>${stage.laneSets}</td><td>${stage.uniqueBookedTrades}</td><td>${stage.failedEvaluations}</td><td>${stage.insufficientEvaluations}</td><td>${stage.rejectedEvaluations}</td></tr>`).join("")}
 </tbody></table></section>
 <section><h2>Engine indications</h2><table><thead><tr><th>Type</th><th>Signals</th><th>Trade signals</th><th>Admitted</th><th>Net %</th></tr></thead><tbody>
 ${types.map((row) => `<tr><th>${row.type === "auto" ? "auto · Common alignment" : row.type === "common" ? "common · indicators inside Auto" : row.type}</th><td>${row.signalsAll}</td><td>${row.signalsTrade}</td><td>${row.admitted}</td><td>${row.admittedNetPctSum}</td></tr>`).join("")}
@@ -648,19 +655,25 @@ async function main(): Promise<void> {
     }))
   }
 
+  const takeProfitMultiple = (trade: BacktestTrade) => {
+    const pct = Number(trade.takeProfitPct)
+    return pct > 0 && positionCostPct > 0 ? pct / positionCostPct : undefined
+  }
+  const lastNTrade = (t: BacktestTrade) => ({
+    symbol: t.symbol,
+    type: t.type,
+    direction: t.direction,
+    rule: t.rule,
+    entryTime: t.entryTime,
+    exitTime: t.exitTime,
+    netPct: t.netPct,
+    booked: t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs,
+    takeProfit: takeProfitMultiple(t),
+  })
   const lastNStarted = Date.now()
   const lastNPolicies = ensureProcessingStageLastN({}, DEFAULT_AUTO_PF_RATIO)
   const lastN = scoreLastNStageWindow({
-    trades: gated.admitted.map((t) => ({
-      symbol: t.symbol,
-      type: t.type,
-      direction: t.direction,
-      rule: t.rule,
-      entryTime: t.entryTime,
-      exitTime: t.exitTime,
-      netPct: t.netPct,
-      booked: t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs,
-    })),
+    trades: gated.admitted.map(lastNTrade),
     policies: stageLastNChoices(lastNPolicies, "base"),
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
     positionCostPct,
@@ -675,16 +688,7 @@ async function main(): Promise<void> {
   }
   const liveProgressStarted = Date.now()
   const liveProgress = progressLastNLanes({
-    trades: gated.admitted.map((t) => ({
-      symbol: t.symbol,
-      type: t.type,
-      direction: t.direction,
-      rule: t.rule,
-      entryTime: t.entryTime,
-      exitTime: t.exitTime,
-      netPct: t.netPct,
-      booked: t.entryTime >= tradeStartMs && t.entryTime < tradeEndMs,
-    })),
+    trades: gated.admitted.map(lastNTrade),
     policiesByStage,
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
     positionCostPct,
@@ -962,7 +966,8 @@ async function main(): Promise<void> {
       choicesPerStage: lastN.choicesPerStage,
       stages: lastN.stages.map((stage) => ({
         stage: stage.stage,
-        floor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage.stage],
+        floorMin: stage.appliedFloorMin,
+        floorMax: stage.appliedFloorMax,
         evalMinRatio: stage.evalMinRatio,
         evalMeanRatio: stage.evalMeanRatio,
         bookedPassed: stage.bookedPassed,
@@ -974,7 +979,8 @@ async function main(): Promise<void> {
     },
     liveProgress: report.liveProgress.stages.map((stage) => ({
       stage: stage.stage,
-      floor: MAIN_TRADE_STAGE_PF_DEFAULTS[stage.stage],
+      floorMin: stage.appliedFloorMin,
+      floorMax: stage.appliedFloorMax,
       parents: stage.parents,
       laneSets: stage.laneSets,
       unique: stage.uniqueBookedTrades,

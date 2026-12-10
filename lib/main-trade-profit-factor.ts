@@ -154,6 +154,62 @@ export function stageThresholdsFromTakeProfit(
 }
 
 /**
+ * PositionCost multiple on a config, set, or trade. Absent when the source
+ * has no take-profit of its own, so the caller keeps its fallback ladder.
+ * A market percent is converted only when the source also carries PositionCost.
+ */
+export function takeProfitMultipleFromConfig(source: unknown): number | null {
+  if (!source || typeof source !== "object") return null
+  const row = source as Record<string, unknown>
+  const direct = Number(row.takeprofit_factor ?? row.takeProfitFactor ?? row.takeProfitPositionCostRatio)
+  if (Number.isFinite(direct) && direct > 0) return direct
+  const lists = [
+    row.tpFactors,
+    row.adaptiveTpFactors,
+    (row.tpRange as { factors?: unknown } | undefined)?.factors,
+    (row.adaptiveTpRange as { factors?: unknown } | undefined)?.factors,
+  ]
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue
+    const values = list.map(Number).filter((value) => Number.isFinite(value) && value > 0).sort((left, right) => left - right)
+    if (values.length > 0) return values[0]
+  }
+  const pct = Number(
+    row.takeProfitPct ?? row.activeTakeProfitPct ?? row.specialTakeProfitPct
+      ?? (row.activeProtection as { takeProfitPct?: unknown } | undefined)?.takeProfitPct
+      ?? (row.signal as { takeProfitPct?: unknown } | undefined)?.takeProfitPct,
+  )
+  const cost = Number(row.positionCostPct ?? row.positionCost ?? row.position_cost)
+  if (Number.isFinite(pct) && pct > 0 && Number.isFinite(cost) && cost > 0) return pct / cost
+  return null
+}
+
+/** This set's stage minimum. A missing take-profit keeps the caller's fallback. */
+export function stageMinimumForTakeProfit(
+  stage: MainTradeStage,
+  takeProfit: unknown,
+  fallback: number,
+  baseFactor?: unknown,
+  increaseFactor?: unknown,
+): number {
+  const multiple = Number(takeProfit)
+  if (!(Number.isFinite(multiple) && multiple > 0)) return fallback
+  return stageThresholdsFromTakeProfit(multiple, baseFactor, increaseFactor)[stage]
+}
+
+/** The full ladder for one take-profit, or the shared fallback when it has none. */
+export function stageFloorsForTakeProfit(
+  takeProfit: unknown,
+  fallback: Readonly<Record<MainTradeStage, number>>,
+  baseFactor?: unknown,
+  increaseFactor?: unknown,
+): Readonly<Record<MainTradeStage, number>> {
+  const multiple = Number(takeProfit)
+  if (!(Number.isFinite(multiple) && multiple > 0)) return fallback
+  return stageThresholdsFromTakeProfit(multiple, baseFactor, increaseFactor)
+}
+
+/**
  * The floors the engine and the statistics screens both use.
  * The take-profit formula is the minimum. A saved slider can raise a stage
  * only while it stays on the selectable grid (at most 2.30). A value above

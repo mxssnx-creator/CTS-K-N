@@ -15,7 +15,7 @@
  * BOT_FEES), not the PositionCost sizing setting.
  */
 import { BOT_FEES } from "@/lib/bots/backtest"
-import { MAIN_TRADE_BASE_PF_RATIO_DEFAULT, movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { MAIN_TRADE_BASE_PF_RATIO_DEFAULT, movePctToMainTradePfRatio, stageThresholdsFromTakeProfit } from "@/lib/main-trade-profit-factor"
 import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 import {
   simulateExits,
@@ -247,10 +247,22 @@ export function backtestTradesForSymbol(input: {
   return { trades, placed: result.placed ?? inWindow.length, missed: result.missed ?? 0 }
 }
 
-/** The coordinator's Base gate (strategy-coordinator: prevPosMinCount 5, prevPosWindow 25, stage PF 1.10). */
-// The engine's Base stage minimum (the same default the coordinator uses), so the
-// sim's Base admits exactly what the engine's Base admits.
+/** The coordinator's Base gate (strategy-coordinator: prevPosMinCount 5, prevPosWindow 25). */
+// A row with its own take-profit is judged on that multiple's Base floor.
+// A row without one keeps the connection default (1.20).
 export const BACKTEST_BASE_GATE = { minCount: 5, window: 25, stagePf: MAIN_TRADE_BASE_PF_RATIO_DEFAULT } as const
+
+/** Base floor from this trade's take-profit PositionCost multiple, or the shared fallback. */
+export function baseStageFloorForTrade(
+  trade: { takeProfitPct?: number },
+  positionCostPct: number,
+  fallback: number,
+): number {
+  const pct = Number(trade.takeProfitPct)
+  const cost = Number(positionCostPct)
+  if (pct > 0 && cost > 0) return stageThresholdsFromTakeProfit(pct / cost).base
+  return fallback
+}
 
 /**
  * Admit a candidate only when the engine's Base gate would at its entry: its
@@ -281,7 +293,8 @@ export function applyBaseGate(
       if (history.length < gate.minCount) continue
       measuredReady++
       const ratio = history.reduce((sum, close) => sum + toRatio(close.grossPct - simulatedCloseCostPercent(positionCostPct), positionCostPct), 0) / history.length
-      if (Math.min(Number(candidate.profitFactor) || 0, ratio) >= gate.stagePf) admitted.push(candidate)
+      const floor = baseStageFloorForTrade(candidate, positionCostPct, gate.stagePf)
+      if (Math.min(Number(candidate.profitFactor) || 0, ratio) >= floor) admitted.push(candidate)
     }
   }
   return { admitted, measuredReady }
@@ -393,7 +406,7 @@ export async function runSignalsBacktest(input: {
   if (short.length > 0) notes.push(`${short.length} symbols have gaps in the 1-minute history (< 95 % of bars)`)
   if (input.request.execution === "maker") notes.push("Maker fills are counted only when a later bar trades through the limit within 3 minutes; touches do not fill.")
   if (input.request.mode === "gated") {
-    notes.push(`Base gate: a row trades only after its symbol × type × direction bucket has ${BACKTEST_BASE_GATE.minCount} measured closes and min(row PF, PositionCost ratio of the last ${BACKTEST_BASE_GATE.window}) ≥ ${BACKTEST_BASE_GATE.stagePf.toFixed(2)}.`)
+    notes.push(`Base gate: a row trades only after its symbol × type × direction bucket has ${BACKTEST_BASE_GATE.minCount} measured closes and min(row PF, PositionCost ratio of the last ${BACKTEST_BASE_GATE.window}) reaches that row's take-profit base floor, or ${BACKTEST_BASE_GATE.stagePf.toFixed(2)} when the row has no take-profit.`)
   }
   const result = aggregateBacktest({
     connectionId: input.connectionId,

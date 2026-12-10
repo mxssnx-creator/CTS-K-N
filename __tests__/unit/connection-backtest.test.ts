@@ -112,11 +112,13 @@ describe("backtestTradesForSymbol", () => {
 
 describe("applyBaseGate", () => {
   // Measured closes pay the real round trip (0.15 %): gross 0.5 % → net 0.35 → ratio 1.35; gross -0.6 → net -0.75 → ratio 0.25.
-  const close = (minute: number, grossPct: number, profitFactor = 1.5): BacktestTrade =>
+  // The helper's take-profit is 0.5 % at PositionCost 0.1 %, multiple 5, Base floor 2.00.
+  // A window that clears that floor needs gross 1.2 % → net 1.05 → ratio 2.05, and a row PF of 2.1.
+  const close = (minute: number, grossPct: number, profitFactor = 2.1): BacktestTrade =>
     trade({ entryTime: T0 + minute * 60_000, exitTime: T0 + (minute + 5) * 60_000, grossPct, profitFactor })
 
   test("needs 5 measured closes in the bucket before the entry", () => {
-    const winners = Array.from({ length: 6 }, (_, i) => close(i * 10, 0.5))
+    const winners = Array.from({ length: 6 }, (_, i) => close(i * 10, 1.2))
     const { admitted, measuredReady } = applyBaseGate(winners, 0.1)
     // Only the 6th entry (minute 50) sees 5 closes finished before it.
     expect(measuredReady).toBe(1)
@@ -124,15 +126,34 @@ describe("applyBaseGate", () => {
   })
 
   test("min(row PF, PositionCost ratio) must reach the stage PF", () => {
-    const losers = [...Array.from({ length: 5 }, (_, i) => close(i * 10, -0.6)), close(60, 0.5)]
+    const losers = [...Array.from({ length: 5 }, (_, i) => close(i * 10, -0.6)), close(60, 1.2)]
     expect(applyBaseGate(losers, 0.1).admitted).toHaveLength(0)
-    const weakRow = [...Array.from({ length: 5 }, (_, i) => close(i * 10, 0.5)), close(60, 0.5, 1.05)]
+    const weakRow = [...Array.from({ length: 5 }, (_, i) => close(i * 10, 1.2)), close(60, 1.2, 1.05)]
     expect(applyBaseGate(weakRow, 0.1).admitted).toHaveLength(0)
   })
 
+  test("a smaller take-profit is judged on its own base floor", () => {
+    // gross 0.5 % → net 0.35 → ratio 1.35, row PF 1.5.
+    // Take-profit 0.1 % / cost 0.1 % is multiple 1, Base 1.20, so it admits.
+    // Take-profit 0.5 % is multiple 5, Base 2.00, so the same window does not.
+    const window = (takeProfitPct: number) => Array.from({ length: 6 }, (_, i) =>
+      trade({
+        entryTime: T0 + i * 10 * 60_000,
+        exitTime: T0 + (i * 10 + 5) * 60_000,
+        grossPct: 0.5,
+        profitFactor: 1.5,
+        takeProfitPct,
+      }),
+    )
+    expect(applyBaseGate(window(0.1), 0.1).admitted).toHaveLength(1)
+    expect(applyBaseGate(window(0.5), 0.1).admitted).toHaveLength(0)
+    const noTakeProfit = window(0).map((row) => ({ ...row, takeProfitPct: 0 }))
+    expect(applyBaseGate(noTakeProfit, 0.1).admitted).toHaveLength(1)
+  })
+
   test("buckets are separate per symbol, type and direction", () => {
-    const btc = Array.from({ length: 5 }, (_, i) => close(i * 10, 0.5))
-    const eth = { ...close(60, 0.5), symbol: "ETHUSDT" }
+    const btc = Array.from({ length: 5 }, (_, i) => close(i * 10, 1.2))
+    const eth = { ...close(60, 1.2), symbol: "ETHUSDT" }
     expect(applyBaseGate([...btc, eth], 0.1).admitted).toHaveLength(0)
   })
 })

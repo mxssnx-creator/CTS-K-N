@@ -76,6 +76,8 @@ import {
   movePctToMainTradePfRatio,
   netMovePctAfterPositionCost,
   normalizeMainTradeStagePfRatio,
+  stageThresholdsFromTakeProfit,
+  takeProfitMultipleFromConfig,
 } from "@/lib/main-trade-profit-factor"
 import {
   indicationPauseDecision,
@@ -2115,6 +2117,16 @@ export class IndicationSetsProcessor {
     }
   }
 
+  /** Base floor from this candidate's own take-profit. No take-profit keeps the connection fallback. */
+  private baseFloorForCandidate(candidate: { config?: unknown; indication?: unknown }): number {
+    const indication = candidate.indication as { metadata?: unknown } | undefined
+    const multiple = takeProfitMultipleFromConfig(candidate.config)
+      ?? takeProfitMultipleFromConfig(indication?.metadata)
+      ?? takeProfitMultipleFromConfig(candidate.indication)
+    if (multiple == null) return this.baseMinimumPfRatio
+    return stageThresholdsFromTakeProfit(multiple).base
+  }
+
   private async attachQualifiedCandidates(
     symbol: string,
     marketData: any,
@@ -2141,6 +2153,7 @@ export class IndicationSetsProcessor {
           ...(candidate.indication.metadata || {}),
           direction,
         }
+        const floor = this.baseFloorForCandidate(candidate)
         const existingPerformance = priorPerformance.get(candidate.setKey)
         if (existingPerformance && existingPerformance.count > 0) {
           this.applyCompletedOutcomePerformance(
@@ -2148,7 +2161,7 @@ export class IndicationSetsProcessor {
             undefined,
             existingPerformance,
           )
-          return existingPerformance.positionCostRatio >= this.baseMinimumPfRatio
+          return existingPerformance.positionCostRatio >= floor
             ? candidate
             : null
         }
@@ -2164,7 +2177,7 @@ export class IndicationSetsProcessor {
         // Redis transport below. Pending/historic outcomes are final here.
         if (
           !Number.isNaN(profitFactor) &&
-          profitFactor < this.baseMinimumPfRatio
+          profitFactor < floor
         ) return null
         return candidate
       },
@@ -2186,7 +2199,7 @@ export class IndicationSetsProcessor {
     const qualified = attached.filter(
       (candidate): candidate is IndicationCandidate =>
         candidate !== null &&
-        Number(candidate.indication?.profitFactor) >= this.baseMinimumPfRatio,
+        Number(candidate.indication?.profitFactor) >= this.baseFloorForCandidate(candidate),
     )
     // Historical replay must never claim a realtime cooldown; an old candle
     // cannot suppress a current valid indication for the same exact Set.

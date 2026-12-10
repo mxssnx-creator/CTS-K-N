@@ -1,3 +1,7 @@
+## 2026-12-10 — Stage minimum comes from each set's take-profit
+
+Each config Set is judged on a floor calculated from its own take-profit PositionCost multiple, and each later stage raises that premium on its own. Base is neutral 1 plus 20% of the multiple (factor 2). Each later stage adds 10% of the premium above 1 (factor 1). Take-profit 5 stays Base 2, Main 2.1, Real 2.21, Live 2.331. Take-profit 1 is Base 1.2, Main 1.22, Real 1.242, Live 1.2662. A set with no take-profit keeps the connection fallback. A window under its own floor does not continue. The published stage figure is that evaluated PositionCost ratio, and it is omitted when nothing clears. The earlier 12-symbol book was not rerun: that report used Base 2 for every set.
+
 ## 2026-12-10 — Stage profit factor is the evaluated window
 
 A stage no longer publishes the profit factor of the trades opened after a window. That forward book was under the raw book and under the floor, which is not an evaluation. The figure a stage keeps is the PositionCost ratio of the window it judged. A window under that stage's minimum does not continue. A negative Last is still a loss window and is not folded into a second classic profit factor. On 12 symbols, one prehistoric day and one trade day (2026-12-08 through 2026-12-10, 1-minute BingX), direction, move, active, optimal, trend and Auto (129 Common indicators) all ran. The base gate admitted 93 trades. No Last-N window cleared Base 2.00, so no stage profit factor is printed. The raw normal book was profit factor 0.27.

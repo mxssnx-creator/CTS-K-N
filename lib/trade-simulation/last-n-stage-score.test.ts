@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { LAST_N_STAGES } from "@/lib/disjoint-last-n"
-import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "@/lib/main-trade-profit-factor"
+import { MAIN_TRADE_STAGE_PF_DEFAULTS, stageThresholdsFromTakeProfit } from "@/lib/main-trade-profit-factor"
 import { prepareStageLastNTape, selectStageLastNWindow } from "@/lib/stage-last-n-lineage"
 import { strategyOutcomeRecord } from "@/lib/pos-history"
 import { progressLastNLanes, scoreLastNStageWindow } from "./last-n-stage-score.ts"
@@ -149,5 +149,59 @@ test("a validated lane is a new set and the next stage sees only that lane's ent
   const mainTrades = result.admitted.filter((item) => item.stage === "main")
   assert.ok(mainTrades.length > 0)
   assert.ok(mainTrades.every((item) => item.netPct > 0))
+})
+
+test("each take-profit range keeps its own rising stage ladder", () => {
+  // net 0.5% at cost 0.1% is PositionCost ratio 1.50.
+  // Take-profit 1 → base 1.20, main 1.22. Take-profit 5 → base 2.00.
+  // The shared default ladder (base 2) must not reject the smaller target.
+  const lane: BlockPolicy = { long: 0, short: 2, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
+  const low = stageThresholdsFromTakeProfit(1)
+  const high = stageThresholdsFromTakeProfit(5)
+  const trade = (takeProfit: number, entryTime: number) => ({
+    symbol: "SOL-USDT", type: "trend", direction: "long", rule: "lane",
+    entryTime, exitTime: entryTime + 1, netPct: 0.5, booked: true, takeProfit,
+  })
+  const trades = [
+    ...[0, 1, 2, 3, 4].map((index) => trade(1, index * 2)),
+    ...[0, 1, 2, 3, 4].map((index) => trade(5, 100 + index * 2)),
+  ]
+  const scored = scoreLastNStageWindow({
+    policies: [lane],
+    stages: LAST_N_STAGES,
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades,
+  })
+  assert.equal(scored.coordinateKey, "symbol|type|direction|takeProfit")
+  assert.equal(scored.coordinates, 2)
+  assert.equal(scored.stages[0].appliedFloorMin, low.base)
+  assert.equal(scored.stages[0].appliedFloorMax, high.base)
+  assert.equal(scored.stages[0].continuedLaneSets, 1)
+  assert.ok((scored.stages[0].evalMinRatio ?? 0) + 1e-9 >= low.base)
+  assert.ok((scored.stages[0].evalMinRatio ?? 99) < high.base)
+
+  const result = progressLastNLanes({
+    policiesByStage: { base: [lane], main: [lane], real: [], live: [] },
+    stages: LAST_N_STAGES,
+    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
+    positionCostPct: 0.1,
+    stakeUsd: 10,
+    trades,
+  })
+  const base = result.stages[0]
+  assert.equal(result.coordinates, 2)
+  assert.equal(result.coordinateKey, "symbol|type|direction|takeProfit")
+  assert.equal(base.appliedFloorMin, low.base)
+  assert.equal(base.appliedFloorMax, high.base)
+  assert.ok(base.appliedFloorMin != null && base.appliedFloorMax != null && base.appliedFloorMin < base.appliedFloorMax)
+  assert.equal(base.laneSets, 1)
+  assert.ok((base.evalMinRatio ?? 0) + 1e-9 >= (base.appliedFloorMin ?? 0))
+  assert.ok((base.evalMinRatio ?? 99) < (base.appliedFloorMax ?? 0))
+  assert.equal(result.stages[1].parents, 1)
+  assert.equal(result.stages[1].appliedFloorMin, low.main)
+  assert.equal(result.stages[1].appliedFloorMax, low.main)
+  assert.ok(result.stages[1].laneSets >= 1)
 })
 

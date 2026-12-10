@@ -6,7 +6,7 @@
  * books nothing can be explained: either it had too few measured closes before
  * its entries (history), or its measured closes did not reach the stage PF.
  */
-import type { BacktestTrade } from "@/lib/connection-backtest"
+import { baseStageFloorForTrade, type BacktestTrade } from "@/lib/connection-backtest"
 import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 
 export type GateReason = "admitted" | "history_short" | "pf_below_stage"
@@ -73,7 +73,8 @@ export function explainBaseGate(
         (sum, close) => sum + toRatio(close.grossPct - simulatedCloseCostPercent(positionCostPct), positionCostPct),
         0,
       ) / history.length
-      if (Math.min(Number(candidate.profitFactor) || 0, ratio) >= gate.stagePf) {
+      const floor = baseStageFloorForTrade(candidate, positionCostPct, gate.stagePf)
+      if (Math.min(Number(candidate.profitFactor) || 0, ratio) >= floor) {
         cell.admitted++
         onTrade?.(candidate, "admitted")
       } else {

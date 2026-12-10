@@ -1,5 +1,5 @@
 import { LAST_N_STAGES, type LastNStage } from "@/lib/disjoint-last-n"
-import { movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { movePctToMainTradePfRatio, stageFloorsForTakeProfit } from "@/lib/main-trade-profit-factor"
 import { stageLastNLaneKey } from "@/lib/stage-last-n-lineage"
 import { profitFactor, winRatePct, type ProfitFactorValue } from "@/lib/stats-canonical"
 import {
@@ -26,7 +26,7 @@ import {
  * pulls the combined profit factor down. No orders.
  */
 export const LAST_N_PAPER_MODEL =
-  "Shared causal tape per symbol|type|direction (the Base-gate bucket, not split by rule). A stage runs only after the previous stage passed. Its own window is closes that passed the previous stage; an insufficient window bootstraps from the Base-admitted ancestor, and a mature failure does not. One pass among the stage policies admits the trade. A block the policy validates is not rejected again because a negative Last pulls the combined profit factor down. Private per-policy rings are not forked here. Drawdown time is not on these closes. No orders."
+  "Shared causal tape per symbol|type|direction and, when the config carries one, its own take-profit. A stage runs only after the previous stage passed. Its minimum is that set's take-profit ladder, not one global ladder. Its own window is closes that passed the previous stage; an insufficient window bootstraps from the ancestor, and a mature failure does not. One pass among the stage policies admits the trade. A block the policy validates is not rejected again because a negative Last pulls the combined profit factor down. Drawdown time is not on these closes. No orders."
 
 export interface LastNScoreTrade {
   symbol: string
@@ -37,6 +37,8 @@ export interface LastNScoreTrade {
   exitTime: number
   netPct: number
   booked: boolean
+  /** PositionCost multiple of this config's take-profit. The stage ladder is calculated from it. */
+  takeProfit?: number
 }
 
 export interface LastNCellScore {
@@ -71,9 +73,12 @@ export interface LastNStageScore {
   policiesQualifiedAtLeastOnce: number
   /** Coordinate × policy pairs that validated and therefore continue. */
   continuedLaneSets: number
-  /** Lowest and mean PositionCost ratio of the windows that cleared this stage. Both are at or above the stage minimum. */
+  /** Lowest and mean PositionCost ratio of the windows that cleared this stage. Both are at or above that set's own minimum. */
   evalMinRatio: number | null
   evalMeanRatio: number | null
+  /** Floors actually applied. They differ when configs carry different take-profits. */
+  appliedFloorMin: number | null
+  appliedFloorMax: number | null
   policiesQualifiedOnAnyFinalTape: number
   meanQualifyingPoliciesOnFinalTape: number
   meanQualifyingPoliciesWhenEntered: number
@@ -84,7 +89,7 @@ export interface LastNStageScore {
 
 export interface LastNWindowScore {
   model: string
-  coordinateKey: "symbol|type|direction"
+  coordinateKey: string
   coordinates: number
   /** Coordinates whose full tape is at least the shortest / longest policy. */
   coordinatesReachingMinWindow: number
@@ -137,6 +142,16 @@ function finish(acc: Acc, policies: number, block: LastNCellScore["block"], coun
 }
 
 type PolicyState = "qualified" | "failed" | "insufficient" | "unknown" | "rejected"
+
+function round4(value: number): number {
+  return Math.round(value * 10000) / 10000
+}
+
+function groupKey(trade: LastNScoreTrade): string {
+  const takeProfit = Number(trade.takeProfit)
+  const suffix = Number.isFinite(takeProfit) && takeProfit > 0 ? `|tp${round4(takeProfit)}` : ""
+  return `${trade.symbol}|${trade.type}|${trade.direction}${suffix}`
+}
 
 function windowStageRatio(newestFirst: readonly number[], required: number, positionCostPct: number): number {
   const n = Math.min(required, newestFirst.length)
@@ -242,8 +257,10 @@ export function scoreLastNStageWindow(input: {
   const stages = input.stages ?? LAST_N_STAGES
   const policies = input.policies
   const groups = new Map<string, LastNScoreTrade[]>()
+  let usesTakeProfit = false
   for (const trade of input.trades) {
-    const key = `${trade.symbol}|${trade.type}|${trade.direction}`
+    if (Number(trade.takeProfit) > 0) usesTakeProfit = true
+    const key = groupKey(trade)
     const list = groups.get(key)
     if (list) list.push(trade)
     else groups.set(key, [trade])
@@ -290,10 +307,22 @@ export function scoreLastNStageWindow(input: {
   const evalSum = stages.map(() => 0)
   const evalCount = stages.map(() => 0)
   const evalMin = stages.map(() => Number.POSITIVE_INFINITY)
+  const floorMin = stages.map(() => Number.POSITIVE_INFINITY)
+  const floorMax = stages.map(() => 0)
+  const floorSeen = stages.map(() => false)
   let coordinate = 0
   for (const list of groups.values()) {
     const coordinateId = coordinate++
     list.sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
+    const floors = stageFloorsForTakeProfit(list[0]?.takeProfit, input.stagePf)
+    if (list.length > 0) {
+      for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
+        const floor = floors[stages[stageIndex]]
+        if (floor < floorMin[stageIndex]) floorMin[stageIndex] = floor
+        if (floor > floorMax[stageIndex]) floorMax[stageIndex] = floor
+        floorSeen[stageIndex] = true
+      }
+    }
     // Closes are kept in exit-time order (the order they became known), so the
     // newest-N window is the N most recent exits, not the N latest entries.
     const closes: Array<{ exitTime: number; netPct: number; passed: boolean[] }> = []
@@ -307,7 +336,7 @@ export function scoreLastNStageWindow(input: {
         if (!open) { passed[stageIndex] = false; continue }
         entered[stageIndex]++
         if (trade.booked) bookedEntered[stageIndex]++
-        const stagePf = input.stagePf[stages[stageIndex]]
+        const stagePf = floors[stages[stageIndex]]
         const ownRatios = new Float64Array(policies.length)
         const ownRows = stageIndex === 0 ? visible : visible.filter(close => close.passed[stageIndex - 1])
         const ownStates = scanPolicies(toNewest(ownRows), policies, stagePf, input.positionCostPct, ownRatios)
@@ -364,7 +393,7 @@ export function scoreLastNStageWindow(input: {
     }
     for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
       const ownRatios = new Float64Array(policies.length)
-      const stagePf = input.stagePf[stages[stageIndex]]
+      const stagePf = floors[stages[stageIndex]]
       const ownRows = stageIndex === 0 ? closes : closes.filter(close => close.passed[stageIndex - 1])
       const ownStates = scanPolicies(toNewest(ownRows), policies, stagePf, input.positionCostPct, ownRatios)
       const states = resolveStates(
@@ -391,7 +420,7 @@ export function scoreLastNStageWindow(input: {
   const coordinates = groups.size
   return {
     model: LAST_N_PAPER_MODEL,
-    coordinateKey: "symbol|type|direction",
+    coordinateKey: usesTakeProfit ? "symbol|type|direction|takeProfit" : "symbol|type|direction",
     coordinates,
     coordinatesReachingMinWindow,
     coordinatesReachingMaxWindow,
@@ -436,6 +465,8 @@ export function scoreLastNStageWindow(input: {
         continuedLaneSets: continued[stageIndex].size,
         evalMinRatio: evalCount[stageIndex] > 0 ? Math.round(evalMin[stageIndex] * 10000) / 10000 : null,
         evalMeanRatio: evalCount[stageIndex] > 0 ? Math.round((evalSum[stageIndex] / evalCount[stageIndex]) * 10000) / 10000 : null,
+        appliedFloorMin: floorSeen[stageIndex] ? round4(floorMin[stageIndex]) : null,
+        appliedFloorMax: floorSeen[stageIndex] ? round4(floorMax[stageIndex]) : null,
         policiesQualifiedOnAnyFinalTape: finalAny,
         meanQualifyingPoliciesOnFinalTape: coordinates > 0 ? Math.round((finalCounts[stageIndex] / coordinates) * 100) / 100 : 0,
         meanQualifyingPoliciesWhenEntered: entered[stageIndex] > 0
@@ -458,7 +489,7 @@ export function scoreLastNStageWindow(input: {
  * is not a second classic profit-factor veto.
  */
 export const LAST_N_LIVE_PROGRESS_MODEL =
-  "Each validated policy is a new Set. Its entries are the trades that policy admitted. The next stage uses that Set's own entries, then the ancestor tape while the window is short. A mature failure does not fall through. The window's PositionCost ratio has to clear the stage minimum. A negative Last does not cancel a block by a second classic profit factor."
+  "Each validated policy is a new Set. Its entries are the trades that policy admitted. The next stage uses that Set's own entries, then the ancestor tape while the window is short. A mature failure does not fall through. The stage minimum is calculated from that Set's own take-profit and rises independently at each later stage. The window's PositionCost ratio has to clear that minimum. A negative Last does not cancel a block by a second classic profit factor."
 
 export interface LastNLaneSample {
   setKey: string
@@ -493,6 +524,9 @@ export interface LastNStageProgress {
   /** Lowest and mean PositionCost ratio of the windows that cleared this stage. */
   evalMinRatio: number | null
   evalMeanRatio: number | null
+  /** Floors actually applied. A set with its own take-profit is not judged on another set's ladder. */
+  appliedFloorMin: number | null
+  appliedFloorMax: number | null
 }
 
 export interface LastNAdmittedTrade {
@@ -509,7 +543,7 @@ export interface LastNAdmittedTrade {
 
 export interface LastNLiveProgress {
   model: string
-  coordinateKey: "symbol|type|direction"
+  coordinateKey: string
   coordinates: number
   stages: LastNStageProgress[]
   admitted: LastNAdmittedTrade[]
@@ -531,6 +565,10 @@ interface ProgressClose {
 interface ProgressParent {
   setKey: string
   coordinate: string
+  /** PositionCost multiple this Set was stamped with. 0 keeps the shared fallback ladder. */
+  takeProfit: number
+  /** This Set's own stage ladder. Children keep it; the floor rises, the take-profit does not. */
+  floors: Readonly<Record<LastNStage, number>>
   /** Exit-sorted trades this Set itself admitted. */
   closes: ProgressClose[]
   /** Exit-sorted ancestor tape. A short own window bootstraps from this. */
@@ -571,10 +609,14 @@ export function progressLastNLanes(input: {
   stakeUsd: number
 }): LastNLiveProgress {
   const stages = input.stages ?? LAST_N_STAGES
-  const groups = new Map<string, ProgressClose[]>()
+  const groups = new Map<string, { closes: ProgressClose[]; takeProfit: number }>()
+  let usesTakeProfit = false
   let nextId = 1
   for (const trade of input.trades) {
-    const key = `${trade.symbol}|${trade.type}|${trade.direction}`
+    const takeProfit = Number(trade.takeProfit)
+    const hasTakeProfit = Number.isFinite(takeProfit) && takeProfit > 0
+    if (hasTakeProfit) usesTakeProfit = true
+    const key = groupKey(trade)
     const close: ProgressClose = {
       id: nextId++,
       symbol: trade.symbol,
@@ -586,17 +628,24 @@ export function progressLastNLanes(input: {
       netPct: trade.netPct,
       booked: trade.booked,
     }
-    const list = groups.get(key)
-    if (list) list.push(close)
-    else groups.set(key, [close])
+    const group = groups.get(key)
+    if (group) group.closes.push(close)
+    else groups.set(key, { closes: [close], takeProfit: hasTakeProfit ? takeProfit : 0 })
   }
-  for (const list of groups.values()) {
-    list.sort((a, b) => a.exitTime - b.exitTime || a.entryTime - b.entryTime)
+  for (const group of groups.values()) {
+    group.closes.sort((a, b) => a.exitTime - b.exitTime || a.entryTime - b.entryTime)
   }
 
   let parents: ProgressParent[] = []
-  for (const [coordinate, closes] of groups) {
-    parents.push({ setKey: coordinate, coordinate, closes, ancestor: closes })
+  for (const [coordinate, group] of groups) {
+    parents.push({
+      setKey: coordinate,
+      coordinate,
+      takeProfit: group.takeProfit,
+      floors: stageFloorsForTakeProfit(group.takeProfit > 0 ? group.takeProfit : undefined, input.stagePf),
+      closes: group.closes,
+      ancestor: group.closes,
+    })
   }
 
   const stageRows: LastNStageProgress[] = []
@@ -605,7 +654,6 @@ export function progressLastNLanes(input: {
 
   for (const stage of stages) {
     const policies = input.policiesByStage[stage] ?? []
-    const floor = input.stagePf[stage]
     const required = policies.map(policy => blockRequired(policy))
     const acc = emptyAcc()
     const unique = new Map<number, LastNAdmittedTrade>()
@@ -620,11 +668,18 @@ export function progressLastNLanes(input: {
     let evalSum = 0
     let evalCount = 0
     let evalMin = Number.POSITIVE_INFINITY
+    let floorMin = Number.POSITIVE_INFINITY
+    let floorMax = 0
+    let floorSeen = false
     const nextParents: ProgressParent[] = []
     const samples: LastNLaneSample[] = []
 
     for (const parent of parents) {
       if (policies.length === 0 || parent.ancestor.length === 0) continue
+      const floor = parent.floors[stage]
+      if (floor < floorMin) floorMin = floor
+      if (floor > floorMax) floorMax = floor
+      floorSeen = true
       const ownKnown: ProgressClose[][] = policies.map(() => [])
       const ownAdmitted: ProgressClose[][] = policies.map(() => [])
       const lastWindow: number[][] = policies.map(() => [])
@@ -721,7 +776,14 @@ export function progressLastNLanes(input: {
             samples.length = 12
           }
         }
-        nextParents.push({ setKey, coordinate: parent.coordinate, closes: ownKnown[index], ancestor: parent.ancestor })
+        nextParents.push({
+          setKey,
+          coordinate: parent.coordinate,
+          takeProfit: parent.takeProfit,
+          floors: parent.floors,
+          closes: ownKnown[index],
+          ancestor: parent.ancestor,
+        })
       }
     }
 
@@ -749,13 +811,15 @@ export function progressLastNLanes(input: {
       lanesClearingPositionCost,
       evalMinRatio: evalCount > 0 ? Math.round(evalMin * 10000) / 10000 : null,
       evalMeanRatio: evalCount > 0 ? Math.round((evalSum / evalCount) * 10000) / 10000 : null,
+      appliedFloorMin: floorSeen ? round4(floorMin) : null,
+      appliedFloorMax: floorSeen ? round4(floorMax) : null,
     })
     parents = nextParents
   }
 
   return {
     model: LAST_N_LIVE_PROGRESS_MODEL,
-    coordinateKey: "symbol|type|direction",
+    coordinateKey: usesTakeProfit ? "symbol|type|direction|takeProfit" : "symbol|type|direction",
     coordinates: groups.size,
     stages: stageRows,
     admitted,

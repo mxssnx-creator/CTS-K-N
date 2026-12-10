@@ -4,6 +4,7 @@ import { derivePosWindowStats, measuredLastNNetPercent, type PosWindowStats } fr
 import { autoPfFloorFor } from "@/lib/auto-pf-cache"
 import {
   AUTO_PF_CALIBRATION,
+  blockPolicyKey,
   blockPrefix,
   blockRequired,
   settledBlockProfitFactorFloor,
@@ -40,32 +41,26 @@ export function prepareStageLastNTape(
   stageMinimum?: number | ((prefix: BlockPrefix, policy: BlockPolicy) => number),
   calibrationKey?: string,
 ) {
-  const floorOf = typeof stageMinimum === "function"
-    ? stageMinimum
-    : (prefix: BlockPrefix, policy: BlockPolicy) => settledBlockProfitFactorFloor(prefix, policy, stageMinimum)
   const values = records.map(measuredLastNNetPercent)
   const prefix = blockPrefix(values, values.length)
   const aggregates = new Map<number, PosWindowStats>()
-  const floors = new Map<number, number>()
   type Decision = { state: "qualified" | "failed" | "insufficient" | "unknown"; stats?: PosWindowStats }
-  const evaluate = (policy: BlockPolicy): Decision => {
+  const evaluate = (policy: BlockPolicy, numericFloor: number | undefined): Decision => {
     const required = blockRequired(policy)
-    const floorKey = required * 11 + (policy.autoPfRatio ?? 0) * 17 + (policy.shortMinWins ?? 0) * 101 +
-      (policy.shortPolarity === "negative" ? 3 : 0) + (policy.minimalPolarity === "negative" ? 5 : 0)
-    let minPf = floors.get(floorKey)
-    if (minPf === undefined) {
-      const calibrate = () => floorOf(prefix, policy)
-      // Auto PF is held per Set and stage floor, independent of every other Set (lib/auto-pf-cache).
-      minPf = calibrationKey !== undefined && policy.autoPfRatio !== undefined
-        ? autoPfFloorFor(
-            `${calibrationKey}|${required}:${policy.autoPfRatio}|${typeof stageMinimum === "number" ? stageMinimum : ""}`,
-            records.length,
-            required + AUTO_PF_CALIBRATION,
-            calibrate,
-          )
-        : calibrate()
-      floors.set(floorKey, minPf)
+    const calibrate = () => {
+      if (typeof stageMinimum === "function" && numericFloor === undefined) return stageMinimum(prefix, policy)
+      const baked = typeof stageMinimum === "number" ? stageMinimum : undefined
+      return settledBlockProfitFactorFloor(prefix, policy, numericFloor ?? baked)
     }
+    const floorToken = numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : "")
+    const minPf = calibrationKey !== undefined && policy.autoPfRatio !== undefined
+      ? autoPfFloorFor(
+          `${calibrationKey}|${required}:${policy.autoPfRatio}|${floorToken}`,
+          records.length,
+          required + AUTO_PF_CALIBRATION,
+          calibrate,
+        )
+      : calibrate()
     const decision = evaluateBlocks(prefix, policy, minPf)
     if (decision.state !== "qualified") return { state: decision.state }
     let aggregate = aggregates.get(required)
@@ -88,14 +83,16 @@ export function prepareStageLastNTape(
       },
     }
   }
-  // All descendants of an exact parent can present it with the same policy.
-  // The tape and its memo are dropped with this batch of candidate reads.
-  const decisions = new Map<BlockPolicy, Decision>()
-  return (policy: BlockPolicy): Decision => {
-    const cached = decisions.get(policy)
+  // Decisions are cached per policy and floor. Sets that share a history ring
+  // can carry different take-profits, so one baked floor must not judge them all.
+  const decisions = new Map<string, Decision>()
+  return (policy: BlockPolicy, stageMinimumOverride?: number): Decision => {
+    const numericFloor = Number.isFinite(stageMinimumOverride) ? Number(stageMinimumOverride) : undefined
+    const cacheKey = `${blockPolicyKey(policy)}|${numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : "fn")}`
+    const cached = decisions.get(cacheKey)
     if (cached) return cached
-    const decision = evaluate(policy)
-    decisions.set(policy, decision)
+    const decision = evaluate(policy, numericFloor)
+    decisions.set(cacheKey, decision)
     return decision
   }
 }
@@ -112,7 +109,7 @@ export function selectStageLastNWindow(
   for (const historySetKey of historyKeys) {
     const tape = tapes.get(historySetKey)
     if (!tape) continue
-    const { state, stats } = tape(policy)
+    const { state, stats } = tape(policy, metrics.minProfitFactor)
     if (state === "insufficient") continue
     if (!stats || stats.positionCostRatio + 1e-9 < metrics.minProfitFactor ||
       stats.avgDDT > metrics.maxDrawdownTime || !passesDrawdownRatio(stats.drawdownRatio ?? 0, metrics.maxDrawdownRatio ?? 0)) {

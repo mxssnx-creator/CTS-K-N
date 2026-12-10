@@ -139,6 +139,8 @@ import {
   MAIN_TRADE_STAGE_PF_DEFAULTS,
   PREVIOUS_POSITION_MIN_PF_RATIO,
   stageThresholdsFromTakeProfit,
+  stageMinimumForTakeProfit,
+  takeProfitMultipleFromConfig,
   effectiveStageFloors,
   normalizeBaseTpPfFactor,
   normalizeStagePfIncreaseFactor,
@@ -794,6 +796,8 @@ export interface StrategySet {
   indicationType: string
   direction: "long" | "short"
   avgProfitFactor: number
+  /** Take-profit as a PositionCost multiple. Stage floors are calculated from this, not from the connection default. */
+  takeprofit_factor?: number
   /** Gate this row cleared. Absent on a row that has not been stage-judged. */
   stageMinProfitFactor?: number
   avgConfidence: number
@@ -1954,7 +1958,7 @@ export function selectLiveSetsWithActivePriority(
     if (activeSetKeys.has(set.setKey)) {
       active.push(set)
     } else if (
-      set.avgProfitFactor >= metrics.minProfitFactor &&
+      set.avgProfitFactor >= stageMinimumForTakeProfit("live", set.takeprofit_factor, metrics.minProfitFactor) &&
       set.avgDrawdownTime <= metrics.maxDrawdownTime
     ) {
       candidates.push(set)
@@ -1988,6 +1992,9 @@ export function materializeContinuousStageRows(
     /** Optional exact windows for additional strategy families at this row. */
     lookbackByVariant?: Partial<Record<"default" | "trailing" | "block", number>>
     metrics: Pick<EvaluationMetrics, "minProfitFactor" | "maxDrawdownTime" | "maxDrawdownRatio">
+    /** Operator factors. Absent uses the formula defaults (base share 2, later-stage increase 1). */
+    baseFactor?: unknown
+    increaseFactor?: unknown
     activeSetKeys?: ReadonlySet<string>
     /** Ratio samples a window needs before it judges a row (default ROW_WINDOW_MIN_SAMPLES). */
     minimumSamples?: number
@@ -2138,7 +2145,13 @@ export function materializeContinuousStageRows(
       (!exactWindow?.blockDecision || exactWindow.blockDecision.state === "qualified") &&
       (exactWindow?.outcomeSource !== "exchange" || exactWindow.positionCostRatioCount >= minimumSamples) &&
       (realizedProfitFactor === undefined || (Number.isFinite(realizedProfitFactor) && realizedProfitFactor > 1)) &&
-      profitFactor >= options.metrics.minProfitFactor &&
+      profitFactor >= stageMinimumForTakeProfit(
+        options.stage,
+        source.takeprofit_factor,
+        options.metrics.minProfitFactor,
+        options.baseFactor,
+        options.increaseFactor,
+      ) &&
       drawdownTime <= options.metrics.maxDrawdownTime &&
       passesDrawdownRatio(drawdownRatioValue, Number(options.metrics.maxDrawdownRatio ?? 0))
     )
@@ -2186,6 +2199,7 @@ export function applyExactBlockRowWindows(
   windows: ReadonlyMap<string, PosWindowStats>,
   metrics: Pick<EvaluationMetrics, "minProfitFactor" | "maxDrawdownTime" | "maxDrawdownRatio">,
   activeSetKeys?: ReadonlySet<string>,
+  factors?: { baseFactor?: unknown; increaseFactor?: unknown },
 ): StrategySet[] {
   const evaluated: StrategySet[] = []
   for (const row of rows) {
@@ -2209,11 +2223,18 @@ export function applyExactBlockRowWindows(
     const profitFactor = window.positionCostRatio
     const drawdownTime = window.avgDDT
     const drawdownRatioValue = window.drawdownRatio ?? 0
-    const minimumProfitFactor = Math.max(
+    const stageFloor = stageMinimumForTakeProfit(
+      "live",
+      row.takeprofit_factor,
       metrics.minProfitFactor,
+      factors?.baseFactor,
+      factors?.increaseFactor,
+    )
+    const minimumProfitFactor = Math.max(
+      stageFloor,
       Number.isFinite(Number(row.blockMinimumProfitFactor))
         ? Number(row.blockMinimumProfitFactor)
-        : metrics.minProfitFactor,
+        : stageFloor,
     )
     const passes = blockPass && Number.isFinite(window.profitFactor) && window.profitFactor > 1 && profitFactor >= minimumProfitFactor &&
       drawdownTime <= metrics.maxDrawdownTime &&
@@ -4042,6 +4063,26 @@ export class StrategyCoordinator {
   }
 
   /**
+   * Stage minimum for this Set. A stamped take-profit uses that multiple's
+   * own ladder (Base is a share of it; each later stage raises the premium).
+   * A Set without one keeps the connection fallback.
+   */
+  private stageFloor(
+    set: { takeprofit_factor?: number } | null | undefined,
+    stage: "base" | "main" | "real" | "live",
+    fallback?: number,
+  ): number {
+    const metricsFallback = Number.isFinite(fallback) ? Number(fallback) : this.METRICS[stage].minProfitFactor
+    return stageMinimumForTakeProfit(
+      stage,
+      set?.takeprofit_factor,
+      metricsFallback,
+      this._pfBaseFactor,
+      this._pfIncreaseFactor,
+    )
+  }
+
+  /**
    * Hydrate PF thresholds from operator settings.
    *
    * Reads `baseProfitFactor`, `mainProfitFactor`, `realProfitFactor`,
@@ -5575,6 +5616,17 @@ export class StrategyCoordinator {
                 stepRatio: representativeSpecialPlan.protection.trailingStepPct / 100,
               }
             : undefined
+        let stampedTakeProfit: number | undefined
+        for (let index = group.indications.length - 1; index >= 0; index--) {
+          const indication = group.indications[index]
+          const multiple = takeProfitMultipleFromConfig(indication?.config)
+            ?? takeProfitMultipleFromConfig(indication?.metadata)
+            ?? takeProfitMultipleFromConfig(indication)
+          if (multiple != null) {
+            stampedTakeProfit = multiple
+            break
+          }
+        }
 
         const set: StrategySet = {
           strategyRange: group.strategyRange,
@@ -5582,6 +5634,7 @@ export class StrategyCoordinator {
           indicationType: group.indicationType,
           direction: group.direction,
           avgProfitFactor: avgPF,
+          ...(stampedTakeProfit != null && { takeprofit_factor: stampedTakeProfit }),
           avgConfidence: avgConf,
           avgDrawdownTime: avgDDT,
           entryCount: entries.length,
@@ -6173,13 +6226,14 @@ export class StrategyCoordinator {
       }
       baseMeasuredCount++
       baseMeasuredPfSum += baseSet.avgProfitFactor
+      const baseFloor = this.stageFloor(baseSet, "base", metricsBase.minProfitFactor)
       if (
-        baseSet.avgProfitFactor < metricsBase.minProfitFactor ||
+        baseSet.avgProfitFactor < baseFloor ||
         baseSet.avgDrawdownTime > metricsBase.maxDrawdownTime
       ) {
         baseSet.status = "invalid"
-        baseSet.rejectionReason = baseSet.avgProfitFactor < metricsBase.minProfitFactor
-          ? `base_low_profitfactor: ${baseSet.avgProfitFactor.toFixed(2)} < ${metricsBase.minProfitFactor}`
+        baseSet.rejectionReason = baseSet.avgProfitFactor < baseFloor
+          ? `base_low_profitfactor: ${baseSet.avgProfitFactor.toFixed(2)} < ${baseFloor}`
           : `base_high_drawdowntime: ${baseSet.avgDrawdownTime} > ${metricsBase.maxDrawdownTime}`
         continue
       }
@@ -6205,8 +6259,9 @@ export class StrategyCoordinator {
 
       // Main evaluates only the already-valid Base pool with Main's own
       // threshold and DDT specification.
-      if (!independentMain && baseSet.avgProfitFactor < metrics.minProfitFactor) {
-        baseSet.rejectionReason = `main_low_profitfactor: ${baseSet.avgProfitFactor.toFixed(2)} < ${metrics.minProfitFactor}`
+      const mainFloor = this.stageFloor(baseSet, "main", metrics.minProfitFactor)
+      if (!independentMain && baseSet.avgProfitFactor < mainFloor) {
+        baseSet.rejectionReason = `main_low_profitfactor: ${baseSet.avgProfitFactor.toFixed(2)} < ${mainFloor}`
         continue
       }
       if (!independentMain && baseSet.avgDrawdownTime > metrics.maxDrawdownTime) {
@@ -7376,18 +7431,18 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
         )
       const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-        metrics.minProfitFactor,
+        this.stageFloor(source, "real"),
         profitFactorRatio,
         blockVolumeIncrementRatio,
       )
       if (scope === "global") activeVolumeIncrementByDirection[source.direction] = blockVolumeIncrementRatio
       const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
         source,
-        metrics.minProfitFactor,
+        this.stageFloor(source, "real"),
         minimumSampleCount,
       )
       const performance = resolveBlockProfitFactorDecision({
-        defaultMinimumProfitFactor: metrics.minProfitFactor,
+        defaultMinimumProfitFactor: this.stageFloor(source, "real"),
         configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
         normalProfitFactor: blockNormalProfitFactor,
         observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
@@ -7460,7 +7515,7 @@ export class StrategyCoordinator {
         blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
         blockProfitFactorRatio: profitFactorRatio,
-        blockDefaultMinimumProfitFactor: metrics.minProfitFactor,
+        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
         blockConfiguredMinimumProfitFactor,
         blockNormalProfitFactor,
         blockMinimumProfitFactor,
@@ -7812,17 +7867,17 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
         )
         const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-          metrics.minProfitFactor,
+          this.stageFloor(source, "real"),
           profitFactorRatio,
           blockVolumeIncrementRatio,
         )
         const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
           source,
-          metrics.minProfitFactor,
+          this.stageFloor(source, "real"),
           minimumSampleCount,
         )
         const performance = resolveBlockProfitFactorDecision({
-          defaultMinimumProfitFactor: metrics.minProfitFactor,
+          defaultMinimumProfitFactor: this.stageFloor(source, "real"),
           configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
           normalProfitFactor: blockNormalProfitFactor,
           observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
@@ -7908,7 +7963,7 @@ export class StrategyCoordinator {
           blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
           blockProfitFactorRatio: profitFactorRatio,
-          blockDefaultMinimumProfitFactor: metrics.minProfitFactor,
+          blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
           blockConfiguredMinimumProfitFactor,
           blockNormalProfitFactor,
           blockMinimumProfitFactor,
@@ -8321,7 +8376,7 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
       )
       const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-        metrics.minProfitFactor,
+        this.stageFloor(source, "real"),
         profitFactorRatio,
         blockVolumeIncrementRatio,
       )
@@ -8330,11 +8385,11 @@ export class StrategyCoordinator {
         scopedNormalProfitFactor ??
         resolveBlockNormalProfitFactor(
           source,
-          metrics.minProfitFactor,
+          this.stageFloor(source, "real"),
           minimumSampleCount,
         )
       const performance = resolveBlockProfitFactorDecision({
-        defaultMinimumProfitFactor: metrics.minProfitFactor,
+        defaultMinimumProfitFactor: this.stageFloor(source, "real"),
         configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
         normalProfitFactor: blockNormalProfitFactor,
         observedProfitFactor: laneWindow && laneWindow.positionCostRatioCount > 0
@@ -8480,7 +8535,7 @@ export class StrategyCoordinator {
         blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
         blockProfitFactorRatio: profitFactorRatio,
-        blockDefaultMinimumProfitFactor: metrics.minProfitFactor,
+        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
         blockConfiguredMinimumProfitFactor,
         blockNormalProfitFactor,
         blockMinimumProfitFactor,
@@ -8704,15 +8759,16 @@ export class StrategyCoordinator {
       }
 
       // ── 3. PF/DDT gate ─────────────────����──────����──────────────────────────
-      const passes = independentReal || s.avgProfitFactor >= metrics.minProfitFactor &&
+      const realFloor = this.stageFloor(s, "real", metrics.minProfitFactor)
+      const passes = independentReal || s.avgProfitFactor >= realFloor &&
                      s.avgDrawdownTime  <= metrics.maxDrawdownTime
       if (passes) {
         s.status = "valid_real"
         realQualifying.push(s)
       } else {
         s.status = "invalid"
-        s.rejectionReason = s.avgProfitFactor < metrics.minProfitFactor
-          ? `real_low_pf: ${s.avgProfitFactor.toFixed(2)} < ${metrics.minProfitFactor}`
+        s.rejectionReason = s.avgProfitFactor < realFloor
+          ? `real_low_pf: ${s.avgProfitFactor.toFixed(2)} < ${realFloor}`
           : `real_high_ddt: ${s.avgDrawdownTime} > ${metrics.maxDrawdownTime}`
       }
     }
@@ -9081,6 +9137,8 @@ export class StrategyCoordinator {
           block: this._coordinationSettings.blockRowRealEvalPosCount,
         },
         metrics,
+        baseFactor: this._pfBaseFactor,
+        increaseFactor: this._pfIncreaseFactor,
         activeSetKeys: realActiveKeysForVP,
         windowBySetKey: rowWindows,
       })
@@ -10014,8 +10072,9 @@ export class StrategyCoordinator {
         if (Number(lifecycle?.remaining) > 0) continue
         const blockEffectiveIncrementStep = lifecycle?.incrementStep || 1
         const increment = calculateBlockVolumeIncrementRatio(count, ratio, incrementSteps, blockEffectiveIncrementStep)
+        const liveFloor = this.stageFloor(source, "live")
         const minimumProfitFactor = calculateBlockMinimumProfitFactor(
-          metrics.minProfitFactor,
+          liveFloor,
           pfRatio,
           increment,
         )
@@ -10051,7 +10110,7 @@ export class StrategyCoordinator {
           blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
           blockProfitFactorRatio: pfRatio,
-          blockDefaultMinimumProfitFactor: metrics.minProfitFactor,
+          blockDefaultMinimumProfitFactor: this.stageFloor(source, "live"),
           blockConfiguredMinimumProfitFactor: minimumProfitFactor,
           blockNormalProfitFactor: source.avgProfitFactor,
           blockMinimumProfitFactor: minimumProfitFactor,
@@ -10280,19 +10339,22 @@ export class StrategyCoordinator {
       const minimumDcaSamples = Math.max(1, Math.min(this._coordinationSettings.liveEvalPosCount, ROW_WINDOW_MIN_SAMPLES))
       qualifiedDca = dcaAdditionalSets.filter(set => {
         const window = rowWindows.get(set.setKey)
+        const liveFloor = this.stageFloor(set, "live", metrics.minProfitFactor)
         if (window?.blockDecision && window.blockDecision.state !== "qualified") return false
         if (window && (window.outcomeSource === "exchange" || window.positionCostRatioCount >= minimumDcaSamples)) {
           return window.positionCostRatioCount >= minimumDcaSamples && Number.isFinite(window.profitFactor) && window.profitFactor > 1 &&
-            window.positionCostRatio >= metrics.minProfitFactor && window.avgDDT <= metrics.maxDrawdownTime &&
+            window.positionCostRatio >= liveFloor && window.avgDDT <= metrics.maxDrawdownTime &&
             passesDrawdownRatio(window.drawdownRatio ?? 0, metrics.maxDrawdownRatio ?? 0)
         }
-        return set.status === "valid_real" && set.avgProfitFactor >= metrics.minProfitFactor &&
+        return set.status === "valid_real" && set.avgProfitFactor >= liveFloor &&
           set.avgDrawdownTime <= metrics.maxDrawdownTime && passesDrawdownRatio(set.avgDrawdownRatio ?? 0, metrics.maxDrawdownRatio ?? 0)
       })
       rowLive = materializeContinuousStageRows(rowLiveSource, {
         stage: "live",
         lookback: this._coordinationSettings.liveEvalPosCount,
         metrics,
+        baseFactor: this._pfBaseFactor,
+        increaseFactor: this._pfIncreaseFactor,
         activeSetKeys: activeStrategyKeys,
         windowBySetKey: rowWindows,
       })
@@ -10319,6 +10381,7 @@ export class StrategyCoordinator {
         blockWindows,
         metrics,
         activeStrategyKeys,
+        { baseFactor: this._pfBaseFactor, increaseFactor: this._pfIncreaseFactor },
       )
     }
     const entryRows = rowLive.rows.filter(set => set.rowEntryQualified !== false)
@@ -12435,6 +12498,7 @@ export class StrategyCoordinator {
                   // Pos-count Sets carry their reduced volume ratio for Live dispatch.
                   posCountsVolumeRatio,
                   trailingProfile: baseDefault.trailingProfile,
+                  ...(baseDefault.takeprofit_factor != null && { takeprofit_factor: baseDefault.takeprofit_factor }),
                   ...(baseDefault.signalRisk && { signalRisk: baseDefault.signalRisk }),
                   ...(baseDefault.prevPos && { prevPos: baseDefault.prevPos }),
                 }
@@ -12641,7 +12705,8 @@ export class StrategyCoordinator {
     const avgPF  = sumPF  / count
     // Do not manufacture a valid variant by clamping every constituent to the
     // configured gate. The measured coordinate must clear the gate itself.
-    if (!independentMain && avgPF < metrics.minProfitFactor) return null
+    const variantFloor = this.stageFloor(baseSet, "main", metrics.minProfitFactor)
+    if (!independentMain && avgPF < variantFloor) return null
     const avgDDT = sumDDT / count
     const avgCnf = sumCnf / count
 
@@ -12694,6 +12759,7 @@ export class StrategyCoordinator {
       // all resolve the exact same trailing range without relying on a later
       // mutable cache patch.
       ...(baseSet.trailingProfile && { trailingProfile: baseSet.trailingProfile }),
+      ...(baseSet.takeprofit_factor != null && { takeprofit_factor: baseSet.takeprofit_factor }),
       ...(baseSet.signalRisk && { signalRisk: baseSet.signalRisk }),
       ...(baseSet.prevPos && { prevPos: baseSet.prevPos }),
       ...(baseSet.lastNBootstrap && { lastNBootstrap: baseSet.lastNBootstrap }),
