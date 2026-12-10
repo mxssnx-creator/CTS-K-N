@@ -1,3 +1,7 @@
+## 2026-12-10 — Each stage Set carries only its lane
+
+Base still calculates every config Set and keeps a Set only when its profit factor and drawdown time pass. Each Last-N config is its own lane and its own new Set on the next stage. That Set does not copy the Base catalog. It carries the previous Set's active positions, and when none are open it carries the window that just validated. The next Last-N reads that window, then the lane's own closes. A window under its floor still does not continue. No new trade book was run, and none is claimed profitable.
+
 ## 2026-12-10 — Stage windows use the rising take-profit floor
 
 A Last-N window was still forced to classic 1.25 on Long and 1.15 on Short, so the take-profit ladder (default Base 1.10, then 1.11, 1.121, 1.1331) never decided a stage. Every window now uses that stage's own minimum, and a later stage is stricter. Prehistoric backfill and the Base parent tape now keep enough closes for the Base lanes (113 on the full grid, not the 5-close gate). A window under its own floor still does not continue. Connection x02 was not started: this sandbox has no Redis, no X02 credentials, and no managed tunnel.

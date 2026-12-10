@@ -19,6 +19,7 @@ import { blockPolicyKey, blockRequired, type BlockPolicy } from "@/shared/cts-la
 import {
   prepareStageLastNTape,
   selectStageLastNWindow,
+  stageLaneCarry,
   stageLastNLaneKey,
   stageLastNRetention,
   type StageLastNLane,
@@ -3405,6 +3406,18 @@ export class StrategyCoordinator {
       await ensureLoaded(keys)
       assertStrategyGenerationCurrent(shouldContinue)
       const tapes = new Map<string, StageLastNTape>()
+      const windowByKey = new Map<string, string[]>()
+      const validatingWindow = (key: string, count: number): string[] | undefined => {
+        if (!(count > 0)) return undefined
+        const cacheKey = `${key}|${count}`
+        const cached = windowByKey.get(cacheKey)
+        if (cached) return cached
+        const records = exchangeAll.get(key) ?? paperAll.get(key)
+        if (!records || records.length === 0) return undefined
+        const window = records.slice(0, count)
+        windowByKey.set(cacheKey, window)
+        return window
+      }
       for (const key of keys) {
         const rows = paperAll.get(key)
         if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
@@ -3425,8 +3438,16 @@ export class StrategyCoordinator {
         })
         if (!selection) continue
         const { stats, historySetKey } = selection
+        // The new Set is this lane only. Base keeps the full config catalog.
+        // This Set carries the previous Set's active positions, and the next
+        // Last-N reads the window that just validated, not every Base close.
+        const { entries: sourceEntries, lastNBootstrap: _parentBootstrap, entryCount: _parentCount, ...laneSource } = source
+        const carry = stageLaneCarry(sourceEntries, validatingWindow(historySetKey, stats.count))
         const row: StrategySet = {
-          ...source,
+          ...laneSource,
+          entries: carry.entries,
+          entryCount: carry.entryCount,
+          ...(carry.lastNBootstrap ? { lastNBootstrap: carry.lastNBootstrap } : {}),
           setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
           prevPos: stats,
@@ -3438,6 +3459,8 @@ export class StrategyCoordinator {
           _hasLivePositions: undefined,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
+        if (carry.entries.length > 0) row.confirmedActiveCount = carry.entries.length
+        else delete row.confirmedActiveCount
         if (stage === "real" || stage === "live") {
           row.rowStage = stage
           row.rowSourceSetKey = source.rowSourceSetKey || source.setKey

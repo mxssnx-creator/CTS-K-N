@@ -125,6 +125,48 @@ export function prepareStageLastNTape(
 
 export type StageLastNTape = ReturnType<typeof prepareStageLastNTape>
 
+const EMPTY_LANE_ENTRIES: never[] = []
+
+/**
+ * Positions a new stage Set carries.
+ *
+ * A Base Set holds every config slot (`positionState: "new"`) and the axis
+ * projections. Those stay on the Base Set. A lane Set gets only the positions
+ * that are already active on the previous Set. Copying the catalog onto every
+ * lane made Main, Real and Live reprocess every Base entry as their own.
+ */
+export function stageLanePositionEntries<T extends { positionState?: string }>(
+  entries: readonly T[] | undefined,
+): T[] {
+  if (!entries || entries.length === 0) return EMPTY_LANE_ENTRIES as T[]
+  const active: T[] = []
+  for (const entry of entries) {
+    const state = String(entry.positionState || "")
+    if (!state || state === "new" || state.startsWith("axis:")) continue
+    active.push(entry)
+  }
+  return active.length > 0 ? active : EMPTY_LANE_ENTRIES as T[]
+}
+
+/**
+ * What the new lane Set stores. `entryCount` is the active positions, or the
+ * validating window when none are open yet. `lastNBootstrap` is that window
+ * only (newest first), never the rest of the Base ring. Lanes that share a
+ * window share this array; callers must not mutate it.
+ */
+export function stageLaneCarry<T extends { positionState?: string }>(
+  sourceEntries: readonly T[] | undefined,
+  windowRecords: readonly string[] | undefined,
+): { entries: T[]; entryCount: number; lastNBootstrap?: string[] } {
+  const entries = stageLanePositionEntries(sourceEntries)
+  const lastNBootstrap = windowRecords && windowRecords.length > 0 ? windowRecords as string[] : undefined
+  return {
+    entries,
+    entryCount: entries.length > 0 ? entries.length : (lastNBootstrap?.length ?? 0),
+    ...(lastNBootstrap ? { lastNBootstrap } : {}),
+  }
+}
+
 /** One measured parent tape can bootstrap a lane until its exact window matures. */
 export function selectStageLastNWindow(
   historyKeys: readonly string[],
