@@ -46,7 +46,7 @@ import {
   advanceTypeMeasurement,
   backfillTypeMeasurement,
   loadTypeMeasurementContext,
-  resolvePrevPosMinCount,
+  resolveMeasuredHistoryCount,
   type TypeMeasurementBackfillResult,
   type TypeMeasurementContext,
 } from "./type-measurement"
@@ -1907,9 +1907,9 @@ export class ConfigSetProcessor {
       `steps=${result.steps} autoSteps=${result.stepIndicatorCalls} closes=${result.closes.length} open=${result.openAtEnd} ` +
       `in ${Date.now() - startedAt}ms ${JSON.stringify(summarizeTypeReplay(result.closes))}`,
     )
-    // The Base gate needs `prevPosMinCount` closes per (type × direction)
-    // right after the prehistoric run; thin buckets of the measured types are
-    // extended backwards over older real bars (capped, causal).
+    // The Base gate needs prevPosMinCount closes. Last-N lanes need their own
+    // window (the shortest Base lane is longer than that gate), so thin buckets
+    // keep walking older real bars until the lane tape can be judged.
     if (!resumed) {
       const types = [...new Set(result.closes.map((close) => close.type))]
       if (types.length > 0) {
@@ -1919,7 +1919,7 @@ export class ConfigSetProcessor {
             symbol,
             types,
             beforeMs: options.rangeStartMs,
-            minCount: await resolvePrevPosMinCount(this.connectionId),
+            minCount: await resolveMeasuredHistoryCount(this.connectionId),
             context: options.context,
             assertActive: options.assertActive,
           })

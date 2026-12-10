@@ -1,4 +1,12 @@
-import type { LastNStage } from "@/lib/disjoint-last-n"
+import {
+  ensureProcessingStageLastN,
+  normalizeStageAutoPfRatio,
+  stageBlockPolicies,
+  stageLastNChoices,
+  usesIndependentLastNLanes,
+  type LastNStage,
+  type StageBlockPolicies,
+} from "@/lib/disjoint-last-n"
 import { passesDrawdownRatio } from "@/lib/drawdown-ratio"
 import { derivePosWindowStats, measuredLastNNetPercent, type PosWindowStats } from "@/lib/pos-history"
 import { autoPfFloorFor } from "@/lib/auto-pf-cache"
@@ -33,6 +41,24 @@ export function stageLastNRetention(choices: readonly BlockPolicy[]): number {
     retention = Math.max(retention, blockRequired(choice) + (choice.autoPfRatio === undefined ? 0 : AUTO_PF_CALIBRATION))
   }
   return retention
+}
+
+/**
+ * Closes the Base parent tape must hold so every Base lane can be judged.
+ * Zero when Last-N lanes are off. A bad saved grid falls back to the full default.
+ */
+export function baseLastNHistoryDepth(rawPolicies: unknown, autoPfRatio?: unknown): number {
+  let policies: StageBlockPolicies
+  try {
+    const parsed = stageBlockPolicies(rawPolicies)
+    policies = usesIndependentLastNLanes(parsed)
+      ? parsed
+      : ensureProcessingStageLastN(parsed, normalizeStageAutoPfRatio(autoPfRatio))
+  } catch {
+    policies = ensureProcessingStageLastN({}, normalizeStageAutoPfRatio(autoPfRatio))
+  }
+  if (!usesIndependentLastNLanes(policies)) return 0
+  return stageLastNRetention(stageLastNChoices(policies, "base"))
 }
 
 /** Parse each exact tape once. Sign alternatives share aggregate window reads. */

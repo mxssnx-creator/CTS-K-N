@@ -23,10 +23,11 @@ test('all requested signed combinations are distinct and agree with an independe
         assert.equal(r[name].gp,gp);assert.equal(r[name].gl,gl);assert.equal(r[name].count,n);
       }
       const positive=(a:number[],floor:number)=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gp>gl&&(gl===0||gp/gl>=floor)};
-      // Windows: Long clears 1.25, Short and a negative Last clear 1.15 (a configured 1.1 is lower, so the window floors apply).
-      const negativeLast=(a:number[])=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gl>gp&&gl>=gp*1.15};
+      // The configured stage minimum is the floor of Long, Short and Last. 1.1 is not raised.
+      const floor=1.1;
+      const negativeLast=(a:number[])=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gl>gp&&gl>=gp*floor};
       const long=values.slice(p.short+p.minimal,p.short+p.minimal+p.long),short=values.slice(p.minimal,p.minimal+p.short),minimal=values.slice(0,p.minimal);
-      const pass=positive(long,1.25)&&(p.shortPolarity==='positive'?positive(short,1.15):positive(short.map(value=>-value),1.15))&&(p.minimalPolarity==='positive'?positive(minimal,1.15):negativeLast(minimal));
+      const pass=positive(long,floor)&&(p.shortPolarity==='positive'?positive(short,floor):positive(short.map(value=>-value),floor))&&(p.minimalPolarity==='positive'?positive(minimal,floor):negativeLast(minimal));
       assert.equal(r.state==='qualified',pass);
     }
   }

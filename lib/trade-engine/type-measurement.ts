@@ -14,6 +14,7 @@
 import { getAppSettings, getRedisClient } from "@/lib/redis-db"
 import { posRingKey, recordPosClosedBatch } from "@/lib/pos-history"
 import { getCanonicalConnectionSettingsOverlay } from "@/lib/connection-settings-overlay"
+import { baseLastNHistoryDepth } from "@/lib/stage-last-n-lineage"
 import {
   readSignalForwardEarliestCursor,
   resolveSignalForwardMeasurements,
@@ -406,4 +407,15 @@ export async function resolvePrevPosMinCount(connectionId: string): Promise<numb
   const settings = await getCanonicalConnectionSettingsOverlay(connectionId).catch(() => ({} as Record<string, string>))
   const value = Number(settings?.prevPosMinCount || settings?.prevPiMinCount || "")
   return Number.isFinite(value) && value >= 1 ? Math.min(50, Math.floor(value)) : 5
+}
+
+/**
+ * Closes the type ring must hold before Last-N can judge a lane. The Base gate
+ * only needs a handful; a lane that needs more than that stays "insufficient"
+ * and never opens an order. Backfill to the deeper of the two.
+ */
+export async function resolveMeasuredHistoryCount(connectionId: string): Promise<number> {
+  const settings = await getCanonicalConnectionSettingsOverlay(connectionId).catch(() => ({} as Record<string, string>))
+  const gate = await resolvePrevPosMinCount(connectionId)
+  return Math.max(gate, baseLastNHistoryDepth(settings?.lastNBlocks, settings?.strategyAutoPfRatio))
 }

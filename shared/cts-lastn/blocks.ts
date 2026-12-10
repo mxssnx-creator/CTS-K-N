@@ -4,9 +4,7 @@ export const SHORT_COUNTS = Object.freeze([12, 16, 20, 24]);
 export const MINIMAL_COUNTS = Object.freeze([1,2,3,4,5]);
 export type Polarity = 'positive' | 'negative';
 export interface BlockPolicy { long:number; short:number; minimal:number; shortPolarity:Polarity; minimalPolarity:Polarity; autoPfRatio?:number; /** Wins the Short window must hold (Exec Short 10 needs two). */ shortMinWins?:number }
-/** Window floors: the older Long window clears 1.25; Short and Last clear 1.15. A higher stage minimum takes precedence. */
-export const LONG_WINDOW_FLOOR = 1.25;
-export const SHORT_WINDOW_FLOOR = 1.15;
+/** The stage minimum is the floor of every window. A later stage passes a higher minimum. */
 export const DEFAULT_BLOCK_POLICY: Readonly<BlockPolicy> = Object.freeze({long:20,short:10,minimal:3,shortPolarity:'positive',minimalPolarity:'positive'});
 export function checkBlockPolicy(p:BlockPolicy):void {
   if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<0||p.long>500||p.short<0||p.short>200||p.minimal<0||p.minimal>5||
@@ -73,11 +71,11 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
   // Windows are disjoint and ordered oldest to newest: Long, then Short, then Last. A zero window bypasses its check.
-  // A positive Last clears the same floor as Short. A negative Last needs losses divided by gains to clear that floor.
-  const shortFloor=Math.max(minPf,SHORT_WINDOW_FLOOR),longFloor=Math.max(minPf,LONG_WINDOW_FLOOR);
-  const minimal=blockWindow(pre,0,p.minimal,shortFloor,p.minimalPolarity,false);
-  const short=blockWindow(pre,p.minimal,p.short,shortFloor,p.shortPolarity,false,p.shortMinWins??0);
-  const long=blockWindow(pre,p.minimal+p.short,p.long,longFloor);
+  // Every window uses this stage's own minimum, so a later stage is stricter than the one before it.
+  // A positive Last clears that floor. A negative Last needs losses divided by gains to clear it.
+  const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,false);
+  const short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity,false,p.shortMinWins??0);
+  const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
   const rows=[long,short,minimal];const state:BlockResult["state"]=rows.some(w=>w.state==='unknown')?'unknown':rows.some(w=>w.state==='insufficient')?'insufficient':rows.every(w=>w.state==='qualified')?'qualified':'failed';
   return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal};
 }

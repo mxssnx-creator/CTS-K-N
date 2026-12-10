@@ -1,3 +1,7 @@
+## 2026-12-10 — Stage windows use the rising take-profit floor
+
+A Last-N window was still forced to classic 1.25 on Long and 1.15 on Short, so the take-profit ladder (default Base 1.10, then 1.11, 1.121, 1.1331) never decided a stage. Every window now uses that stage's own minimum, and a later stage is stricter. Prehistoric backfill and the Base parent tape now keep enough closes for the Base lanes (113 on the full grid, not the 5-close gate). A window under its own floor still does not continue. Connection x02 was not started: this sandbox has no Redis, no X02 credentials, and no managed tunnel.
+
 ## 2026-12-10 — Stage minimum uses the take-profit price distance
 
 The stage floor was using the take-profit step count. One step is 0.1% of market price, so 5 steps is a 0.5% target, not 5. Base is neutral 1 plus 20% of that distance. Each later stage adds 10% of the premium. The default target is 0.5%: Base 1.10, Main 1.11, Real 1.121, Live 1.1331. A 5% distance is still Base 2, Main 2.1, Real 2.21, Live 2.331. An explicit market percent is used as that percent. A step-only config is converted at 0.1% per step. A window under its own floor still does not continue. The 12-symbol book was not rerun.

@@ -5304,11 +5304,14 @@ export class StrategyCoordinator {
       // over the SAME `prevPosWindow` sample (single cumulative window). The
       // blend still only activates once the bucket has at least
       // prevPosMinCount samples (checked below via .count).
+      const laneHistory = independentBase
+        ? Math.max(prevPosWindow, stageLastNRetention(this._coordinationSettings.lastNLaneChoices?.base ?? []))
+        : prevPosWindow
       posMap = await getPosWindowBatch(
         this.connectionId,
         symbol,
         pairs,
-        prevPosWindow,
+        laneHistory,
       )
     } catch (posErr) {
       console.warn(`[v0] [StrategyFlow] ${symbol} prev-pos prefetch failed:`, posErr)
