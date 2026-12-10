@@ -1,3 +1,7 @@
+## 2026-12-10 — A new stage Set no longer reads the Base tape
+
+The 25-symbol, 3-day resim showed the bug. Base kept 171 lanes. Main then built 3,649 Sets, Real 59,875 and Live 1,313,825, because a short window borrowed every earlier Base close. A new Set now keeps only the trades that lane admitted, and the next stage reads that Set. The same window then gives Base 171 lanes, Main 8 and Real 0. Evaluation ratios still clear the rising floors (Base 1.1003, Main 1.1209). The trades those lanes actually took do not: Base booked profit factor 0.532, Main 0.839. The raw book is 3,839 trades, profit factor 0.633, net -687%. Floors were not lowered. No book here is profitable.
+
 ## 2026-12-10 — Validated lanes continue, and Main adds Short 10
 
 A lane that clears its minimum profit factor continues. The new Set at the next stage keeps that lane's positions (the same entry array, not a clone and not an empty Set). Empty Sets were the bug: Main built nothing from them, and Real/Live rows dropped the positions after the window passed. Main's Last-N Short range is now 4, 8, 12 and 10, all on positive results, with no extra win rule. Real stays 4, 8 and 12. Exec still adds the two-win rule. No new trade book was run, and none is claimed profitable.

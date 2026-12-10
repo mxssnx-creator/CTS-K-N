@@ -482,14 +482,14 @@ export function scoreLastNStageWindow(input: {
 
 /**
  * Live stage order. Each policy that validates becomes its own Set. That Set's
- * entries are only the trades the policy admitted. The next stage reads those
- * entries first. While that window is short it uses the ancestor tape, and a
- * mature failure does not fall through. The stage minimum is a PositionCost
- * ratio: a window under that minimum does not continue, and a negative Last
- * is not a second classic profit-factor veto.
+ * entries are the trades the policy admitted. The next stage reads that Set.
+ * It does not borrow closes from the earlier Base tape. A short window stays
+ * on this Set's own entries, and a mature failure does not fall through. The
+ * stage minimum is a PositionCost ratio: a window under that minimum does not
+ * continue, and a negative Last is not a second classic profit-factor veto.
  */
 export const LAST_N_LIVE_PROGRESS_MODEL =
-  "Each validated policy is a new Set. Its entries are the trades that policy admitted. The next stage uses that Set's own entries, then the ancestor tape while the window is short. A mature failure does not fall through. The stage minimum is calculated from that Set's own take-profit and rises independently at each later stage. The window's PositionCost ratio has to clear that minimum. A negative Last does not cancel a block by a second classic profit factor."
+  "Each validated policy is a new Set. Its entries are the trades that policy admitted. The next stage reads that Set and does not borrow closes the Set never kept. A short window stays on those entries. A mature failure does not fall through. The stage minimum is calculated from that Set's own take-profit and rises independently at each later stage. The window's PositionCost ratio has to clear that minimum. A negative Last does not cancel a block by a second classic profit factor."
 
 export interface LastNLaneSample {
   setKey: string
@@ -782,7 +782,8 @@ export function progressLastNLanes(input: {
           takeProfit: parent.takeProfit,
           floors: parent.floors,
           closes: ownKnown[index],
-          ancestor: parent.ancestor,
+          // The new Set is this lane. The next stage must not see the Base tape behind it.
+          ancestor: ownKnown[index],
         })
       }
     }

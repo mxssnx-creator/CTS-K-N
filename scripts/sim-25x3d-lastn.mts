@@ -312,7 +312,7 @@ ${progress.stages.map((row) => {
     return `<tr><th>${row.stage}</th><td>${row.parents}</td><td>${row.policies}</td><td>${row.laneSets}</td><td>${row.laneEntries}</td><td>${row.uniqueBookedTrades}</td><td>${book.net}</td><td>${book.profitFactor}</td><td>${book.winRate}</td><td>${book.drawdown}</td><td>${row.qualifiedEvaluations}</td><td>${row.failedEvaluations}</td><td>${row.insufficientEvaluations}</td><td>${row.bootstrappedEvaluations}</td><td>${row.lanesClearingPositionCost}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">Unique trades are counted once per stage even when many lanes admit them. Lane entries count every Set. A short window bootstraps from the parent. A mature failure does not. Also-clear-ratio is how many of those Sets also have a PositionCost ratio at the stage floor; it is not what decides the continuation.</p>
+<p class="muted">Unique trades are counted once per stage even when many lanes admit them. Lane entries count every Set. The next stage reads that Set's own trades and does not borrow earlier Base closes. A mature failure does not continue. Also-clear-ratio is how many of those Sets also have a PositionCost ratio at the stage floor; it is not what decides the continuation.</p>
 </section>
 <section><h2>Sample lane sets and the window that validated them</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Entries</th><th>Net %</th><th>PF</th><th>Ratio</th><th>Newest-first window</th></tr></thead>
