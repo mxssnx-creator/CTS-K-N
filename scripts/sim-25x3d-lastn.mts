@@ -355,11 +355,14 @@ async function main() {
         openOrders: row.openOrders ?? 0,
         openProfitFactor: row.openProfitFactor ?? null,
         openNetPct: row.openNetPct ?? 0,
+        droppedLowPf: row.opensDroppedLowPf ?? 0,
+        openMinRatio: row.openMinRatio ?? null,
         windowPf: row.evalMinRatio,
       }
     }),
     openPositions: opens.length,
     sampleLanes: progress.sampleLanes.map((lane) => ({ ...lane, window: lane.window.map((net) => +net.toFixed(3)) })),
+    laneDiffs: progress.laneDiffs ?? [],
   }
   const outDir = process.env.SIM_OUT || "/workspace/artifacts"
   mkdirSync(outDir, { recursive: true })
@@ -403,16 +406,21 @@ ${progress.stages.map((row) => {
   }).join("")}
 </tbody></table></div>
 </section>
-<p class="muted">A new lane Set is created with no entries. It is filled only with the entries its lane took while valid: those that closed later (closed orders, booked once per stage) and those still open at the end (open orders, marked). The closed window that used to be copied in is not in the Set. The next stage evaluates the Set from new on its own closes. Window PF is the lowest PositionCost ratio that cleared the stage floor. Open PF is the mark-to-market of the distinct open orders.</p>
+<p class="muted">A new lane Set is created with no entries. It is filled only with the entries its lane took while valid: those that closed later (closed orders, booked once per stage) and those still open at the end whose mark is already above 1 (open orders). The closed window that used to be copied in is not in the Set. The next stage evaluates the Set from new on its own closes. Window PF is the lowest PositionCost ratio that cleared the stage floor. Open PF is the mark-to-market of the distinct open orders.</p>
 <section><h2>Orders and profit factor</h2><div class="scroll"><table>
-<thead><tr><th>Stage</th><th>Closed orders</th><th>Closed PF</th><th>Closed net USD</th><th>Open orders</th><th>Open PF</th><th>Open net %</th><th>Window PF</th><th>Floor</th></tr></thead>
+<thead><tr><th>Stage</th><th>Closed orders</th><th>Closed PF</th><th>Closed net USD</th><th>Open orders</th><th>Open PF</th><th>Open net %</th><th>Dropped PF ≤ 1</th><th>Open min ratio</th><th>Window PF</th><th>Floor</th></tr></thead>
 <tbody>
 ${progress.stages.map((row) => {
-    return `<tr><th>${row.stage}</th><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.bookedNetUsd}</td><td>${row.openOrders ?? 0}</td><td>${pfLabel(row.openProfitFactor)}</td><td>${row.openNetPct ?? 0}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.appliedFloorMin ?? "–"}</td></tr>`
+    return `<tr><th>${row.stage}</th><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.bookedNetUsd}</td><td>${row.openOrders ?? 0}</td><td>${pfLabel(row.openProfitFactor)}</td><td>${row.openNetPct ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.openMinRatio ?? "–"}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.appliedFloorMin ?? "–"}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">Raw book ${raw.trades} closed orders, profit factor ${raw.profitFactor}, net ${raw.net}%. ${opens.length} positions were still open. A lane takes an open position only if it was valid at that entry. Open orders are counted once per stage, not once per lane.</p>
+<p class="muted">Raw book ${raw.trades} closed orders, profit factor ${raw.profitFactor}, net ${raw.net}%. ${opens.length} positions were still open. A lane takes an open position only if it was valid at that entry and the mark is above 1. Open orders are counted once per stage, not once per lane.</p>
 </section>
+<section><h2>Set diffs</h2><div class="scroll"><table>
+<thead><tr><th>Stage</th><th>Set</th><th>Before closed</th><th>Created</th><th>Dropped PF ≤ 1</th><th>Filled</th><th>Filled ratios</th></tr></thead>
+<tbody>
+${(progress.laneDiffs ?? []).map((row) => `<tr><th>${row.stage}</th><td><code>${row.setKey}</code></td><td>${row.beforeClosed}</td><td>${row.createdEntries}</td><td>${row.droppedLowPf}</td><td>${row.filled}</td><td>${row.filledRatios.join(", ") || "–"}</td></tr>`).join("")}
+</tbody></table></div></section>
 <section><h2>Sample lane sets and the window that validated them</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Entries</th><th>Net %</th><th>PF</th><th>Ratio</th><th>Newest-first window</th></tr></thead>
 <tbody>
@@ -463,6 +471,8 @@ ${families.map((family) => {
         openOrders: row.openOrders ?? 0,
         openPf: pfLabel(row.openProfitFactor),
         openNet: row.openNetPct ?? 0,
+        droppedLowPf: row.opensDroppedLowPf ?? 0,
+        openMinRatio: row.openMinRatio,
         windowPf: row.evalMinRatio,
         floor: row.appliedFloorMin,
       }

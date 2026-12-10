@@ -1,6 +1,21 @@
 ## 2026-12-10 — New stage Sets are evaluated from new, no bootstrap
 
-A lane that validates becomes a new Set at the next stage. It starts empty and holds only the entries its lane took while valid, the ones that closed later and the ones still open. The next stage judges it only on its own closes; too few is not evaluated and does not pass. The cleared window is no longer kept as `lastNBootstrap` on a lane row, and a lane Set never takes a bootstrap tape (Base Sets keep their bucket cold start). The paper score no longer falls back to the ancestor tape. `progressLastNLanes` is causal per lane: each entry is judged on the closes known at its entry. Same 25 symbols, 3 days, same cached bars (`SIM_END`, `SIM_BARS`): the old copied windows booked Base 400 orders at PF 1.505 and Main 294 at PF 1.578, but those were the very closes that validated the lane. Judged causally, the active-valid entries are Base 132 orders at PF 0.625 and Main 7 at PF 0.093; Real and Live get no lane. The raw book is a loss (PF 0.644), and the lanes do not turn it into a profit out of sample.
+A lane that validates becomes a new Set at the next stage. It starts empty and holds only the entries its lane took while valid, the ones that closed later and the ones still open. The next stage judges it only on its own closes; too few is not evaluated and does not pass. The cleared window is no longer kept as `lastNBootstrap` on a lane row, and a lane Set never takes a bootstrap tape (Base Sets keep their bucket cold start). The paper score no longer falls back to the ancestor tape. `progressLastNLanes` is causal per lane: each entry is judged on the closes known at its entry. Same 25 symbols, 3 days, same cached bars (`SIM_END`, `SIM_BARS`): the old copied windows booked Base 400 orders at PF 1.505 and Main 294 at PF 1.578, but those were the very closes that validated the lane. Judged causally, the active-valid entries are Base 132 orders at PF 0.625 and Main 7 at PF 0.093; Real and Live get no lane. The raw book is a loss (PF 0.644), and the lanes do not turn it into a profit out of sample. Open positions join a lane's new Set only if the lane was valid at their entry and the mark is already above 1; they are never read as closes.
+
+## 2026-12-10 — Before and after the empty Set
+
+The sim was writing every open mark into the new Set, including marks at or under 1, and a later stage read that whole coordinate book again. A new Set is created empty. Only an open position whose profit factor is already above 1 is filled in. 90 Base opens were dropped for that. The closed window is the before column, not the Set.
+
+25 symbols, 3 days. Raw book 3,753 orders, profit factor 0.646. Before means the closed window copied into the Set. After means the empty Set filled with opens above 1.
+
+| Stage | Before orders | Before PF | Before entries | Created empty | Still empty | Dropped ≤1 | After orders | After min ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Base | 395 | 1.537 | 1,305 | 70 | 57 | 90 | 114 | 1.019 |
+| Main | 310 | 1.452 | 5,378 | 30 | 0 | 0 | 70 | 1.153 |
+| Real | 288 | 1.428 | 18,875 | 86 | 0 | 0 | 70 | 1.153 |
+| Live | 287 | 1.397 | 101,521 | 338 | 0 | 0 | 70 | 1.153 |
+
+After profit factor is infinite because every filled open is marked positive. BTC-USDT signal long was created empty, dropped 14 opens under 1, and stayed empty instead of keeping its 19 closed rows. DOGE-USDT signal short was created empty and filled with 21 opens at 1.238.
 
 ## 2026-12-10 — Trade sim orders and profit factor
 

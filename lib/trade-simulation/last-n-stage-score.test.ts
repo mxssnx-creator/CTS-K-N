@@ -353,12 +353,19 @@ test("a new stage set is created empty and filled only with active-valid open po
     policiesByStage: { base: [short2], main: [short2], real: [], live: [] },
     stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10,
     trades,
-    openPositions: [open(0.5, 0.3), open(20, 0.4)],
+    openPositions: [open(0.5, 0.3), open(20, 0.4), open(22, -0.5)],
   })
   const base = filled.stages[0]
   assert.equal(base.setsCreatedEmpty, 1)
-  // Only the open position taken while valid. The one opened at 0.5 saw no closes.
+  // Only the open position taken while valid with a mark above 1. The one opened at 0.5 saw no
+  // closes; the one at 22 was taken while valid but its mark is under 1, so it is left out.
   assert.equal(base.entriesFilledOpen, 1)
+  assert.equal(base.opensDroppedLowPf, 1)
+  assert.ok((base.openMinRatio ?? 0) > 1)
+  const diff = filled.laneDiffs?.find((row) => row.stage === "base")
+  assert.equal(diff?.createdEntries, 0)
+  assert.equal(diff?.filled, 1)
+  assert.equal(diff?.droppedLowPf, 1)
   assert.equal(base.openOrders, 1)
   assert.equal(base.setsStillEmpty, 0)
   // Nothing is copied now; the old model would have copied its Short 2 window.
