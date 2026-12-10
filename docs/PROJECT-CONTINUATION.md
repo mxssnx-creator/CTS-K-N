@@ -1,3 +1,7 @@
+## 2026-12-10 — Trade sim orders and profit factor
+
+Same 25-symbol, 3-day run. Raw book: 3,759 closed orders, profit factor 0.647, net −624%. The old copied windows stay above 1 (Base 399 orders, PF 1.531; Main 313, PF 1.457; Real 288, PF 1.435; Live 287, PF 1.408). The new Sets are filled from open orders: Base 197 open, mark PF 0.935; the ones that still clear the next floor are 105 open orders, all marked positive. Window ratios stay above the floors (1.102, 1.147, 1.147, 1.147). The open mark at Base is not a profit.
+
 ## 2026-12-10 — Trade sim diff: new Sets start empty
 
 The 25-symbol, 3-day sim now runs both ways. The old lane Set copied its closed window in. The new one is created empty and is filled only with positions still open on that coordinate. 764 positions were open at the end. Base created 77 Sets empty: 41 stayed empty, 36 were filled, 447 open entries against 1,477 closed rows copied before. Main 52 filled Sets and 812 open entries against 5,966 copied closes. Real 284 against 20,692. Live 2,872 against 109,650. One open position is written into every lane of its coordinate, so the live fill count is not 41,048 distinct positions. The raw book is still a loss, profit factor 0.646.

@@ -532,6 +532,10 @@ export interface LastNStageProgress {
   entriesFilledOpen?: number
   /** Closed window rows the previous model copied into the new Set. */
   entriesCopiedBefore?: number
+  /** Distinct open orders written into the new Sets, and their mark-to-market profit factor. */
+  openOrders?: number
+  openProfitFactor?: ProfitFactorValue
+  openNetPct?: number
 }
 
 export interface LastNAdmittedTrade {
@@ -702,6 +706,7 @@ export function progressLastNLanes(input: {
     let setsStillEmpty = 0
     let entriesFilledOpen = 0
     let entriesCopiedBefore = 0
+    const seenOpen = new Map<number, number>()
     let evalSum = 0
     let evalCount = 0
     let evalMin = Number.POSITIVE_INFINITY
@@ -746,6 +751,7 @@ export function progressLastNLanes(input: {
             entriesCopiedBefore += window.length
             entriesFilledOpen += openEntries.length
             if (openEntries.length === 0) setsStillEmpty++
+            for (const trade of openEntries) if (!seenOpen.has(trade.id)) seenOpen.set(trade.id, trade.netPct)
           }
           if (entries.length === 0) continue
           laneSets++
@@ -813,6 +819,14 @@ export function progressLastNLanes(input: {
     for (const trade of unique.values()) admitted.push(trade)
     samples.sort((a, b) => sampleRank(b) - sampleRank(a))
     sampleLanes.push(...samples.slice(0, 8))
+    let openGp = 0
+    let openGl = 0
+    let openNet = 0
+    for (const net of seenOpen.values()) {
+      openNet += net
+      if (net > 0) openGp += net
+      else if (net < 0) openGl += -net
+    }
     stageRows.push({
       stage,
       policies: policies.length,
@@ -838,6 +852,9 @@ export function progressLastNLanes(input: {
         setsStillEmpty,
         entriesFilledOpen,
         entriesCopiedBefore,
+        openOrders: seenOpen.size,
+        openProfitFactor: profitFactor(openGp, openGl),
+        openNetPct: Math.round(openNet * 100) / 100,
       } : {}),
     })
     parents = nextParents

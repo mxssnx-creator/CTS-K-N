@@ -115,6 +115,12 @@ function bookStats(trades: { netPct: number }[]) {
   }
 }
 
+function pfLabel(value: { value: number | null; infinite: boolean } | undefined): string {
+  if (!value) return "–"
+  if (value.infinite) return "∞"
+  return value.value == null ? "–" : value.value.toFixed(3)
+}
+
 function color(value: number): string {
   if (!Number.isFinite(value) || value === 0) return "#2a3142"
   if (value >= 1.5) return "#1f8a4c"
@@ -341,6 +347,13 @@ async function main() {
         newLaneEntries: row.laneEntries,
         oldLanes: before?.laneSets ?? 0,
         newLanes: row.laneSets,
+        oldOrders: before?.uniqueBookedTrades ?? 0,
+        oldProfitFactor: before?.bookedProfitFactor ?? null,
+        oldNet: before?.bookedNetUsd ?? 0,
+        openOrders: row.openOrders ?? 0,
+        openProfitFactor: row.openProfitFactor ?? null,
+        openNetPct: row.openNetPct ?? 0,
+        windowPf: row.evalMinRatio,
       }
     }),
     openPositions: opens.length,
@@ -387,17 +400,17 @@ ${progress.stages.map((row) => {
     return `<tr><th>${row.stage}</th><td>${row.parents}</td><td>${row.policies}</td><td>${row.laneSets}</td><td>${row.laneEntries}</td><td>${row.uniqueBookedTrades}</td><td>${book.net}</td><td>${book.profitFactor}</td><td>${book.winRate}</td><td>${book.drawdown}</td><td>${row.qualifiedEvaluations}</td><td>${row.failedEvaluations}</td><td>${row.insufficientEvaluations}</td><td>${row.bootstrappedEvaluations}</td><td>${row.lanesClearingPositionCost}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">A new lane Set is created with no entries. It is then filled only with positions that are still open on that lane. The closed window that used to be copied in is the diff, not the Set.</p>
-<section><h2>Trade sim diff: empty new Sets, then open positions</h2><div class="scroll"><table>
-<thead><tr><th>Stage</th><th>Created empty</th><th>Still empty</th><th>Filled with open</th><th>Old copied closes</th><th>Old lane entries</th><th>New lane entries</th><th>Old lanes</th><th>New lanes</th></tr></thead>
+</section>
+<p class="muted">A new lane Set is created with no entries. It is then filled only with positions that are still open on that lane. The closed window that used to be copied in is the diff, not the Set. Window PF is the PositionCost ratio that cleared the stage floor. Open PF is the mark-to-market of the distinct open orders. Old PF is the closed orders the previous Set copied in.</p>
+<section><h2>Orders and profit factor</h2><div class="scroll"><table>
+<thead><tr><th>Stage</th><th>Old orders</th><th>Old PF</th><th>Old net %</th><th>Open orders</th><th>Open PF</th><th>Open net %</th><th>Window PF</th><th>Floor</th></tr></thead>
 <tbody>
 ${progress.stages.map((row) => {
     const before = copied.stages.find((item) => item.stage === row.stage)
-    return `<tr><th>${row.stage}</th><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.setsStillEmpty ?? 0}</td><td>${row.entriesFilledOpen ?? 0}</td><td>${row.entriesCopiedBefore ?? 0}</td><td>${before?.laneEntries ?? 0}</td><td>${row.laneEntries}</td><td>${before?.laneSets ?? 0}</td><td>${row.laneSets}</td></tr>`
+    return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.bookedNetUsd ?? 0}</td><td>${row.openOrders ?? 0}</td><td>${pfLabel(row.openProfitFactor)}</td><td>${row.openNetPct ?? 0}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.appliedFloorMin ?? "–"}</td></tr>`
   }).join("")}
 </tbody></table></div>
-<p class="muted">${opens.length} positions were still open at the end of the window. A Set with no open position stays empty and does not continue.</p>
-</section>
+<p class="muted">Raw book ${raw.trades} closed orders, profit factor ${raw.profitFactor}, net ${raw.net}%. ${opens.length} positions were still open. A Set with no open position stays empty and does not continue. Open orders are counted once per stage, not once per lane.</p>
 </section>
 <section><h2>Sample lane sets and the window that validated them</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Entries</th><th>Net %</th><th>PF</th><th>Ratio</th><th>Newest-first window</th></tr></thead>
@@ -446,6 +459,14 @@ ${families.map((family) => {
         newEntries: row.laneEntries,
         oldLanes: before?.laneSets ?? 0,
         newLanes: row.laneSets,
+        oldOrders: before?.uniqueBookedTrades ?? 0,
+        oldPf: pfLabel(before?.bookedProfitFactor),
+        oldNet: before?.bookedNetUsd ?? 0,
+        openOrders: row.openOrders ?? 0,
+        openPf: pfLabel(row.openProfitFactor),
+        openNet: row.openNetPct ?? 0,
+        windowPf: row.evalMinRatio,
+        floor: row.appliedFloorMin,
       }
     }),
   }, null, 2))
