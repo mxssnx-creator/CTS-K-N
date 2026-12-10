@@ -39,25 +39,6 @@ interface RawTrade {
   netPct: number
   booked: true
 }
-interface OpenPosition {
-  symbol: string
-  type: string
-  direction: string
-  rule: string
-  entryTime: number
-  exitTime: number
-  netPct: number
-  booked: false
-}
-
-function unrealizedPct(closes: number[], bar: number, direction: "long" | "short"): number | null {
-  if (bar >= closes.length - 1) return null
-  const entry = closes[bar]
-  const last = closes[closes.length - 1]
-  if (!(entry > 0) || !(last > 0)) return null
-  const sign = direction === "long" ? 1 : -1
-  return ((last - entry) / entry * 100 * sign) - COST
-}
 
 function num(value: unknown): number {
   const n = Number(value)
@@ -113,12 +94,6 @@ function bookStats(trades: { netPct: number }[]) {
     drawdown: +drawdown.toFixed(2),
     winRate: trades.length ? +(wins / trades.length * 100).toFixed(1) : 0,
   }
-}
-
-function pfLabel(value: { value: number | null; infinite: boolean } | undefined): string {
-  if (!value) return "–"
-  if (value.infinite) return "∞"
-  return value.value == null ? "–" : value.value.toFixed(3)
 }
 
 function color(value: number): string {
@@ -190,7 +165,6 @@ async function main() {
   const blocks = ensureProcessingStageLastN({}, 4, "full")
   const policiesByStage = Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLastNChoices(blocks, stage)])) as Record<LastNStage, ReturnType<typeof stageLastNChoices>>
   const trades: RawTrade[] = []
-  const opens: OpenPosition[] = []
   const missed: string[] = []
   const loaded: { symbol: string; bars: number }[] = []
 
@@ -213,30 +187,17 @@ async function main() {
       const busy = new Map<string, number>()
       for (let bar = 40; bar < page.bars.length - 8; bar++) {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
-        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; pnl: number; open?: boolean }[] = []
+        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; pnl: number }[] = []
         for (const signal of evaluateIndicationFamilies(closes.slice(0, bar + 1), settings)) {
-          const hold = signalHoldBars(signal)
-          const pnl = holdReturnPct(closes, bar, signal.direction, hold, COST)
-          if (pnl === null || !Number.isFinite(pnl)) {
-            if (bar + hold >= closes.length) {
-              const mark = unrealizedPct(closes, bar, signal.direction)
-              if (mark !== null) entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, pnl: mark, open: true })
-            }
-            continue
-          }
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, pnl })
+          const pnl = holdReturnPct(closes, bar, signal.direction, signalHoldBars(signal), COST)
+          if (pnl === null || !Number.isFinite(pnl)) continue
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold: signalHoldBars(signal), pnl })
         }
         for (const profile of RANGE_INDICATION_PROFILES) {
           const signal = rangeContinuationSignal(closes.slice(0, bar + 1), profile)
           if (!signal) continue
           const pnl = rangeTradePnl(closes, bar, signal.direction, profile, signal.size)
-          if (pnl === null || !Number.isFinite(pnl)) {
-            if (bar + profile.holdBars >= closes.length) {
-              const mark = unrealizedPct(closes, bar, signal.direction)
-              if (mark !== null) entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, pnl: mark, open: true })
-            }
-            continue
-          }
+          if (!Number.isFinite(pnl)) continue
           entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, pnl })
         }
         for (const config of signalConfigs) {
@@ -244,13 +205,8 @@ async function main() {
           if (!direction) continue
           const hold = Math.min(config.holdBars, 48)
           const entry = page.bars[bar].c
-          if (!(entry > 0)) continue
-          if (bar + hold >= page.bars.length) {
-            const mark = unrealizedPct(closes, bar, direction)
-            if (mark !== null) entries.push({ family: "signal", name: config.id, direction, hold, pnl: mark, open: true })
-            continue
-          }
-          const last = bar + hold
+          const last = Math.min(page.bars.length - 1, bar + hold)
+          if (!(entry > 0) || last <= bar) continue
           const sign = direction === "long" ? 1 : -1
           const pnl = ((page.bars[last].c - entry) / entry * 100 * sign) - COST
           entries.push({ family: "signal", name: config.id, direction, hold, pnl })
@@ -259,19 +215,6 @@ async function main() {
           const key = `${entry.family}|${entry.name}|${entry.direction}`
           if (busy.has(key)) continue
           busy.set(key, bar + entry.hold)
-          if (entry.open) {
-            opens.push({
-              symbol: page.symbol,
-              type: entry.family,
-              direction: entry.direction,
-              rule: entry.name,
-              entryTime: page.bars[bar].t,
-              exitTime: page.bars[page.bars.length - 1].t,
-              netPct: entry.pnl,
-              booked: false,
-            })
-            continue
-          }
           trades.push({
             symbol: page.symbol,
             type: entry.family,
@@ -296,17 +239,8 @@ async function main() {
     return true
   })
 
-  const copied = progressLastNLanes({
-    trades: book,
-    policiesByStage,
-    stages: LAST_N_STAGES,
-    stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
-    positionCostPct: COST,
-    stakeUsd: STAKE,
-  })
   const progress = progressLastNLanes({
     trades: book,
-    openPositions: opens,
     policiesByStage,
     stages: LAST_N_STAGES,
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
@@ -335,33 +269,7 @@ async function main() {
     coordinates: progress.coordinates,
     stages: progress.stages,
     stageBook,
-    entryDiff: progress.stages.map((row) => {
-      const before = copied.stages.find((item) => item.stage === row.stage)
-      return {
-        stage: row.stage,
-        setsCreatedEmpty: row.setsCreatedEmpty ?? 0,
-        stillEmpty: row.setsStillEmpty ?? 0,
-        filledOpen: row.entriesFilledOpen ?? 0,
-        oldCopiedCloses: row.entriesCopiedBefore ?? 0,
-        oldLaneEntries: before?.laneEntries ?? 0,
-        newLaneEntries: row.laneEntries,
-        oldLanes: before?.laneSets ?? 0,
-        newLanes: row.laneSets,
-        oldOrders: before?.uniqueBookedTrades ?? 0,
-        oldProfitFactor: before?.bookedProfitFactor ?? null,
-        oldNet: before?.bookedNetUsd ?? 0,
-        afterOrders: row.uniqueBookedTrades,
-        afterProfitFactor: row.bookedProfitFactor,
-        afterMinRatio: row.evalMinRatio,
-        openNetPct: row.openNetPct ?? 0,
-        droppedLowPf: row.opensDroppedLowPf ?? 0,
-        openMinRatio: row.openMinRatio ?? null,
-        windowPf: row.evalMinRatio,
-      }
-    }),
-    openPositions: opens.length,
     sampleLanes: progress.sampleLanes.map((lane) => ({ ...lane, window: lane.window.map((net) => +net.toFixed(3)) })),
-    laneDiffs: progress.laneDiffs ?? [],
   }
   const outDir = "/workspace/artifacts"
   mkdirSync(outDir, { recursive: true })
@@ -404,23 +312,8 @@ ${progress.stages.map((row) => {
     return `<tr><th>${row.stage}</th><td>${row.parents}</td><td>${row.policies}</td><td>${row.laneSets}</td><td>${row.laneEntries}</td><td>${row.uniqueBookedTrades}</td><td>${book.net}</td><td>${book.profitFactor}</td><td>${book.winRate}</td><td>${book.drawdown}</td><td>${row.qualifiedEvaluations}</td><td>${row.failedEvaluations}</td><td>${row.insufficientEvaluations}</td><td>${row.bootstrappedEvaluations}</td><td>${row.lanesClearingPositionCost}</td></tr>`
   }).join("")}
 </tbody></table></div>
+<p class="muted">Unique trades are the closes inside a window that cleared. Each new lane is that window only, copied fresh. The next stage starts from that Set. A window that is not above 1 does not continue. The profit factor of a continued Set stays above 1.</p>
 </section>
-<p class="muted">Before, a new lane Set copied its closed window. After, the Set is created empty and filled only with open positions whose profit factor is already above 1. A mark at or under 1 is dropped. The next stage reads that filled Set, not the closed window.</p>
-<section><h2>Before and after: empty Sets filled with valid opens</h2><div class="scroll"><table>
-<thead><tr><th>Stage</th><th>Before orders</th><th>Before PF</th><th>Before entries</th><th>Created</th><th>Dropped PF ≤ 1</th><th>After orders</th><th>After PF</th><th>After min ratio</th><th>After entries</th></tr></thead>
-<tbody>
-${progress.stages.map((row) => {
-    const before = copied.stages.find((item) => item.stage === row.stage)
-    return `<tr><th>${row.stage}</th><td>${before?.uniqueBookedTrades ?? 0}</td><td>${pfLabel(before?.bookedProfitFactor)}</td><td>${before?.laneEntries ?? 0}</td><td>${row.setsCreatedEmpty ?? 0}</td><td>${row.opensDroppedLowPf ?? 0}</td><td>${row.uniqueBookedTrades}</td><td>${pfLabel(row.bookedProfitFactor)}</td><td>${row.evalMinRatio ?? "–"}</td><td>${row.entriesFilledOpen ?? 0}</td></tr>`
-  }).join("")}
-</tbody></table></div>
-<p class="muted">Before PF is the old Set, which copied the closed window. After PF is the same window counted once, under the next higher floor, so it stays above 1 and rises with the stage. After orders are those window orders. The Set itself is still created empty and filled only with opens already above 1. Raw book ${raw.trades} orders, profit factor ${raw.profitFactor}, net ${raw.net}%.</p>
-</section>
-<section><h2>Set diffs</h2><div class="scroll"><table>
-<thead><tr><th>Stage</th><th>Set</th><th>Before closed</th><th>Created</th><th>Dropped PF ≤ 1</th><th>Filled</th><th>Filled ratios</th></tr></thead>
-<tbody>
-${(progress.laneDiffs ?? []).map((row) => `<tr><th>${row.stage}</th><td><code>${row.setKey}</code></td><td>${row.beforeClosed}</td><td>${row.createdEntries}</td><td>${row.droppedLowPf}</td><td>${row.filled}</td><td>${row.filledRatios.join(", ") || "–"}</td></tr>`).join("")}
-</tbody></table></div></section>
 <section><h2>Sample lane sets and the window that validated them</h2><div class="scroll"><table>
 <thead><tr><th>Stage</th><th>Set</th><th>Entries</th><th>Net %</th><th>PF</th><th>Ratio</th><th>Newest-first window</th></tr></thead>
 <tbody>
@@ -455,32 +348,7 @@ ${families.map((family) => {
       failed: row.failedEvaluations,
       insufficient: row.insufficientEvaluations,
     })),
-    openPositions: opens.length,
-    entryDiff: progress.stages.map((row) => {
-      const before = copied.stages.find((item) => item.stage === row.stage)
-      return {
-        stage: row.stage,
-        createdEmpty: row.setsCreatedEmpty ?? 0,
-        stillEmpty: row.setsStillEmpty ?? 0,
-        filledOpen: row.entriesFilledOpen ?? 0,
-        oldCopied: row.entriesCopiedBefore ?? 0,
-        oldEntries: before?.laneEntries ?? 0,
-        newEntries: row.laneEntries,
-        oldLanes: before?.laneSets ?? 0,
-        newLanes: row.laneSets,
-        oldOrders: before?.uniqueBookedTrades ?? 0,
-        oldPf: pfLabel(before?.bookedProfitFactor),
-        oldNet: before?.bookedNetUsd ?? 0,
-        afterOrders: row.uniqueBookedTrades,
-        afterPf: pfLabel(row.bookedProfitFactor),
-        afterMin: row.evalMinRatio,
-        openNet: row.openNetPct ?? 0,
-        droppedLowPf: row.opensDroppedLowPf ?? 0,
-        openMinRatio: row.openMinRatio,
-        windowPf: row.evalMinRatio,
-        floor: row.appliedFloorMin,
-      }
-    }),
+    floors: MAIN_TRADE_STAGE_PF_DEFAULTS,
   }, null, 2))
 }
 

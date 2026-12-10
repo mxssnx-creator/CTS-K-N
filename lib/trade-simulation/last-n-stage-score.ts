@@ -166,7 +166,7 @@ function scanPolicies(
   policies: readonly BlockPolicy[],
   stagePf: number,
   positionCostPct: number,
-  ratios?: number[],
+  ratios?: { [index: number]: number },
 ): PolicyState[] {
   const states = new Array<PolicyState>(policies.length)
   const prefix = blockPrefix(newestFirst, newestFirst.length)
@@ -526,19 +526,6 @@ export interface LastNStageProgress {
   /** Floors actually applied. A set with its own take-profit is not judged on another set's ladder. */
   appliedFloorMin: number | null
   appliedFloorMax: number | null
-  /** New lane Sets are created with no entries. This is how many were then filled from open positions. */
-  setsCreatedEmpty?: number
-  setsStillEmpty?: number
-  entriesFilledOpen?: number
-  /** Closed window rows the previous model copied into the new Set. */
-  entriesCopiedBefore?: number
-  /** Distinct open orders written into the new Sets, and their mark-to-market profit factor. */
-  openOrders?: number
-  openProfitFactor?: ProfitFactorValue
-  openNetPct?: number
-  /** Opens left out because their profit factor was not above 1. */
-  opensDroppedLowPf?: number
-  openMinRatio?: number | null
 }
 
 export interface LastNAdmittedTrade {
@@ -553,17 +540,6 @@ export interface LastNAdmittedTrade {
   lanes: number
 }
 
-export interface LastNLaneEntryDiff {
-  stage: LastNStage
-  setKey: string
-  /** Closed rows the old Set copied in. The new Set does not have these. */
-  beforeClosed: number
-  createdEntries: 0
-  filled: number
-  droppedLowPf: number
-  filledRatios: number[]
-}
-
 export interface LastNLiveProgress {
   model: string
   coordinateKey: string
@@ -571,7 +547,6 @@ export interface LastNLiveProgress {
   stages: LastNStageProgress[]
   admitted: LastNAdmittedTrade[]
   sampleLanes: LastNLaneSample[]
-  laneDiffs?: LastNLaneEntryDiff[]
 }
 
 interface ProgressClose {
@@ -584,8 +559,6 @@ interface ProgressClose {
   exitTime: number
   netPct: number
   booked: boolean
-  /** PositionCost ratio of an open mark. Above 1 is a valid open. Closed history has none. */
-  profitFactor?: number
 }
 
 interface ProgressParent {
@@ -599,8 +572,6 @@ interface ProgressParent {
   closes: ProgressClose[]
   /** Same closes. Kept so a caller that still reads the ancestor sees this Set, not an older tape. */
   ancestor: ProgressClose[]
-  /** Open positions carried by this Set. Not the scoring tape. */
-  opens: ProgressClose[]
   /** PositionCost ratio of the window that created this Set. Absent on the raw coordinate. */
   validatedRatio?: number
 }
@@ -637,11 +608,6 @@ export function progressLastNLanes(input: {
   stagePf: Readonly<Record<LastNStage, number>>
   positionCostPct: number
   stakeUsd: number
-  /**
-   * When set, a new lane Set is created empty and then filled with these open
-   * positions. The closed window is not copied in. Absent keeps the window copy.
-   */
-  openPositions?: readonly LastNScoreTrade[]
 }): LastNLiveProgress {
   const stages = input.stages ?? LAST_N_STAGES
   const groups = new Map<string, { closes: ProgressClose[]; takeProfit: number }>()
@@ -670,28 +636,6 @@ export function progressLastNLanes(input: {
   for (const group of groups.values()) {
     group.closes.sort((a, b) => a.exitTime - b.exitTime || a.entryTime - b.entryTime)
   }
-  const fillFromOpen = input.openPositions != null
-  const openByCoordinate = new Map<string, ProgressClose[]>()
-  if (fillFromOpen) {
-    for (const trade of input.openPositions ?? []) {
-      const key = groupKey(trade)
-      const close: ProgressClose = {
-        id: nextId++,
-        symbol: trade.symbol,
-        type: trade.type,
-        direction: trade.direction,
-        rule: trade.rule,
-        entryTime: trade.entryTime,
-        exitTime: trade.exitTime,
-        netPct: trade.netPct,
-        booked: false,
-        profitFactor: movePctToMainTradePfRatio(trade.netPct, input.positionCostPct),
-      }
-      const list = openByCoordinate.get(key)
-      if (list) list.push(close)
-      else openByCoordinate.set(key, [close])
-    }
-  }
 
   let parents: ProgressParent[] = []
   for (const [coordinate, group] of groups) {
@@ -702,14 +646,12 @@ export function progressLastNLanes(input: {
       floors: stageFloorsForTakeProfit(group.takeProfit > 0 ? group.takeProfit : undefined, input.stagePf),
       closes: group.closes,
       ancestor: group.closes,
-      opens: fillFromOpen ? (openByCoordinate.get(coordinate) ?? []) : [],
     })
   }
 
   const stageRows: LastNStageProgress[] = []
   const admitted: LastNAdmittedTrade[] = []
   const sampleLanes: LastNLaneSample[] = []
-  const laneDiffs: LastNLaneEntryDiff[] = []
 
   for (const stage of stages) {
     const policies = input.policiesByStage[stage] ?? []
@@ -724,13 +666,6 @@ export function progressLastNLanes(input: {
     let insufficientEvaluations = 0
     let bootstrappedEvaluations = 0
     let lanesClearingPositionCost = 0
-    let setsCreatedEmpty = 0
-    let setsStillEmpty = 0
-    let entriesFilledOpen = 0
-    let entriesCopiedBefore = 0
-    const seenOpen = new Map<number, number>()
-    const droppedLowPf = new Set<number>()
-    let openMinRatio = Number.POSITIVE_INFINITY
     let evalSum = 0
     let evalCount = 0
     let evalMin = Number.POSITIVE_INFINITY
@@ -765,57 +700,8 @@ export function progressLastNLanes(input: {
           evalCount++
           if (ratio < evalMin) evalMin = ratio
           const window = parent.closes.slice(parent.closes.length - required[index]).map((close) => ({ ...close }))
-          // The Set is created empty and filled only with opens already above 1.
-          // The window that cleared stays the scoring tape, so the next stage's
-          // profit factor is that window under the next higher floor, not the open marks.
-          const openSource = fillFromOpen ? parent.opens : null
-          const openEntries: ProgressClose[] = []
-          let droppedHere = 0
-          if (openSource) {
-            const seenHere = new Set<number>()
-            for (const close of openSource) {
-              if (close.booked || seenHere.has(close.id)) continue
-              seenHere.add(close.id)
-              if (!(Number(close.profitFactor) > 1)) {
-                droppedLowPf.add(close.id)
-                droppedHere++
-                continue
-              }
-              openEntries.push({ ...close })
-            }
-          }
-          const entries = openSource ? openEntries : window
-          if (openSource) {
-            setsCreatedEmpty++
-            entriesCopiedBefore += window.length
-            entriesFilledOpen += openEntries.length
-            if (openEntries.length === 0) setsStillEmpty++
-            for (const trade of openEntries) {
-              if (!seenOpen.has(trade.id)) seenOpen.set(trade.id, trade.netPct)
-              const openRatio = Number(trade.profitFactor)
-              if (openRatio < openMinRatio) openMinRatio = openRatio
-            }
-            const diff = {
-              stage,
-              setKey: parent.setKey + stageLastNLaneKey("", stage, policies[index]),
-              beforeClosed: window.length,
-              createdEntries: 0 as const,
-              filled: openEntries.length,
-              droppedLowPf: droppedHere,
-              filledRatios: openEntries.slice(0, 6).map((trade) => Math.round(Number(trade.profitFactor) * 1000) / 1000),
-            }
-            const filledShown = laneDiffs.filter((row) => row.filled > 0).length
-            const emptyShown = laneDiffs.length - filledShown
-            if (openEntries.length > 0 && filledShown < 8) {
-              const replace = laneDiffs.length >= 12 ? laneDiffs.findIndex((row) => row.filled === 0 && emptyShown > 4) : -1
-              if (replace >= 0) laneDiffs[replace] = diff
-              else if (laneDiffs.length < 12) laneDiffs.push(diff)
-            } else if (openEntries.length === 0 && emptyShown < 4 && laneDiffs.length < 12) {
-              laneDiffs.push(diff)
-            }
-          }
           laneSets++
-          laneEntries += entries.length
+          laneEntries += window.length
           lanesClearingPositionCost++
           const setKey = parent.setKey + stageLastNLaneKey("", stage, policies[index])
           let bookedNet = 0
@@ -847,7 +733,7 @@ export function progressLastNLanes(input: {
             setKey,
             stage,
             coordinate: parent.coordinate,
-            entries: entries.length,
+            entries: window.length,
             bookedEntries,
             bookedNetPct: Math.round(bookedNet * 10000) / 10000,
             bookedProfitFactor: profitFactor(wins, losses),
@@ -868,7 +754,6 @@ export function progressLastNLanes(input: {
             floors: parent.floors,
             closes: window,
             ancestor: window,
-            opens: openEntries,
             validatedRatio: ratio,
           })
         } else if (state === "failed") failedEvaluations++
@@ -880,20 +765,6 @@ export function progressLastNLanes(input: {
     for (const trade of unique.values()) admitted.push(trade)
     samples.sort((a, b) => sampleRank(b) - sampleRank(a))
     sampleLanes.push(...samples.slice(0, 8))
-    let openGp = 0
-    let openGl = 0
-    let openNet = 0
-    for (const net of seenOpen.values()) {
-      openNet += net
-      if (net > 0) openGp += net
-      else if (net < 0) openGl += -net
-    }
-    let uniqueGp = 0
-    let uniqueGl = 0
-    for (const trade of unique.values()) {
-      if (trade.netPct > 0) uniqueGp += trade.netPct
-      else if (trade.netPct < 0) uniqueGl += -trade.netPct
-    }
     stageRows.push({
       stage,
       policies: policies.length,
@@ -901,8 +772,8 @@ export function progressLastNLanes(input: {
       laneSets,
       laneEntries,
       uniqueBookedTrades: unique.size,
-      bookedNetUsd: Math.round((uniqueGp - uniqueGl) * 100) / 100,
-      bookedProfitFactor: profitFactor(uniqueGp, uniqueGl),
+      bookedNetUsd: Math.round((acc.gp - acc.gl) * 10000) / 10000,
+      bookedProfitFactor: profitFactor(acc.gp, acc.gl),
       bookedWinRatePct: winRatePct(acc.wins, acc.losses),
       qualifiedEvaluations,
       failedEvaluations,
@@ -914,17 +785,6 @@ export function progressLastNLanes(input: {
       evalMeanRatio: evalCount > 0 ? Math.round((evalSum / evalCount) * 10000) / 10000 : null,
       appliedFloorMin: floorSeen ? round4(floorMin) : null,
       appliedFloorMax: floorSeen ? round4(floorMax) : null,
-      ...(fillFromOpen ? {
-        setsCreatedEmpty,
-        setsStillEmpty,
-        entriesFilledOpen,
-        entriesCopiedBefore,
-        openOrders: seenOpen.size,
-        openProfitFactor: profitFactor(openGp, openGl),
-        openNetPct: Math.round(openNet * 100) / 100,
-        opensDroppedLowPf: droppedLowPf.size,
-        openMinRatio: seenOpen.size > 0 ? Math.round(openMinRatio * 10000) / 10000 : null,
-      } : {}),
     })
     parents = nextParents
   }
@@ -936,7 +796,6 @@ export function progressLastNLanes(input: {
     stages: stageRows,
     admitted,
     sampleLanes,
-    ...(fillFromOpen ? { laneDiffs } : {}),
   }
 }
 

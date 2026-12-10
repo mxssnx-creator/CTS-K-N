@@ -1244,6 +1244,7 @@ components/statistics/direct-trade-statistics.tsx
 components/statistics/family-performance-panel.tsx
 components/statistics/indication-analytics-dashboard.tsx
 components/statistics/preset-trade-stats.tsx
+components/statistics/stage-floor-stats.tsx
 components/statistics/statistics-section-nav.tsx
 components/statistics/strategy-performance-table.tsx
 components/stats/simulated-book-panel.tsx
@@ -1730,7 +1731,11 @@ lib/indication-calculator.ts
 lib/indication-config-manager.ts
 lib/indication-configuration-counts.ts
 lib/indication-evaluator.ts
+lib/indication-families.test.ts
+lib/indication-families.ts
 lib/indication-lane-identity.ts
+lib/indication-optimal-pause.test.ts
+lib/indication-optimal-pause.ts
 lib/indication-range-calculator.ts
 lib/indication-sets-processor.ts
 lib/indication-state-manager.ts
@@ -1818,6 +1823,7 @@ lib/position-calculator.ts
 lib/position-cost.ts
 lib/position-data-retrieval.ts
 lib/position-flow-coordinator.ts
+lib/position-hold-auto.test.ts
 lib/position-hold-time.ts
 lib/position-manager.ts
 lib/position-monitor.ts
@@ -1857,6 +1863,8 @@ lib/pseudo-positions-coordinator.ts
 lib/quickstart-bootstrap-state.ts
 lib/quickstart-change-detection.ts
 lib/quickstart-timeouts.ts
+lib/range-indication-grids.test.ts
+lib/range-indication-grids.ts
 lib/rate-limiter.ts
 lib/real-closed-window.ts
 lib/real-trade-gates.ts
@@ -1908,6 +1916,8 @@ lib/signal-historic-eval.ts
 lib/signal-indication.ts
 lib/signal-orthogonal-sources.ts
 lib/signal-position-policy.ts
+lib/signal-range-sets.test.ts
+lib/signal-range-sets.ts
 lib/signal-source-optimizer.ts
 lib/signal-source-registry.ts
 lib/signal-source-validation-store.ts
@@ -2024,6 +2034,8 @@ lib/trading-round-trip-cost.ts
 lib/trading.ts
 lib/trailing-activation.ts
 lib/trailing-settings.ts
+lib/trend-break-situation.test.ts
+lib/trend-break-situation.ts
 lib/trend-indication.ts
 lib/ttl-single-flight.ts
 lib/types-auto-optimal.ts
@@ -2222,6 +2234,7 @@ scripts/service-control.sh
 scripts/setup-github-cli.sh
 scripts/short-range-capture.ts
 scripts/short-range-research.ts
+scripts/sim-25x3d-lastn.mts
 scripts/simulate-last-6h.ts
 scripts/simulate-signal-source-ranking.ts
 scripts/simulate-trade-window.ts
