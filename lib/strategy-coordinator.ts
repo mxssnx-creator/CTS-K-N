@@ -1,4 +1,5 @@
 import { holdLimitsSignature } from "@/lib/position-hold-time"
+import { stageSetValidated } from "@/lib/stage-set-validated"
 import {
   AXIS_MIN_PROFIT_FACTOR_DEFAULT,
   AXIS_PERFORMING_ONLY_DEFAULT,
@@ -6135,6 +6136,7 @@ export class StrategyCoordinator {
     let mainSets: StrategySet[] = []
     const emittedMainSetKeys = new Set<string>()
     let collapsedMainOutputSets = 0
+    let mainRejectedNotAboveOne = 0
     const appendMainSet = (set: StrategySet): boolean => {
       const key = String(set?.setKey ?? "").trim()
       // A missing key remains visible to the caller rather than being silently
@@ -6145,6 +6147,11 @@ export class StrategyCoordinator {
       }
       if (emittedMainSetKeys.has(key)) {
         collapsedMainOutputSets++
+        return false
+      }
+      // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Main.
+      if (!stageSetValidated(set)) {
+        mainRejectedNotAboveOne++
         return false
       }
       emittedMainSetKeys.add(key)
@@ -6883,7 +6890,7 @@ export class StrategyCoordinator {
         client.hset(mainDetailKey, {
           created_sets:      String(mainSets.length),
           avg_profit_factor: String(mainAvgPF.toFixed(4)),
-          avg_profit_factor_source: "realtime_coordination",
+          avg_profit_factor_source: "validated_main",
           avg_profit_factor_count: String(mainSets.length),
           avg_profit_factor_calc_at: new Date().toISOString(),
           avg_drawdown_time: String(Math.round(mainAvgDDT)),
@@ -6892,6 +6899,7 @@ export class StrategyCoordinator {
           entries_count:     String(mainEntriesTotal),
           input_clone_sets_collapsed: String(collapsedBaseInputSets),
           output_clone_sets_collapsed: String(collapsedMainOutputSets),
+          rejected_not_above_one: String(mainRejectedNotAboveOne),
           axis_sets:         String(axisSetsAdded),
           evaluated:         String(mainLogicalEvaluated),
           passed_sets:       String(mainPassedParentCount),
@@ -9321,8 +9329,9 @@ export class StrategyCoordinator {
     // Candidates this stage evaluated, before de-duplication by Set key and
     // before any materialisation ceiling.
     const realCandidateCount = realPostHedge.length
+    // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Real.
     const qualifiedRealSets = Array.from(new Map(
-      realPostHedge.map((set) => [set.setKey, set]),
+      realPostHedge.filter(stageSetValidated).map((set) => [set.setKey, set]),
     ).values()).sort(compareStrategySetsBestFirst)
     const configuredRealMaterializationCeiling = Number.parseInt(
       process.env.STRATEGY_REAL_SETS_CEILING || "0",
@@ -9602,7 +9611,7 @@ export class StrategyCoordinator {
           // for backwards compat; /stats prefers per-symbol sums below.
           created_sets:       String(realSets.length),
           avg_profit_factor:  String(realAvgPF.toFixed(4)),
-          avg_profit_factor_source: "realtime_coordination",
+          avg_profit_factor_source: "validated_real",
           avg_profit_factor_count: String(realSets.length),
           avg_profit_factor_calc_at: new Date().toISOString(),
           avg_drawdown_time:  String(Math.round(realAvgDDT)),
@@ -10533,9 +10542,9 @@ export class StrategyCoordinator {
           return { symbol, direction: set.direction, setKey: set.setKey, executionIntents: [intent] }
         }))
       : new Set<string>()
-    const allQualifying = lossGateDeactivated.size > 0
-      ? qualifyingBeforeLossGate.filter((set) => !lossGateDeactivated.has(set.setKey))
-      : qualifyingBeforeLossGate
+    // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Live.
+    const allQualifying = qualifyingBeforeLossGate.filter((set) =>
+      stageSetValidated(set) && !(lossGateDeactivated.size > 0 && lossGateDeactivated.has(set.setKey)))
     const liveEvaluated = rowLive.evaluated + rowLiveBlockEvaluated + dcaAdditionalSets.length
     const declinedLiveRows = rowLive.evaluated - entryRows.length
     if (coordIndex) {
@@ -10704,6 +10713,7 @@ export class StrategyCoordinator {
           // for backwards compat; /stats prefers per-symbol sums below.
           created_sets:      String(qualifying.length),
           avg_profit_factor: String(liveAvgPF.toFixed(4)),
+          avg_profit_factor_source: "validated_live",
           avg_drawdown_time: String(Math.round(liveAvgDDT)),
           evaluated:         String(rowLive.evaluated),
           passed_sets:       String(entryRows.length),

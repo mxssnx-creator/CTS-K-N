@@ -81,15 +81,17 @@ describe("named Last-N lane configurations", () => {
     expect(lasts).toEqual(new Set(["0", "1n", "2n", "3n", "4n"]))
   })
 
-  test("short0 adds exactly the no-Short options to every stage", () => {
+  test("short0 adds the no-Short options (Short 10 where there is no Long) to every stage", () => {
     for (const stage of LAST_N_STAGES) {
       const key = (policy: BlockPolicy) => blockPolicyKey(policy)
       const base = new Set(stageLastNChoices(laneConfigPolicies("ongoing"), stage).map(key))
       const withNone = stageLastNChoices(laneConfigPolicies("short0"), stage)
       const added = withNone.filter(policy => !base.has(key(policy)))
       expect(added.length).toBeGreaterThan(0)
-      expect(added.every(policy => policy.short === 0)).toBe(true)
-      expect(withNone.filter(policy => policy.short !== 0).every(policy => base.has(key(policy)))).toBe(true)
+      // No Short is kept only with a Long range; with neither, the lane gets the default Short 10.
+      expect(added.every(policy => policy.short === 0 ? policy.long > 0 : policy.long === 0 && policy.short === 10)).toBe(true)
+      expect(withNone.every(policy => policy.long + policy.short > 0)).toBe(true)
+      expect(withNone.filter(policy => policy.short !== 0 && !(policy.long === 0 && policy.short === 10)).every(policy => base.has(key(policy)))).toBe(true)
     }
   })
 

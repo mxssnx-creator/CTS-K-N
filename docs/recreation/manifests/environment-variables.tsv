@@ -211,7 +211,6 @@ DEV_PREHISTORIC_CONFIG_CONCURRENCY	test-or-operator-tool	no	no	1	scripts/run-dev
 DEV_PREHISTORIC_CONFIG_TYPE_CONCURRENCY	test-or-operator-tool	no	no	1	scripts/run-dev-preview-check.mjs
 DEV_PREHISTORIC_RANGE_HOURS	test-or-operator-tool	no	no	1	scripts/run-dev-preview-check.mjs
 DEV_PREHISTORIC_SYMBOL_CONCURRENCY	test-or-operator-tool	no	no	1	scripts/run-dev-preview-check.mjs
-DEV_PREVIEW_CPU_PROF_DIR	test-or-operator-tool	no	no	1	scripts/run-dev-preview-check.mjs
 DEV_PREVIEW_FULL_SOAK	test-or-operator-tool	no	no	1	scripts/run-dev-preview-check.mjs
 DEV_PREVIEW_STREAM_SERVER_LOGS	test-or-operator-tool	no	no	1	scripts/run-dev-preview-check.mjs
 DEV_RSS_HARD_LIMIT_MB	test-or-operator-tool	no	no	2	__tests__/unit/requested-regressions.test.ts,scripts/run-dev-preview-check.mjs

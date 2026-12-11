@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { blockPrefix, evaluateBlocks, type BlockPolicy } from "../shared/cts-lastn/blocks.ts"
-import { stageBlockPolicies, DEFAULT_STAGE_SHORT } from "./disjoint-last-n.ts"
+import { stageBlockPolicies, stageLastNChoices, DEFAULT_STAGE_SHORT } from "./disjoint-last-n.ts"
 
 const policy = (p: Partial<BlockPolicy>): BlockPolicy => ({ long: 0, short: 4, minimal: 2, shortPolarity: "positive", minimalPolarity: "positive", ...p })
 
@@ -26,13 +26,13 @@ test("too few closes for the whole policy is insufficient, not failed", () => {
   assert.equal(evaluateBlocks(blockPrefix([-1, -1, 1]), policy({}), 1.2).state, "insufficient")
 })
 
-test("an empty Short is Short 12, positive", () => {
+test("an empty Short is Short 10, positive", () => {
   const policies = stageBlockPolicies({ base: { long: 0, minimal: 0, short: null } })
-  assert.equal(DEFAULT_STAGE_SHORT, 12)
-  assert.equal(policies.base?.short, 12)
+  assert.equal(DEFAULT_STAGE_SHORT, 10)
+  assert.equal(policies.base?.short, 10)
   assert.equal(policies.base?.shortPolarity, "positive")
   const grid = stageBlockPolicies({ base: { long: 0, short: 12, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive", grid: { long: [0], short: [], minimal: [0], shortPolarity: [], minimalPolarity: ["positive"] } } })
-  assert.deepEqual(grid.base?.grid?.short, [12])
+  assert.deepEqual(grid.base?.grid?.short, [10])
   assert.deepEqual(grid.base?.grid?.shortPolarity, ["positive"])
 })
 
@@ -49,4 +49,33 @@ test("overall PF of 1 pools the positive ranges, and needs Long or Short and the
   assert.equal(overallPositivePf(w(2, 0), w(2, 0), w(0, 2), policy({ short: 0 })).applies, false)
   // Short negative: only the positive Last counts, 2 samples under 4, so it does not apply.
   assert.equal(overallPositivePf(w(6, 0), w(2, 4), w(0, 2), policy({ shortPolarity: "negative" })).applies, false)
+})
+
+test("a lane without a Long or Short range gets Short 10, so a Last alone never validates it", () => {
+  const policies = stageBlockPolicies({ main: { long: 0, short: 0, minimal: 3, shortPolarity: "positive", minimalPolarity: "negative" } })
+  const choices = stageLastNChoices(policies, "main")
+  assert.ok(choices.length > 0)
+  for (const choice of choices) {
+    assert.ok(choice.long + choice.short > 0)
+    if (choice.long === 0) { assert.equal(choice.short, 10); assert.equal(choice.shortPolarity, "positive") }
+  }
+  // A negative Last 3 with 10 positive Short closes behind it: Last negative on average, Short PF clears the floor.
+  const values = [-0.2, 0.1, -0.1, ...Array.from({ length: 10 }, (_, i) => (i % 3 === 2 ? -0.1 : 0.3))]
+  assert.equal(evaluateBlocks(blockPrefix(values), choices[0], 1.2).state, "qualified")
+  // The same Last with a losing Short is not validated.
+  const losing = [-0.2, 0.1, -0.1, ...Array.from({ length: 10 }, (_, i) => (i % 2 ? -0.3 : 0.1))]
+  assert.equal(evaluateBlocks(blockPrefix(losing), choices[0], 1.2).state, "failed")
+})
+
+test("closed outcomes only: an unknown (open or incomplete) close makes the window unknown, never a pass", () => {
+  const values = [null, 0.3, 0.3, 0.3, 0.3, 0.3]
+  assert.equal(evaluateBlocks(blockPrefix(values), policy({}), 1.2).state, "unknown")
+})
+
+test("a negative Short is sign-only; the positive Long still needs the floor and the overall PF of 1", () => {
+  const p = policy({ long: 4, short: 4, minimal: 0, shortPolarity: "negative" })
+  // Short (newest 4) negative on average, Long 4 positive with PF >= 1.2.
+  assert.equal(evaluateBlocks(blockPrefix([-0.1, -0.1, 0.05, -0.1, 0.4, 0.4, -0.1, 0.4]), p, 1.2).state, "qualified")
+  // Long PF under the floor fails even though the Short is negative.
+  assert.equal(evaluateBlocks(blockPrefix([-0.1, -0.1, 0.05, -0.1, 0.2, -0.2, 0.1, -0.1]), p, 1.2).state, "failed")
 })

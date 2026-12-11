@@ -68,7 +68,7 @@ function normalizeCountOptions(raw: unknown, label: string, maximum: number): St
 const uniqueValues = <T,>(values: readonly T[]): T[] => [...new Set(values)]
 
 /** Short window used when a stage leaves Short empty. */
-export const DEFAULT_STAGE_SHORT = 12
+export const DEFAULT_STAGE_SHORT = 10
 
 const isEmptyChoice = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)
 
@@ -76,7 +76,7 @@ function normalizeGrid(raw: StageBlockGrid): StageBlockGrid {
   const count = (maximum: number) => (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= maximum
   const polarity = (value: unknown): value is Polarity => value === "positive" || value === "negative"
-  // An empty Short is the default Short 12, positive.
+  // An empty Short is the default Short 10, positive.
   const shortOptions = normalizeCountOptions(isEmptyChoice(raw?.shortOptions) ? undefined : raw?.shortOptions, "Short", 200)
   const shortEmpty = !shortOptions && isEmptyChoice(raw?.short)
   const minimalOptions = normalizeCountOptions(raw?.minimalOptions, "Last", 5)
@@ -112,7 +112,7 @@ export function stageBlockPolicies(raw: unknown): StageBlockPolicies {
     const stage = LAST_N_STAGES.find(item => item === name)
     if (!stage) throw new Error("Unknown Last-N stage")
     const given = candidate as StageBlockPolicy
-    // An empty Short is Short 12 (positive). An empty Long or Last is no window.
+    // An empty Short is Short 10 (positive). An empty Long or Last is no window.
     const policy: StageBlockPolicy = given && typeof given === "object" ? {
       ...given,
       long: isEmptyChoice(given.long) ? 0 : given.long,
@@ -447,7 +447,12 @@ export function stageLastNChoices(policies: StageBlockPolicies, stage: LastNStag
   for (const long of sizes.long) for (const [short, shortPolarity] of shortPairs) {
     for (const [minimal, minimalPolarity] of minimalPairs) {
       if (long + short + minimal === 0) continue
-      const choice: BlockPolicy = { long, short, minimal, shortPolarity, minimalPolarity, autoPfRatio, ...(short > 0 && shortMinWins ? { shortMinWins } : {}) }
+      // A lane with neither a Long nor a Short range gets the default Short 10 (positive), so it is evaluated on a
+      // range and the overall PF of 1 on the positive ranges applies; a Last alone never validates a lane.
+      const noRange = long + short === 0
+      const laneShort = noRange ? DEFAULT_STAGE_SHORT : short
+      const laneShortPolarity: Polarity = noRange ? "positive" : shortPolarity
+      const choice: BlockPolicy = { long, short: laneShort, minimal, shortPolarity: laneShortPolarity, minimalPolarity, autoPfRatio, ...(laneShort > 0 && shortMinWins ? { shortMinWins } : {}) }
       choices.set(blockPolicyKey(choice), choice)
     }
   }

@@ -1944,6 +1944,8 @@ lib/stage-lane-rules.test.ts
 lib/stage-last-n-lineage.ts
 lib/stage-pf-default-migration.ts
 lib/stage-row-snapshot.ts
+lib/stage-set-validated.test.ts
+lib/stage-set-validated.ts
 lib/startup-coordinator.ts
 lib/startup-diagnostics.ts
 lib/startup-validation.ts
