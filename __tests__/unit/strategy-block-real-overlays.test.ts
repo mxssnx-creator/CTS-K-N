@@ -288,6 +288,34 @@ describe("Real-stage Block overlays", () => {
     )).toBe(true)
   })
 
+  test("keeps every Long and Short Set independently (no netting) and drops Sets not above PF 1", async () => {
+    const coordinator = new StrategyCoordinator(`${connectionId}-no-netting`) as any
+    coordinator._coordinationSettings.variants.block = false
+    coordinator._coordinationSettings.realEvalPosCount = 1
+    coordinator.getOpenLiveSetKeys = jest.fn(async () => new Set<string>())
+    coordinator.buildIndependentBlockCountOverlaysForReal = jest.fn(async () => [])
+    coordinator.buildScopedBlockOverlaysForReal = jest.fn(async () => [])
+    coordinator.buildActiveRealBlockOverlaysForReal = jest.fn(async () => [])
+    const sets: StrategySet[] = [
+      { ...source("BTCUSDT:direction:cfg-a", "long"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-b", "long"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-c", "short"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-d", "short"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-weak", "long"), parentSetKey: "BTCUSDT:direction", avgProfitFactor: 1 },
+    ]
+    const evaluated = await coordinator.evaluateRealSets("BTCUSDT", sets, undefined, {
+      prevPosCount: 0, prevLosses: 0, lastPosCount: 0, lastWins: 0, lastLosses: 0, continuousCount: 0,
+      perSymbolOpen: { BTCUSDT: 0 },
+      perSymbolOpenByDir: { BTCUSDT: { long: 0, short: 0 } },
+      perSymbolLiveOpenByDir: { BTCUSDT: { long: 0, short: 0 } },
+      activeStrategySetKeysBySymbol: { BTCUSDT: [] },
+      liveTradingEnabled: false,
+    })
+    const raw = evaluated.sets.filter((set: StrategySet) => set.rowStage !== "real").map((set: StrategySet) => set.setKey).sort()
+    expect(raw).toEqual(["BTCUSDT:direction:cfg-a", "BTCUSDT:direction:cfg-b", "BTCUSDT:direction:cfg-c", "BTCUSDT:direction:cfg-d"])
+    expect(evaluated.sets.every((set: StrategySet) => set.avgProfitFactor > 1)).toBe(true)
+  })
+
   test("evaluates and retains every Real candidate despite legacy cap fields", async () => {
     const coordinator = new StrategyCoordinator(`${connectionId}-post-eval-boundary`) as any
     coordinator._coordinationSettings.variants.block = false

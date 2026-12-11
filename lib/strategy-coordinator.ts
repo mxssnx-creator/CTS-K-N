@@ -402,7 +402,6 @@ let strategyMacrotaskYieldInFlight: Promise<void> | null = null
 // collection than the final Real row. Keep its individual slices bounded
 // without yielding once per tiny scalar operation (which would make the cold
 // Historic pass needlessly slow).
-const STRATEGY_POS_COUNT_COMBINE_YIELD_INTERVAL = 64
 
 // Large exhaustive hashes can contain tens of thousands of fields. Sending
 // one HSET with 50k+ arguments makes the Redis client synchronously encode one
@@ -3369,6 +3368,7 @@ export class StrategyCoordinator {
   }
   private _liveTradingModeCache: { enabled: boolean; at: number } | null = null
   private _liveConfigLossGateEnabled = true
+  private _netTargetCleared = false
   private _outcomeSourceNotes = new Map<OutcomeSourceStage, { startedAt: number; exchangeJudged: Set<string>; exchangePending: Set<string> }>()
   private _strategyLedgerTotalsCache: { totals: StrategyLedgerTotals; at: number } | null = null
 
@@ -6150,7 +6150,9 @@ export class StrategyCoordinator {
         return false
       }
       // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Main.
-      if (!stageSetValidated(set)) {
+      // A Set that already holds an open position stays in the graph so the position keeps its owner;
+      // it is not counted in the stage PF and takes no new entry at Live unless it validates again.
+      if (!stageSetValidated(set) && (set as { _hasLivePositions?: boolean })._hasLivePositions !== true) {
         mainRejectedNotAboveOne++
         return false
       }
@@ -6694,6 +6696,7 @@ export class StrategyCoordinator {
     // 4 extra reduce/filter sweeps that each allocate a result value.
     let mainEntriesTotal      = 0
     let mainSumPF             = 0
+    let mainValidatedCount    = 0
     let mainSumDDT            = 0
     let mainProfileEntries    = 0   // profile-variant sets only (no axis dir)
     let axisSetsCount         = 0
@@ -6731,7 +6734,8 @@ export class StrategyCoordinator {
       agg.sumDDT  += ddt * ec
 
       mainEntriesTotal += ec
-      mainSumPF        += pf
+      // The stage PF is the validated Sets' PF: a kept Set that holds a position but no longer validates is excluded.
+      if (stageSetValidated(set)) { mainSumPF += pf; mainValidatedCount++ }
       mainSumDDT       += ddt
       uniqueBaseSetsProduced.add(set.parentSetKey ?? set.setKey)
 
@@ -6754,7 +6758,7 @@ export class StrategyCoordinator {
       }
     }
     const n = mainSets.length
-    const mainAvgPF         = n > 0 ? mainSumPF  / n : 0
+    const mainAvgPF         = mainValidatedCount > 0 ? mainSumPF / mainValidatedCount : 0
     const mainAvgDDT        = n > 0 ? mainSumDDT / n : 0
     const mainAvgPosPerSet  = n > 0 ? mainEntriesTotal / n : 0
     const mainProfileEntriesTotal = mainProfileEntries
@@ -8919,150 +8923,26 @@ export class StrategyCoordinator {
       ).catch(() => {})
     }
 
-    // Position-count members are independently validated above. At the Real
-    // row they become one directional target per exact Base parent, with every
-    // member's configured volume ratio summed. This reduces memory without
-    // dropping calculations and deliberately keeps Long and Short separate.
-    // `combinePosCountAxisSets` sorts each member group before choosing its
-    // representative, and the final physical row is sorted below. Sorting the
-    // complete pre-combination matrix here as well was therefore redundant and
-    // could block the event loop for several seconds at 32 symbols.
-    const realSorted = (independentReal ? realQualifying : await this.combinePosCountAxisSets(
-      realQualifying,
-      symbol,
-      shouldContinue,
-    ))
-      .sort(compareStrategySetsBestFirst)
+    // Every position-count (Axis) Set stays its own Set: members are not combined into one row per parent, so each
+    // keeps its own evaluation, volume ratio and position. Long and Short stay separate.
+    const realSorted = realQualifying.sort(compareStrategySetsBestFirst)
 
-    // ── HEDGE NETTING (operator spec: Real stage only) ─────────────────────
-    //
-    // The Main-stage Position-Count Cartesian emits a long/short pair for
-    // every (prev × last × cont × outcome) tuple. Real collapses that to
-    // the NET direction per bucket so Live only opens positions where the
-    // realised signal is asymmetric.
-    //
-    // EXCEPTION: Real-row Pos-Count targets are never subject to
-    // opposite-direction netting. Every
-    // exact Base parent can therefore expose both one combined Long row and
-    // one combined Short row when both directions have valid members.
-    // Profile-variant Sets (default, trailing, block, DCA) still participate
-    // in netting since their long/short pairs represent hedging signal.
-    //
-    // Bucket identity: `${symbol}|${ind}|p${prev}|l${last}|c${cont}|o${outcome}`
-    //   • Profile-variant Sets (no `axisWindows.direction`): participate in netting
-    //   • Axis Sets: pass through unchanged — SKIP netting entirely
-    //   • Outcome is part of the bucket: pos and neg Sets represent
-    //     different realised market regimes and must NOT cancel each
-    //     other.
-    //   • Within bucket: keep |L − S| Sets in the dominant direction
-    //     (PF-sorted by parent `realSorted` order). If L == S → drop
-    //     both sides (perfect hedge ��� no exchange exposure for this
-    //     bucket).
-    //
-    // Per-bucket net target is persisted to `live_net_target:{conn}` so
-    // the Live exchange layer can reconcile via partial-open / partial-
-    // close orders when the dominant direction or magnitude changes
-    // between cycles.
-    type HedgeBucket = { long: StrategySet[]; short: StrategySet[] }
-    const hedgeBuckets = new Map<string, HedgeBucket>()
+    // ── No Long/Short netting ───────────────────────────────────────────────
+    // Every Set is processed independently: a Long and a Short Set of the same
+    // parent, axis or variant never cancel each other. Each keeps its own
+    // evaluation, volume and position. Position-count rows stay in
+    // axisPassthrough so their accounting below is unchanged.
     const passthrough: StrategySet[] = []
     const axisPassthrough: StrategySet[] = []
-    let axisSetsCounted = 0
-    let hedgeInputIndex = 0
+    let realSplitIndex = 0
     for (const s of realSorted) {
-      if (
-        hedgeInputIndex > 0 &&
-        hedgeInputIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0
-      ) {
+      if (realSplitIndex > 0 && realSplitIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0) {
         await yieldStrategyScheduler(false, shouldContinue)
       }
-      hedgeInputIndex++
+      realSplitIndex++
       const dir = s.axisWindows?.direction
-      if (s.combinedPosCounts || (dir && isPositionCountStrategySet(s))) {
-        axisPassthrough.push(s)
-        axisSetsCounted += Number(s.posCountsNetSetCount || s.accumulatedSetKeys?.length || 1)
-        continue
-      }
-      if (!dir || !s.axisWindows) {
-        passthrough.push(s)
-        continue
-      }
-      // Defensive compatibility: a directional legacy row without explicit
-      // Pos-Count metadata remains a normal profile row.
-      passthrough.push(s)
-    }
-    const netted: StrategySet[] = []
-    const netTargetWrites: Record<string, string> = {}
-    let netCancelled = 0
-    let passthroughIndex = 0
-    for (const s of passthrough) {
-      if (
-        passthroughIndex > 0 &&
-        passthroughIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      passthroughIndex++
-      const aw = s.axisWindows
-      // ── CRITICAL FIX: Profile-variant Sets always go to hedging ──
-      // Sets in `passthrough` are profile-variant (default/trailing/block/DCA)
-      // and MUST participate in hedge netting. Previously, sets without
-      // axisWindows were auto-added to netted, bypassing the netting logic.
-      // This caused Real stage to include more sets than should qualify.
-      // Now: ALL profile-variant sets go through the bucketing/netting phase,
-      // regardless of whether they have axisWindows. Only Axis Sets bypass
-      // netting (handled separately via axisPassthrough).
-      const outcome = aw?.outcome ?? "pos"
-      const parentKey = s.parentSetKey ?? s.setKey.split("#")[0]
-      // ── Variant-INDEPENDENT bucketing (operator spec: each activated
-      // variant is handled independently) ───────────────────────────────────
-      // The bucket key MUST include the variant. Without it, every variant
-      // derived from the same Base Set + axis context (default/trailing/block/
-      // dca/pause) collapsed into ONE hedge bucket and competed against each
-      // other: only the |L−S| highest-PF survivors were kept, so the variant
-      // with the lowest pfBias (pause: 1.00–1.06) was always sorted last and
-      // dropped entirely — its Real aggregate stayed 0 even when activated and
-      // correctly built. Keying the bucket by variant nets each variant's
-      // long/short pairs WITHIN that variant only, preserving independence so
-      // every activated variant surfaces on its own merit.
-      const variantKey = (s.variant as string) ?? "default"
-      const bucketKey = `${parentKey}|${symbol}|${s.indicationType}|v${variantKey}|p${aw?.prev ?? 0}|l${aw?.last ?? 0}|c${aw?.cont ?? 0}|o${outcome}`
-      let b = hedgeBuckets.get(bucketKey)
-      if (!b) { b = { long: [], short: [] }; hedgeBuckets.set(bucketKey, b) }
-      const dir = normalizeStrategyDirection(s.direction)
-      if (!dir) continue
-      if (dir === "short") b.short.push(s); else b.long.push(s)
-    }
-
-    // Hedge only ordinary profile variants. Position-count rows already live
-    // in axisPassthrough and retain both directions independently.
-    let hedgeBucketIndex = 0
-    for (const [bucketKey, b] of hedgeBuckets) {
-      if (
-        hedgeBucketIndex > 0 &&
-        hedgeBucketIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      hedgeBucketIndex++
-      const L = b.long.length
-      const S = b.short.length
-      if (L === S) {
-        netCancelled += L + S
-        netTargetWrites[bucketKey] = "flat:0"
-        continue
-      }
-      const winnerDir: "long" | "short" = L > S ? "long" : "short"
-      const winnerPool                  = L > S ? b.long : b.short
-      const remainder                   = Math.abs(L - S)
-      // PF-desc preserved by `realSorted` upstream → winnerPool is best-first.
-      netted.push(...winnerPool.slice(0, remainder))
-      // Cancelled = total inputs minus survivors.
-      //   total   = L + S
-      //   survivors = remainder = |L − S|
-      //   cancelled = (L + S) − |L − S| = 2 × min(L, S)
-      netCancelled += L + S - remainder
-      netTargetWrites[bucketKey] = `${winnerDir}:${remainder}`
+      if (s.combinedPosCounts || (dir && isPositionCountStrategySet(s))) axisPassthrough.push(s)
+      else passthrough.push(s)
     }
     const axisSetsAfterHedge = axisPassthrough.length
     if (!isPrehistoric) {
@@ -9074,44 +8954,7 @@ export class StrategyCoordinator {
         }).catch(() => {})
       } catch { /* non-critical */ }
     }
-    // `netted` contains profile-variant survivors. `axisPassthrough` contains
-    // the independently combined per-parent/per-direction Pos-Count rows.
-    //
-    // Bootstrap fallback: when ALL profile-variant Sets are in OPPOSING direction
-    // pairs that cancel each other AND there are no axis sets, the netting
-    // produces netted=[]. We only activate the bootstrap when this happens due
-    // to a genuine one-sided signal asymmetry (e.g. the very first cycle when no
-    // history exists). We do NOT bootstrap when L==S cancellation is the correct
-    // hedge outcome — that is the intended behaviour and should not be overridden.
-    //
-    // PREVIOUS BUG: the bootstrap fired every cycle on symmetric inputs, keeping
-    // 1 long + 1 short regardless — bypassing hedge logic and producing 2
-    // pseudo-positions per symbol per cycle on every fresh boot.
-    //
-    // FIX: Only bootstrap when there is EXACTLY one direction present across all
-    // realSorted sets (pure one-sided signal with no opposing pairs). When both
-    // directions exist and cancel, respect the hedge — return empty. The engine
-    // will build asymmetric history over subsequent cycles naturally.
-    let effectiveNetted = netted
-    if (netted.length === 0 && axisPassthrough.length === 0 && realSorted.length > 0) {
-      const hasLong  = realSorted.some((s) => s.direction === "long")
-      const hasShort = realSorted.some((s) => s.direction === "short")
-      // Bootstrap ONLY when signal is purely one-directional (no opposing pairs)
-      if (hasLong !== hasShort) {
-        const topLong  = hasLong  ? realSorted.find((s) => s.direction === "long")  : undefined
-        const topShort = hasShort ? realSorted.find((s) => s.direction === "short") : undefined
-        effectiveNetted = [topLong, topShort].filter(Boolean) as StrategySet[]
-        if (effectiveNetted.length > 0) {
-          console.log(
-            `[v0] [StrategyCoordinator] ${this.connectionId}:${symbol} hedge-bootstrap: ` +
-            `pure-${hasLong ? "long" : "short"} signal — keeping top-PF set (${effectiveNetted.length})`
-          )
-        }
-      }
-      // When hasLong === hasShort === true: symmetric cancel is correct — no bootstrap.
-      // When hasLong === hasShort === false: no sets at all — nothing to bootstrap.
-    }
-    let realPostHedge = [...effectiveNetted, ...axisPassthrough].sort(compareStrategySetsBestFirst)
+    let realPostHedge = [...passthrough, ...axisPassthrough].sort(compareStrategySetsBestFirst)
 
     // Materialize the complete regular Block ladder at Real from normal
     // Base-derived Sets only. Pos-Count axis Sets remain their own execution
@@ -9197,22 +9040,6 @@ export class StrategyCoordinator {
         `[v0] [StrategyFlow] ${symbol} Real-stage active-position Block overlay failed:`,
         err instanceof Error ? err.message : String(err),
       )
-    }
-
-    if (!isPrehistoric && hedgeBuckets.size > 0) {
-      logProgressionEvent(
-        this.connectionId,
-        "real_stage",
-        "debug",
-        `${symbol} REAL hedge-net: ${hedgeBuckets.size} buckets, ${netted.length} survivors, ${netCancelled} profile-variant pairs cancelled`,
-        {
-          symbol,
-          buckets:   hedgeBuckets.size,
-          survivors: netted.length,
-          cancelled: netCancelled,
-          axis:      axisPassthrough.length,
-        },
-      ).catch(() => {})
     }
 
     // ── Row-Real: final continuous Real evaluation ──────────────────────────
@@ -9331,7 +9158,9 @@ export class StrategyCoordinator {
     const realCandidateCount = realPostHedge.length
     // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Real.
     const qualifiedRealSets = Array.from(new Map(
-      realPostHedge.filter(stageSetValidated).map((set) => [set.setKey, set]),
+      realPostHedge
+        .filter((set) => stageSetValidated(set) || realActiveKeysForVP.has(set.setKey) || (set as { _hasLivePositions?: boolean })._hasLivePositions === true)
+        .map((set) => [set.setKey, set]),
     ).values()).sort(compareStrategySetsBestFirst)
     const configuredRealMaterializationCeiling = Number.parseInt(
       process.env.STRATEGY_REAL_SETS_CEILING || "0",
@@ -9365,8 +9194,6 @@ export class StrategyCoordinator {
     // ── Populate CoordIndex.validRealKeys — O(N) single pass ───────────────
     // Stamp every surviving real set's coord record as `valid_real` and
     // populate the fast Set<string> for O(1) membership checks downstream.
-    // Normal opposite-direction profile rows cancelled by their strategy hedge
-    // remain `valid_main`.
     if (coordIndex) {
       for (const s of realSets) {
         coordIndex.validRealKeys.add(s.setKey)
@@ -9441,30 +9268,11 @@ export class StrategyCoordinator {
       console.warn(`[v0] [StrategyFlow] ${symbol} Real tuner failed:`, tunerErr)
     }
 
-    // Persist per-bucket net targets for the Live-stage partial open/close
-    // reconciliation hook. Documented on `reconcileLivePositions` —
-    // direction unchanged & magnitude grew → partial OPEN for ��; direction
-    // unchanged & magnitude shrunk → partial CLOSE lowest-PF; direction
-    // flipped or flat:0 ���� close all in bucket then optionally re-open.
-    // live_net_target tracks hedge-direction net positions for the live dispatch.
-    if (!isPrehistoric) {
-      try {
-        const netClient = getRedisClient()
-        const targetKey = `live_net_target:${this.connectionId}`
-        // This hash is a current-cycle projection, not an append-only ledger.
-        // Replace it atomically at the cycle boundary so retired symbols,
-        // indication axes, and outcome combinations cannot accumulate forever.
-        await netClient.del(targetKey)
-        if (Object.keys(netTargetWrites).length > 0) {
-          await hsetStrategyRecordInBatches(
-            netClient,
-            targetKey,
-            netTargetWrites,
-            shouldContinue,
-          )
-          await netClient.expire(targetKey, 7 * 24 * 60 * 60)
-        }
-      } catch { /* non-critical */ }
+    // Long and Short are not netted, so no per-bucket net target exists. The old
+    // live_net_target projection is removed so nothing can read a stale one.
+    if (!isPrehistoric && !this._netTargetCleared) {
+      this._netTargetCleared = true
+      try { await getRedisClient().del(`live_net_target:${this.connectionId}`) } catch { /* non-critical */ }
     }
 
     // Persist REAL as a scalar runtime projection for the same reason as
@@ -9515,14 +9323,16 @@ export class StrategyCoordinator {
       // Single pass over realSets — replaces 4 separate .reduce() calls that each
       // allocated an intermediate result and iterated the full array independently.
       let _sumPF = 0, _sumDDT = 0, _sumConf = 0, _sumEC = 0
+      let _validated = 0
       for (const st of realSets) {
-        _sumPF   += st.avgProfitFactor
+        // The stage PF is the validated Sets' PF: a kept Set that holds a position but no longer validates is excluded.
+        if (stageSetValidated(st)) { _sumPF += st.avgProfitFactor; _validated++ }
         _sumDDT  += st.avgDrawdownTime  || 0
         _sumConf += st.avgConfidence    || 0
         _sumEC   += st.entryCount       || 0
       }
       const n = realSets.length
-      const realAvgPF        = n > 0 ? _sumPF   / n : 0
+      const realAvgPF        = _validated > 0 ? _sumPF / _validated : 0
       const realAvgDDT       = n > 0 ? _sumDDT  / n : 0
       const realAvgConf      = n > 0 ? _sumConf / n : 0
       const realEntriesTotal = _sumEC
@@ -10017,150 +9827,6 @@ export class StrategyCoordinator {
    * Keep every exact actively-backed and newly-qualified REAL Set.
    * Position materialisation is mode-specific and follows this selection.
    */
-
-  /**
-   * Combine independently validated Pos-Count members into one Real row per
-   * exact Base parent and direction. Long and Short are deliberately never
-   * hedged against each other: a Base config with both sides produces two
-   * Real rows. Each row sums every member's exact configured volume ratio.
-   */
-  private async combinePosCountAxisSets(
-    sets: StrategySet[],
-    symbol: string,
-    shouldContinue?: () => boolean,
-  ): Promise<StrategySet[]> {
-    const passthrough: StrategySet[] = []
-    const groups = new Map<string, {
-      parentSetKey: string
-      direction: "long" | "short"
-      representative: StrategySet
-      memberKeys: string[]
-      memberRatios: Record<string, number>
-      totalRatio: number
-      weightedProfitFactor: number
-      weightedConfidence: number
-      weightedDrawdownTime: number
-      entryCount: number
-    }>()
-
-    for (let setIndex = 0; setIndex < sets.length; setIndex++) {
-      if (
-        setIndex > 0 &&
-        setIndex % STRATEGY_POS_COUNT_COMBINE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      const set = sets[setIndex]
-      if (set.combinedPosCounts) {
-        passthrough.push(set)
-        continue
-      }
-      const direction = normalizeStrategyDirection(set.direction)
-      const ratio = Number(set.posCountsVolumeRatio)
-      if (!set.axisWindows?.direction || !direction || !(ratio > 0)) {
-        passthrough.push(set)
-        continue
-      }
-      const parentSetKey = String(
-        set.parentSetKey || set.setKey.split("#axis:")[0] || `${symbol}:${direction}`,
-      )
-      const groupKey = `${parentSetKey}\u0000${direction}`
-      const exactRatio = Number(set.posCountsVolumeRatio)
-      const existing = groups.get(groupKey)
-      if (!existing) {
-        groups.set(groupKey, {
-          parentSetKey,
-          direction,
-          representative: set,
-          memberKeys: [set.setKey],
-          memberRatios: { [set.setKey]: exactRatio },
-          totalRatio: exactRatio,
-          weightedProfitFactor: Number(set.avgProfitFactor ?? 1) * exactRatio,
-          weightedConfidence: Number(set.avgConfidence ?? 0) * exactRatio,
-          weightedDrawdownTime: Number(set.avgDrawdownTime ?? 0) * exactRatio,
-          entryCount: Math.max(0, Number(set.entryCount || 0)),
-        })
-        continue
-      }
-      // Exact axis keys are unique by construction. Keep the defensive guard
-      // so a duplicated upstream row cannot inflate the physical volume target.
-      if (Object.prototype.hasOwnProperty.call(existing.memberRatios, set.setKey)) continue
-      existing.memberKeys.push(set.setKey)
-      existing.memberRatios[set.setKey] = exactRatio
-      existing.totalRatio += exactRatio
-      existing.weightedProfitFactor += Number(set.avgProfitFactor ?? 1) * exactRatio
-      existing.weightedConfidence += Number(set.avgConfidence ?? 0) * exactRatio
-      existing.weightedDrawdownTime += Number(set.avgDrawdownTime ?? 0) * exactRatio
-      existing.entryCount += Math.max(0, Number(set.entryCount || 0))
-      if (
-        Number(set.avgProfitFactor ?? 0) >
-        Number(existing.representative.avgProfitFactor ?? 0)
-      ) {
-        existing.representative = set
-      }
-    }
-    const combined: StrategySet[] = []
-    let groupIndex = 0
-    for (const group of groups.values()) {
-      if (
-        groupIndex > 0 &&
-        groupIndex % STRATEGY_POS_COUNT_COMBINE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      groupIndex++
-      const {
-        parentSetKey,
-        direction,
-        representative,
-        memberKeys,
-        memberRatios,
-        totalRatio,
-      } = group
-      if (memberKeys.length === 0 || !(totalRatio > 0)) continue
-      const weighted = (sum: number, fallback: number): number => {
-        const value = sum / totalRatio
-        return Number.isFinite(value) ? value : fallback
-      }
-      combined.push({
-        ...representative,
-        setKey: `${parentSetKey}#poscounts:combined:${direction}`,
-        parentSetKey,
-        direction,
-        variant: "default",
-        avgProfitFactor: weighted(
-          group.weightedProfitFactor,
-          Number(representative.avgProfitFactor ?? 1),
-        ),
-        avgConfidence: weighted(
-          group.weightedConfidence,
-          Number(representative.avgConfidence ?? 0),
-        ),
-        avgDrawdownTime: weighted(
-          group.weightedDrawdownTime,
-          Number(representative.avgDrawdownTime ?? 0),
-        ),
-        entryCount: group.entryCount,
-        entries: representative.entries,
-        axisWindows: {
-          ...representative.axisWindows!,
-          direction,
-          axisKey: `combined:${direction}`,
-        },
-        posCountsVolumeRatio: totalRatio,
-        sizeMultiplier: totalRatio,
-        combinedPosCounts: true,
-        accumulatedSetKeys: memberKeys,
-        posCountsSetRatios: memberRatios,
-        posCountsLongSetCount: direction === "long" ? memberKeys.length : 0,
-        posCountsShortSetCount: direction === "short" ? memberKeys.length : 0,
-        posCountsNetSetCount: memberKeys.length,
-        posCountsTargetFlat: false,
-      })
-    }
-
-    return passthrough.concat(combined)
-  }
 
   /**
    * Add the independent final Row-Live Block ladder after Row-Live has passed
