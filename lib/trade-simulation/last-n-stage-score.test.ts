@@ -396,3 +396,44 @@ test("a position joins a new Set when it becomes active and valid, not at entry"
   assert.deepEqual(result.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [2])
   assert.equal(result.stages[0].laneEntries, 1)
 })
+
+test("stress: a persistent edge raises PF at every stage until Live, with many orders; no edge does not", async () => {
+  const { ensureProcessingStageLastN, stageLastNChoices } = await import("../disjoint-last-n.ts")
+  const { MAIN_TRADE_STAGE_PF_DEFAULTS } = await import("../main-trade-profit-factor.ts")
+  const blocks = ensureProcessingStageLastN({}, 4, "full")
+  const policiesByStage = Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLastNChoices(blocks, stage)]))
+  const run = (edgeShare: number) => {
+    let seed = 7
+    const rnd = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32)
+    const configs = 12
+    const trades = []
+    for (let config = 0; config < configs; config++) {
+      const edge = config < configs * edgeShare
+      for (let k = 0; k < 160; k++) {
+        const entryTime = k * 900_000 + config * 1000
+        const win = rnd() < (edge ? 0.62 : 0.48)
+        trades.push({
+          symbol: `S${config}`, type: "t", direction: "long", rule: "r", coordinate: `S${config}|r|long`,
+          entryTime, exitTime: entryTime + 1_800_000, booked: true,
+          netPct: win ? 0.3 + rnd() * 0.6 : -(0.3 + rnd() * 0.5),
+        })
+      }
+    }
+    const result = progressLastNLanes({ trades, policiesByStage, stages: LAST_N_STAGES, stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS, positionCostPct: 0.08, stakeUsd: 10 })
+    return LAST_N_STAGES.map((stage) => {
+      const rows = result.admitted.filter((row) => row.stage === stage)
+      let gain = 0
+      let loss = 0
+      for (const row of rows) row.netPct > 0 ? gain += row.netPct : loss -= row.netPct
+      return { stage, orders: rows.length, pf: loss > 0 ? gain / loss : Infinity }
+    })
+  }
+  const edge = run(0.5)
+  for (let index = 1; index < edge.length; index++) {
+    assert.ok(edge[index].pf > edge[index - 1].pf, `PF rises into ${edge[index].stage}: ${JSON.stringify(edge)}`)
+  }
+  assert.ok(edge.at(-1)!.orders >= 200, `Live keeps many orders: ${JSON.stringify(edge)}`)
+  assert.ok(edge.every((row) => row.pf > 1.25), JSON.stringify(edge))
+  const none = run(0)
+  assert.ok(none.every((row) => row.pf < 1.1), `no edge, no high PF: ${JSON.stringify(none)}`)
+})
