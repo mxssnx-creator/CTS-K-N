@@ -531,6 +531,9 @@ SIGNAL_PROBE_CONCURRENCY	test-or-operator-tool	no	no	1	scripts/verify-signal-sou
 SIGNAL_PROBE_SYMBOL	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIGNAL_PROBE_TIMEOUT_MS	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIM_BARS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_BLOCK_PAUSE	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_BLOCK_RATIO	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_BLOCK_STEPS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_CONNECTION_ID	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_COORD	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_DAYS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
@@ -545,6 +548,7 @@ SIM_ROLE	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_STRATEGIES	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_SYMBOLS	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_TP_RR	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_VARIANTS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_WORKER_HEAP_MB	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_WORKER_SYMBOLS	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SOAK_ADMIN_SECRET	test-or-operator-tool	yes	no	1	scripts/verify-prod-soak.mjs

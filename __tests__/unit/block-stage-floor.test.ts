@@ -30,15 +30,16 @@ describe("block PF floor starts at the stage minimum", () => {
     expect(stats.hasSignal).toBe(true)
   })
 
-  test("a Long window must clear 1.25 even under a lower stage minimum", () => {
-    const stats = derivePosWindowStats(alternatingRecords(10, 1.2), 10, LONG_ONLY, 1.02)
-    expect(stats.blockDecision?.state).toBe("failed")
+  test("a Long window is judged on the stage minimum, not a fixed 1.25 floor", () => {
+    // PF 1.2 clears a 1.02 stage minimum and fails a 1.25 stage minimum.
+    expect(derivePosWindowStats(alternatingRecords(10, 1.2), 10, LONG_ONLY, 1.02).blockDecision?.state).toBe("qualified")
+    expect(derivePosWindowStats(alternatingRecords(10, 1.2), 10, LONG_ONLY, 1.25).blockDecision?.state).toBe("failed")
   })
 
-  test("a Short window must clear 1.15 and hold its wins", () => {
+  test("a Short window is judged on the stage minimum and holds its wins", () => {
     const short: BlockPolicy = { long: 0, short: 10, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
     expect(derivePosWindowStats(alternatingRecords(10, 1.2), 10, short, 1.02).blockDecision?.state).toBe("qualified")
-    expect(derivePosWindowStats(alternatingRecords(10, 1.1), 10, short, 1.02).blockDecision?.state).toBe("failed")
+    expect(derivePosWindowStats(alternatingRecords(10, 1.1), 10, short, 1.15).blockDecision?.state).toBe("failed")
     // 1 win in 10 is not enough when two are required, even at a high PF.
     const oneWin = ["8", ...Array(9).fill("-0.1")].map(v => strategyOutcomeRecord({ pnl: Number(v), pnlPct: Number(v), positionCostPct: 0.1, drawdownMinutes: 5 })!)
     expect(derivePosWindowStats(oneWin, 10, { ...short, shortMinWins: 2 }, 1.02).blockDecision?.state).toBe("failed")

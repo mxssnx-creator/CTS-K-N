@@ -2029,6 +2029,8 @@ lib/trade-engine/type-measurement.ts
 lib/trade-execution-orchestrator.ts
 lib/trade-history.ts
 lib/trade-protection-contract.ts
+lib/trade-simulation/block-axis-variants.test.ts
+lib/trade-simulation/block-axis-variants.ts
 lib/trade-simulation/gate-explain.ts
 lib/trade-simulation/last-n-stage-score.test.ts
 lib/trade-simulation/last-n-stage-score.ts

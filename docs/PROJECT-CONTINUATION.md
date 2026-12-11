@@ -1,3 +1,13 @@
+## 2026-12-11 — Full sim with entry joins; Block floors and Real Block fallback
+
+Full rerun with joins at entry (the default now): 10 days, 25 symbols, 5m+15m+1h, every configuration (1,048,735 raw trades, PF 0.888, 30,685 Base Sets). Base 313,753 orders PF 0.878, Main 150,123 PF 0.785, Real 45,641 PF 0.807, Live 9,992 PF 0.685. With entry joins PF from entry and from join are the same, and it is below 1 at every stage: these indications have no persistent edge on this period, so the stages cannot lift PF (the CTS-H reference states this). The planted-edge stress test shows the engine does lift PF when an edge exists.
+
+`block-stage-floor` expected the fixed 1.25/1.15 window floors that c631c6b removed on purpose (the stage minimum is the window floor); the test now checks the stage minimum. The Real Block overlays called `stageFloor(source, "real")` without the caller's metrics, so a set without its own take-profit used the connection default instead of the passed Real minimum; all twelve calls now pass `metrics.minProfitFactor` as the fallback, as Base and Main do.
+
+The sim's `block` strategy was a PnL x1.2 overlay. Block and Axis are now lanes of each normal configuration (`lib/trade-simulation/block-axis-variants.ts`): Block Count C at 1 + C x ratio x step with the engine lifecycle (win pauses C x pauseRatio entries and resets the step; C non-positive closes raise it), Axis lanes (prev, last, outcome) filtered on the parent's earlier closes. Each lane is its own Set. `SIM_VARIANTS=none` turns them off.
+
+15m, 10 days, 25 symbols: parent (normal) raw PF 0.929, Block 0.816 (127,773 trades), Axis 0.998 (300,040). Stage PF stays below 1 for all three (Block Real 1.062 on 161 orders, Axis Live 1.095 on 7, too few to read). The Block step-up after losses enlarges losing streaks on data without an edge: steps 1 gives raw PF 0.834 and 14% lower drawdown than the default 3. That is one period without validation, so the engine defaults are unchanged. `SIM_BLOCK_STEPS`, `SIM_BLOCK_RATIO` and `SIM_BLOCK_PAUSE` set the sim's Block lifecycle.
+
 ## 2026-12-11 — A lane is judged on its stage's Set, and the sim runs every configuration
 
 A lane is evaluated on its stage's Set (the parent's closed orders), within that lane's own policy. It is no longer judged on its own closes first: a lane judged on its own closes froze for good once they failed, because a failed lane takes no entry, so its closes never change. Its own closes are the tape of the next stage, where it is the Set. The expansion reads no lane key at all now.

@@ -14,6 +14,7 @@ import {
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
 import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, rangeTradePnl } from "../lib/range-indication-grids.ts"
 import { buildSignalRangeConfigs, dominatedDirection } from "../lib/signal-range-sets.ts"
+import { axisLaneTrades, blockLaneTrades } from "../lib/trade-simulation/block-axis-variants.ts"
 import { progressLastNLanes, type LastNAdmittedTrade, type LastNStage } from "../lib/trade-simulation/last-n-stage-score.ts"
 
 const SYMBOLS = [
@@ -31,8 +32,11 @@ const INTERVAL_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m":
 const INTERVAL = INTERVALS.join("+")
 const STAKE = 10
 // Every strategy overlay. A strategy is its own configuration, so its own Base Set.
-const STRATEGIES = (process.env.SIM_STRATEGIES || "normal,trailing-fixed,trailing-dynamic,block,dca").split(",").map((value) => value.trim()).filter(Boolean) as Strategy[]
+const STRATEGIES = (process.env.SIM_STRATEGIES || "normal,trailing-fixed,trailing-dynamic,dca").split(",").map((value) => value.trim()).filter(Boolean) as Strategy[]
 type Strategy = "normal" | "trailing-fixed" | "trailing-dynamic" | "block" | "dca"
+// Block and Axis are lanes of a normal configuration (lib/trade-simulation/block-axis-variants.ts), not a PnL overlay.
+// SIM_VARIANTS=none turns them off. The "block" strategy keeps the old x1.2 overlay for comparison only.
+const VARIANTS = new Set((process.env.SIM_VARIANTS ?? "block,axis").split(",").map((value) => value.trim()).filter((value) => value && value !== "none"))
 
 interface Bar { t: number; c: number; o: number; h: number; l: number }
 
@@ -366,6 +370,34 @@ async function main() {
     process.stdout.write(`loaded ${interval} ${Math.min(index + 5, SYMBOLS.length)}/${SYMBOLS.length} trades ${trades.length}\n`)
   }
 
+  if (VARIANTS.size > 0) {
+    const parents = new Map<string, typeof trades>()
+    for (const trade of trades) {
+      if (!trade.rule.endsWith("|normal")) continue
+      const key = `${trade.symbol}|${trade.type}|${trade.rule}|${trade.direction}`
+      const list = parents.get(key)
+      if (list) list.push(trade)
+      else parents.set(key, [trade])
+    }
+    let added = 0
+    for (const parent of parents.values()) {
+      const lanes = [
+        ...(VARIANTS.has("block") ? blockLaneTrades(parent, {
+          ratio: Number(process.env.SIM_BLOCK_RATIO ?? 0.2),
+          steps: Number(process.env.SIM_BLOCK_STEPS ?? 3),
+          pauseRatio: Number(process.env.SIM_BLOCK_PAUSE ?? 1),
+        }) : []),
+        ...(VARIANTS.has("axis") ? axisLaneTrades(parent, { positionCostPct: COST }) : []),
+      ]
+      for (const lane of lanes) {
+        const { variant: _variant, lane: _lane, volumeMultiplier: _volume, ...row } = lane
+        trades.push(row)
+        added++
+      }
+    }
+    process.stdout.write(`variants ${[...VARIANTS].join(",")} added ${added} lane trades from ${parents.size} normal configs\n`)
+  }
+
   const seen = new Set<string>()
   const book = trades.filter((trade) => {
     // Per configuration: two configs are two Sets. Per family (SIM_COORD=family): identical fills count once.
@@ -529,6 +561,13 @@ ${families.map((family) => {
     missed,
     raw: { ...raw, stacked: trades.length },
     families: Object.fromEntries(families.map((family) => [family, bookStats(book.filter((trade) => trade.type === family))])),
+    variants: Object.fromEntries(["parent", "block", "axis", "other"].map((variant) => {
+      const of = (trade: { rule: string }) => trade.rule.includes("#block:") ? "block" : trade.rule.includes("#axis:") ? "axis" : trade.rule.endsWith("|normal") ? "parent" : "other"
+      return [variant, {
+        raw: bookStats(book.filter((trade) => of(trade) === variant)),
+        ...Object.fromEntries(stageNames.map((stage) => [stage, bookStats(admittedOf(stage).filter((trade) => of(trade) === variant))])),
+      }]
+    })),
     continued: Object.fromEntries(stageNames.map((stage) => [stage, Object.fromEntries(families.map((family) => [family, familyStage(family, stage)]))])),
     coordinates: progress.coordinates,
     stages: progress.stages.map((row) => ({

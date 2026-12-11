@@ -7564,18 +7564,18 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
         )
       const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-        this.stageFloor(source, "real"),
+        this.stageFloor(source, "real", metrics.minProfitFactor),
         profitFactorRatio,
         blockVolumeIncrementRatio,
       )
       if (scope === "global") activeVolumeIncrementByDirection[source.direction] = blockVolumeIncrementRatio
       const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
         source,
-        this.stageFloor(source, "real"),
+        this.stageFloor(source, "real", metrics.minProfitFactor),
         minimumSampleCount,
       )
       const performance = resolveBlockProfitFactorDecision({
-        defaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
         normalProfitFactor: blockNormalProfitFactor,
         observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
@@ -7648,7 +7648,7 @@ export class StrategyCoordinator {
         blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
         blockProfitFactorRatio: profitFactorRatio,
-        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         blockConfiguredMinimumProfitFactor,
         blockNormalProfitFactor,
         blockMinimumProfitFactor,
@@ -8000,17 +8000,17 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
         )
         const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-          this.stageFloor(source, "real"),
+          this.stageFloor(source, "real", metrics.minProfitFactor),
           profitFactorRatio,
           blockVolumeIncrementRatio,
         )
         const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
           source,
-          this.stageFloor(source, "real"),
+          this.stageFloor(source, "real", metrics.minProfitFactor),
           minimumSampleCount,
         )
         const performance = resolveBlockProfitFactorDecision({
-          defaultMinimumProfitFactor: this.stageFloor(source, "real"),
+          defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
           configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
           normalProfitFactor: blockNormalProfitFactor,
           observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
@@ -8096,7 +8096,7 @@ export class StrategyCoordinator {
           blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
           blockProfitFactorRatio: profitFactorRatio,
-          blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
+          blockDefaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
           blockConfiguredMinimumProfitFactor,
           blockNormalProfitFactor,
           blockMinimumProfitFactor,
@@ -8509,7 +8509,7 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
       )
       const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-        this.stageFloor(source, "real"),
+        this.stageFloor(source, "real", metrics.minProfitFactor),
         profitFactorRatio,
         blockVolumeIncrementRatio,
       )
@@ -8518,11 +8518,11 @@ export class StrategyCoordinator {
         scopedNormalProfitFactor ??
         resolveBlockNormalProfitFactor(
           source,
-          this.stageFloor(source, "real"),
+          this.stageFloor(source, "real", metrics.minProfitFactor),
           minimumSampleCount,
         )
       const performance = resolveBlockProfitFactorDecision({
-        defaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
         normalProfitFactor: blockNormalProfitFactor,
         observedProfitFactor: laneWindow && laneWindow.positionCostRatioCount > 0
@@ -8668,7 +8668,7 @@ export class StrategyCoordinator {
         blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
         blockProfitFactorRatio: profitFactorRatio,
-        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         blockConfiguredMinimumProfitFactor,
         blockNormalProfitFactor,
         blockMinimumProfitFactor,
