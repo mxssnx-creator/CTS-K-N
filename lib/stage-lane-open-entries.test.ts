@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { fillEmptyLaneSet, opensForNextStage, type LaneOpenPosition } from "./stage-lane-open-entries.ts"
+import type { StrategySetEntry } from "./strategy-coordinator.ts"
 
 const parent = "BTCUSDT|pattern|long"
 const laneKey = `${parent}#lastn-main:l0:s4p:m1p:a4`
@@ -9,7 +10,7 @@ test("a new stage set starts empty and is filled only with its open valid positi
   const set = {
     setKey: laneKey,
     parentSetKey: parent,
-    entries: [] as { id: string; profitFactor: number; positionState: string }[],
+    entries: [] as StrategySetEntry[],
     entryCount: 0,
   }
   const book: LaneOpenPosition[] = [
@@ -53,7 +54,7 @@ test("the next stage receives opens the parent already accepted, not the base ca
       { id: "low", profitFactor: 0.7, positionState: "open" },
     ],
   }, book)
-  const lane = { setKey: `${parentKey}#lastn-real:l0:s4p:m1p:a4`, parentSetKey: parentKey, entries: [] as { id: string }[], entryCount: 0 }
+  const lane = { setKey: `${parentKey}#lastn-real:l0:s4p:m1p:a4`, parentSetKey: parentKey, entries: [] as StrategySetEntry[], entryCount: 0 }
   const filled = fillEmptyLaneSet(lane, positions)
   assert.deepEqual(filled.kept, ["still-open"])
 })

@@ -124,7 +124,10 @@ const summary = (rows: Row[]) => rows
  */
 const asked = (scriptedMock: jest.Mock, packedMock: jest.Mock) => scripted()
   ? scriptedMock.mock.calls.map(call => (call[1] as string[]).length)
-  : packedMock.mock.calls.filter(call => Array.isArray(call[1]) && call[1].length >= LANES_PER_PARENT).map(call => (call[1] as string[]).length)
+  : packedMock.mock.calls
+    // Lane-key reads only. The change-only signature reads parent keys, never lane keys.
+    .filter(call => Array.isArray(call[1]) && call[1].length >= LANES_PER_PARENT && (call[1] as string[]).some(key => key.includes("#lastn-main:")))
+    .map(call => (call[1] as string[]).length)
 
 async function expandBoth(coordinator: any, sources: Array<{ setKey: string }>) {
   const clear = () => { ledgerReads.mockClear(); venueReads.mockClear(); paperLaneReads.mockClear(); venueLaneReads.mockClear() }
@@ -134,6 +137,9 @@ async function expandBoth(coordinator: any, sources: Array<{ setKey: string }>) 
   const groupedVenue = asked(venueLaneReads, venueReads)
 
   clear()
+  // The grouped run left each parent's result in the change-only memo. Without a new close the per-parent run
+  // would reuse it and evaluate nothing, so it starts cold to compare the same work.
+  coordinator._laneMemo.clear()
   const rows: Row[] = []
   let evaluated = 0
   for (const source of sources) {

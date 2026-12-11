@@ -67,11 +67,18 @@ function normalizeCountOptions(raw: unknown, label: string, maximum: number): St
 
 const uniqueValues = <T,>(values: readonly T[]): T[] => [...new Set(values)]
 
+/** Short window used when a stage leaves Short empty. */
+export const DEFAULT_STAGE_SHORT = 12
+
+const isEmptyChoice = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)
+
 function normalizeGrid(raw: StageBlockGrid): StageBlockGrid {
   const count = (maximum: number) => (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= maximum
   const polarity = (value: unknown): value is Polarity => value === "positive" || value === "negative"
-  const shortOptions = normalizeCountOptions(raw?.shortOptions, "Short", 200)
+  // An empty Short is the default Short 12, positive.
+  const shortOptions = normalizeCountOptions(isEmptyChoice(raw?.shortOptions) ? undefined : raw?.shortOptions, "Short", 200)
+  const shortEmpty = !shortOptions && isEmptyChoice(raw?.short)
   const minimalOptions = normalizeCountOptions(raw?.minimalOptions, "Last", 5)
   const polaritiesOf = (options: StageCountOption[]) => {
     const used = uniqueValues(options.filter(option => option.count > 0).map(option => option.polarity))
@@ -79,9 +86,11 @@ function normalizeGrid(raw: StageBlockGrid): StageBlockGrid {
   }
   const grid: StageBlockGrid = {
     long: gridValues(raw?.long, "Long", count(500)),
-    short: shortOptions ? uniqueValues(shortOptions.map(option => option.count)) : gridValues(raw?.short, "Short", count(200)),
+    short: shortOptions ? uniqueValues(shortOptions.map(option => option.count))
+      : shortEmpty ? [DEFAULT_STAGE_SHORT] : gridValues(raw?.short, "Short", count(200)),
     minimal: minimalOptions ? uniqueValues(minimalOptions.map(option => option.count)) : gridValues(raw?.minimal, "Last", count(5)),
-    shortPolarity: shortOptions ? polaritiesOf(shortOptions) : gridValues(raw?.shortPolarity, "Short condition", polarity),
+    shortPolarity: shortOptions ? polaritiesOf(shortOptions)
+      : shortEmpty || isEmptyChoice(raw?.shortPolarity) ? ["positive"] : gridValues(raw?.shortPolarity, "Short condition", polarity),
     minimalPolarity: minimalOptions ? polaritiesOf(minimalOptions) : gridValues(raw?.minimalPolarity, "Last condition", polarity),
     ...(shortOptions && { shortOptions }),
     ...(minimalOptions && { minimalOptions }),
@@ -102,7 +111,16 @@ export function stageBlockPolicies(raw: unknown): StageBlockPolicies {
     if (name === "end") continue
     const stage = LAST_N_STAGES.find(item => item === name)
     if (!stage) throw new Error("Unknown Last-N stage")
-    const policy = candidate as StageBlockPolicy
+    const given = candidate as StageBlockPolicy
+    // An empty Short is Short 12 (positive). An empty Long or Last is no window.
+    const policy: StageBlockPolicy = given && typeof given === "object" ? {
+      ...given,
+      long: isEmptyChoice(given.long) ? 0 : given.long,
+      short: isEmptyChoice(given.short) ? DEFAULT_STAGE_SHORT : given.short,
+      minimal: isEmptyChoice(given.minimal) ? 0 : given.minimal,
+      shortPolarity: isEmptyChoice(given.shortPolarity) ? "positive" : given.shortPolarity,
+      minimalPolarity: isEmptyChoice(given.minimalPolarity) ? "positive" : given.minimalPolarity,
+    } : given
     checkBlockPolicy(policy)
     const { grid, longMode, ...block } = policy
     if (longMode !== undefined && (stage === "base" || !["configured", "inherit", "none", "both"].includes(longMode))) {

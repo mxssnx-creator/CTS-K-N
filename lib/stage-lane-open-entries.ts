@@ -5,6 +5,9 @@ export interface LaneOpenPosition {
   id: string
   setKey?: string
   parentSetKey?: string
+  symbol?: string
+  direction?: "long" | "short"
+  indicationType?: string
   profitFactor?: number
   /** "open" is active. "closed", "new" and axis rows are not open positions. */
   status?: string

@@ -72,10 +72,15 @@ export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
   // Windows are disjoint and ordered oldest to newest: Long, then Short, then Last. A zero window bypasses its check.
   // Every window uses this stage's own minimum, so a later stage is stricter than the one before it.
-  // A positive Last clears that floor. A negative Last needs losses divided by gains to clear it.
-  const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,false);
-  const short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity,false,p.shortMinWins??0);
+  // A positive window clears that floor. A negative window validates when its positions are negative on average
+  // (net below zero); the stage floor is then held by the whole window's profit factor, not by that window.
+  // Ranges are decided sequentially, newest first: Last, then Short, then Long. The first range that does not
+  // qualify decides. Too few closes for the whole policy is insufficient, so it is never evaluated as a pass.
+  const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,p.minimalPolarity==='negative');
+  const short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity,p.shortPolarity==='negative',p.shortMinWins??0);
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
-  const rows=[long,short,minimal];const state:BlockResult["state"]=rows.some(w=>w.state==='unknown')?'unknown':rows.some(w=>w.state==='insufficient')?'insufficient':rows.every(w=>w.state==='qualified')?'qualified':'failed';
+  const ranges=[minimal,short,long];
+  const first=ranges.find(w=>w.state!=='qualified');
+  const state:BlockResult["state"]=ranges.some(w=>w.state==='unknown')?'unknown':pre.n<blockRequired(p)?'insufficient':first?first.state:'qualified';
   return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal};
 }

@@ -3077,6 +3077,11 @@ export function getStrategyCoordinator(
 /** A symbol whose strategy flow exceeds this is reported with its stage split. */
 const STRATEGY_FLOW_SLOW_SYMBOL_MS = 5_000
 
+/** One qualified lane of a parent Set: what its new Set is built from. */
+type LaneDecision = { setKey: string; parentSetKey: string; policyKey: string; stats: PosWindowStats; historySetKey: string; stageMin: number }
+/** A parent's lanes are evaluated again at least this often, even without a new close. */
+const LANE_MEMO_FULL_EVAL_MS = 5 * 60_000
+
 export class StrategyCoordinator {
   static forceNextSettingsReload(connectionId: string): number {
     const generation = Date.now()
@@ -3373,6 +3378,9 @@ export class StrategyCoordinator {
           id,
           setKey: String(position.strategy_set_key || position.strategySetKey || position.setKey || "").trim() || undefined,
           parentSetKey: String(position.parent_set_key || position.parentSetKey || "").trim() || undefined,
+          symbol: String(position.symbol || "").trim() || undefined,
+          direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
+          indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
           profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
@@ -3397,6 +3405,35 @@ export class StrategyCoordinator {
     const choices = this._coordinationSettings.lastNLaneChoices?.[stage]
     if (!choices?.length || sources.length === 0) return { sets: sources, evaluated: sources.length, blockEvaluated: 0 }
     const openBook = await this.laneOpenPositions(isPrehistoric)
+    // The book is indexed once. A lane reads only the opens on its own key and its parent's accepted ones,
+    // not the whole book per lane.
+    const openById = new Map<string, LaneOpenPosition>()
+    const openByKey = new Map<string, LaneOpenPosition[]>()
+    for (const position of openBook) {
+      openById.set(position.id, position)
+      for (const key of new Set([position.setKey, position.parentSetKey])) {
+        if (!key) continue
+        const list = openByKey.get(key)
+        if (list) list.push(position)
+        else openByKey.set(key, [position])
+      }
+    }
+    const parentOpens = new Map<string, LaneOpenPosition[]>()
+    const lanePositions = (source: StrategySet, laneKey: string): LaneOpenPosition[] => {
+      let fromParent = parentOpens.get(source.setKey)
+      if (!fromParent) {
+        const near: LaneOpenPosition[] = [...(openByKey.get(source.setKey) ?? [])]
+        for (const entry of source.entries ?? []) {
+          const position = openById.get(String(entry?.id || ""))
+          if (position) near.push(position)
+        }
+        fromParent = opensForNextStage(source, near)
+        parentOpens.set(source.setKey, fromParent)
+      }
+      const own = openByKey.get(laneKey)
+      return own ? fromParent.concat(own) : fromParent
+    }
+    const memberships: Array<{ positionId: string; setKey: string; parentSetKey: string }> = []
     const predecessor = LAST_N_STAGES.slice(0, LAST_N_STAGES.indexOf(stage)).reverse()
       .find(value => this._coordinationSettings.lastNLaneChoices?.[value].length)
     const retention = stageLastNRetention(choices)
@@ -3408,6 +3445,8 @@ export class StrategyCoordinator {
     const candidates: Array<{ source: StrategySet; setKey: string; parentSetKey: string; policy: BlockPolicy; historyKeys: string[] }> = []
     let evaluated = 0
     let blockEvaluated = 0
+    // Qualified lanes per parent evaluated this pass, kept so an unchanged parent is not evaluated again.
+    const decisionsByParent = new Map<string, LaneDecision[]>()
 
     // Each key's outcome ring is read once per expansion, however many lanes or batches reuse it.
     const countsAll = new Map<string, number>()
@@ -3461,8 +3500,24 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
-        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
-        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
+        // Overall minimum: the window's closed orders as a whole hold a profit factor of at least 1,
+        // whatever its negative windows did.
+        if (!(Number(stats.profitFactor) >= 1)) continue
+        const decision: LaneDecision = { setKey, parentSetKey, policyKey: blockPolicyKey(policy), stats, historySetKey, stageMin: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0) }
+        decisionsByParent.get(source.setKey)?.push(decision)
+        qualified.push({ row: buildLaneRow(source, decision), source })
+      }
+      publishQualified(qualified)
+      candidates.length = 0
+      await yieldStrategyScheduler(false, shouldContinue)
+    }
+
+    // The new Set starts empty. It is related to the parent, but the parent's
+    // positions are not copied. Only active opens already above 1 are added.
+    // Last-N for the next stage stays on the closed orders of this lane.
+    const buildLaneRow = (source: StrategySet, decision: LaneDecision): StrategySet => {
+        const { setKey, parentSetKey, stats, historySetKey } = decision
+        const ratio = stats.positionCostRatio
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
         // The new Set starts empty. It is related to the parent, but the parent's
         // positions are not copied. Only active opens already above 1 are added.
@@ -3471,20 +3526,20 @@ export class StrategyCoordinator {
           ...laneSource,
           entries: [],
           entryCount: 0,
-          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
-          lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
+          lastNLane: { stage, parentSetKey, policyKey: decision.policyKey, historySetKey },
           prevPos: stats,
           avgProfitFactor: ratio,
-          stageMinProfitFactor: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0),
+          stageMinProfitFactor: decision.stageMin,
           avgDrawdownTime: stats.avgDDT,
           avgDrawdownRatio: stats.drawdownRatio,
           rowEntryQualified: true,
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        const filled = fillEmptyLaneSet(row, opensForNextStage(source, openBook))
+        const filled = fillEmptyLaneSet(row, lanePositions(source, setKey))
+        for (const positionId of filled.kept) memberships.push({ positionId, setKey, parentSetKey: source.setKey })
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length
@@ -3496,8 +3551,9 @@ export class StrategyCoordinator {
           row.rowEvaluationWindow = stats.count
           row.rowRealizedProfitFactor = stats.profitFactor
         }
-        qualified.push({ row, source })
-      }
+        return row
+    }
+    const publishQualified = (qualified: ReadonlyArray<{ row: StrategySet; source: StrategySet }>) => {
       for (const { row, source } of qualified) {
           const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
             source.rowSourceSetKey ? coordIndex?.byCoordKey.get(source.rowSourceSetKey) : undefined
@@ -3515,8 +3571,6 @@ export class StrategyCoordinator {
           }
           sets.push(row)
       }
-      candidates.length = 0
-      await yieldStrategyScheduler(false, shouldContinue)
     }
 
     const parents: Array<{ source: StrategySet; parentSetKey: string; predecessorHistory: string[] }> = []
@@ -3536,6 +3590,48 @@ export class StrategyCoordinator {
       ).filter((key, index, list): key is string => Boolean(key) && list.indexOf(key) === index)
       parents.push({ source, parentSetKey, predecessorHistory })
     }
+    // Change-only evaluation. A parent whose closed orders (its own and its predecessors')
+    // did not change since its last evaluation keeps that result: no ring is read and nothing is evaluated.
+    // Its lane Sets are rebuilt from the current parent and refilled from the current open book every pass.
+    // A full evaluation still runs every few minutes, so nothing depends on a counter alone.
+    const memoConfig = [
+      stage, venue ? "venue" : "paper", venueMinimum, this._pfBaseFactor, this._pfIncreaseFactor,
+      metrics.minProfitFactor, metrics.maxDrawdownTime, metrics.maxDrawdownRatio ?? 0,
+      choices.map(policy => blockPolicyKey(policy)).join(";"), JSON.stringify(this._coordinationSettings.lastNBlocks ?? {}),
+    ].join("|")
+    const now = Date.now()
+    const memoKey = (source: StrategySet) => `${memoConfig}\u0000${source.setKey}\u0000${Number((source as { takeProfitMarketPct?: unknown }).takeProfitMarketPct) || 0}\u0000${Number(source.blockMinimumProfitFactor) || 0}`
+    // A lane's members are members of its parent too, so every close of a lane is also a close on the
+    // parent's predecessor keys: their closed counts are the whole signature.
+    const signatureKeys = (plan: { predecessorHistory: string[] }) => plan.predecessorHistory
+    const allSignatureKeys = [...new Set(parents.flatMap(signatureKeys))]
+    const closedNow = allSignatureKeys.length > 0
+      ? (await getStrategySetLedgerBatch(this.connectionId, allSignatureKeys, ["closed"], true).catch(() => null))?.closed ?? null
+      : {}
+    const venueNow = venue && allSignatureKeys.length > 0
+      ? await getLiveSetClosedCounts(this.connectionId, allSignatureKeys, true).catch(() => null)
+      : new Map<string, number>()
+    const signatureOf = (plan: { source: StrategySet; predecessorHistory: string[] }) => closedNow && venueNow
+      ? signatureKeys(plan).map(key => `${Number(closedNow[key]) || 0}/${venueNow.get(key) ?? 0}`).join(",")
+      : null
+    const signatures = new Map<string, string | null>()
+    const changedParents: typeof parents = []
+    let reused = 0
+    for (const plan of parents) {
+      const key = memoKey(plan.source)
+      const signature = signatureOf(plan)
+      const memo = this._laneMemo.get(key)
+      if (memo && signature !== null && memo.signature === signature && now - memo.at < LANE_MEMO_FULL_EVAL_MS) {
+        publishQualified(memo.decisions.map(decision => ({ row: buildLaneRow(plan.source, decision), source: plan.source })))
+        reused++
+        continue
+      }
+      signatures.set(plan.source.setKey, signature)
+      decisionsByParent.set(plan.source.setKey, [])
+      changedParents.push(plan)
+    }
+    parents.length = 0
+    parents.push(...changedParents)
     // Load every predecessor ring once. A lane's own closes are a subset of its parent's, so the
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
@@ -3545,6 +3641,8 @@ export class StrategyCoordinator {
     // for a lane, and the Set's entries stay the active opens, not those closes.
     for (const { source } of parents) {
       const key = source.setKey
+      // Only a Base Set uses its bucket window. A lane Set is new: too few own closes is invalid, never borrowed.
+      if (source.lastNLane) continue
       if (!source.lastNBootstrap?.length) continue
       if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
       paperAll.set(key, source.lastNBootstrap)
@@ -3622,7 +3720,58 @@ export class StrategyCoordinator {
       }
     }
     if (candidates.length > 0) await evaluateBatch()
+    for (const plan of parents) {
+      const signature = signatures.get(plan.source.setKey)
+      if (signature == null) continue
+      this._laneMemo.set(memoKey(plan.source), { signature, decisions: decisionsByParent.get(plan.source.setKey) ?? [], at: now })
+    }
+    if (this._laneMemo.size > 400_000) this._laneMemo.clear()
+    this._laneMemoStats = { stage, reused, evaluatedParents: parents.length }
+    await this.registerLaneMemberships(memberships, openById)
     return { sets, evaluated, blockEvaluated }
+  }
+
+  /** Last lane evaluation per parent Set, keyed by stage settings and parent. Reused only while its closes are unchanged. */
+  private readonly _laneMemo = new Map<string, { signature: string; decisions: LaneDecision[]; at: number }>()
+  private _laneMemoStats: { stage: LastNStage; reused: number; evaluatedParents: number } | null = null
+
+  /** Lane membership already written this process. The ledger is idempotent; this only saves the round trips. */
+  private readonly _laneMembers = new Set<string>()
+
+  /**
+   * An open position filled into a new lane Set joins that Set's ledger. When it closes, its result is booked to
+   * the lane Set's own ring, so the next stage evaluates this Set on its own closed orders, not the parent's.
+   */
+  private async registerLaneMemberships(
+    memberships: ReadonlyArray<{ positionId: string; setKey: string; parentSetKey: string }>,
+    openById: ReadonlyMap<string, LaneOpenPosition>,
+  ): Promise<void> {
+    const pending = memberships.filter(({ positionId, setKey }) => !this._laneMembers.has(`${positionId}\u0000${setKey}`))
+    if (pending.length === 0) return
+    const { recordStrategyPositionEntry } = await import("@/lib/pos-history")
+    for (let start = 0; start < pending.length; start += 64) {
+      await Promise.all(pending.slice(start, start + 64).map(async ({ positionId, setKey, parentSetKey }) => {
+        const position = openById.get(positionId)
+        if (!position?.symbol || !position.direction) return
+        try {
+          await recordStrategyPositionEntry({
+            connectionId: this.connectionId,
+            positionId,
+            entryId: `${positionId}:member:${setKey}`,
+            setKey,
+            parentSetKey,
+            symbol: position.symbol,
+            indicationType: position.indicationType || setKey.split("|")[1] || "unknown",
+            direction: position.direction,
+            countGlobalPosition: false,
+          })
+          this._laneMembers.add(`${positionId}\u0000${setKey}`)
+        } catch {
+          // Retried on the next pass; the entry id keeps it from being booked twice.
+        }
+      }))
+    }
+    if (this._laneMembers.size > 200_000) this._laneMembers.clear()
   }
 
   /**
