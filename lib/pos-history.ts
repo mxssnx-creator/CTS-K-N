@@ -1886,9 +1886,12 @@ export async function readMeasuredStrategySetOutcomes(
   connectionId: string,
   setKeys: string[],
   retention: number,
+  /** Filled with each Set's lifetime closed count, which keeps growing after the ring holds `retention` rows. */
+  closedCounts?: Map<string, number>,
 ): Promise<Map<string, string[]>> {
   const { closed } = await getStrategySetLedgerBatch(connectionId, setKeys, ["closed"], true)
   const keys = Object.keys(closed)
+  if (closedCounts) for (const key of keys) closedCounts.set(key, Number(closed[key]) || 0)
   return readExactSetOutcomeRings(keys, retention, key => strategySetResultRingKey(connectionId, key), rows => rows, true)
 }
 

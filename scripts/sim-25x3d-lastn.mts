@@ -4,7 +4,8 @@
  * validates becomes its own Set, and the next stage only sees that Set's entries.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices } from "../lib/disjoint-last-n.ts"
+import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices, stageLongMode } from "../lib/disjoint-last-n.ts"
+import { AXIS_MIN_PROFIT_FACTOR_DEFAULT } from "../lib/axis-performing.ts"
 import {
   evaluateIndicationFamilies,
   holdReturnPct,
@@ -21,7 +22,6 @@ import { replayDirectIndicationTypes, typeReplayWarmupMinutes } from "../lib/tra
 import { loadDirectIndicationSettings } from "../lib/trade-engine/indication-processor-fixed.ts"
 import { StepBasedIndicators } from "../lib/step-based-indicators.ts"
 import { deriveAdaptiveTrendProtection, deriveProtectionFromProfitFactor } from "../lib/strategy-coordinator.ts"
-import { axisLaneTrades, blockLaneTrades } from "../lib/trade-simulation/block-axis-variants.ts"
 import { progressLastNLanes, type LastNAdmittedTrade, type LastNStage } from "../lib/trade-simulation/last-n-stage-score.ts"
 
 const SYMBOLS = [
@@ -33,6 +33,9 @@ const SYMBOLS = [
 const COST = 0.08
 // SIM_DAYS up to 10, default 10. Bars are fetched in pages, so every timeframe covers the whole window.
 const DAYS = Math.min(10, Math.max(1, Number(process.env.SIM_DAYS) || 10))
+// SIM_WARMUP_DAYS: history before the trading window ("prehistoric" calculation). Its trades are evaluated by every
+// Last-N lane like any close, but never booked; only entries inside the last SIM_DAYS count.
+const WARMUP_DAYS = Math.min(10, Math.max(0, Number(process.env.SIM_WARMUP_DAYS) || 0))
 // SIM_INTERVALS: the timeframes to run. Default every one: 1m, 3m, 5m, 15m, 30m, 1h, 4h.
 const INTERVALS = (process.env.SIM_INTERVALS || "1m,3m,5m,15m,30m,1h,4h").split(",").map((value) => value.trim()).filter(Boolean)
 const INTERVAL_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000 }
@@ -41,8 +44,10 @@ const STAKE = 10
 // Every strategy overlay. A strategy is its own configuration, so its own Base Set.
 const STRATEGIES = (process.env.SIM_STRATEGIES || "normal,trailing-fixed,trailing-dynamic,dca").split(",").map((value) => value.trim()).filter(Boolean) as Strategy[]
 type Strategy = "normal" | "trailing-fixed" | "trailing-dynamic" | "block" | "dca"
-// Block and Axis are lanes of a normal configuration (lib/trade-simulation/block-axis-variants.ts), not a PnL overlay.
-// SIM_VARIANTS=none turns them off. The "block" strategy keeps the old x1.2 overlay for comparison only.
+// Block and Axis are variant Sets where the engine creates them: Axis from every Main Set, Block counts from every
+// Real Set (lib/trade-simulation/block-axis-variants.ts, engine functions). SIM_VARIANTS=none turns them off.
+// SIM_AXIS_FULL=1 runs the full Axis matrix instead of the performing lanes. The "block" strategy is the old x1.2
+// overlay, kept for comparison only.
 const VARIANTS = new Set((process.env.SIM_VARIANTS ?? "block,axis").split(",").map((value) => value.trim()).filter((value) => value && value !== "none"))
 
 interface Bar { t: number; c: number; o: number; h: number; l: number; v?: number }
@@ -388,7 +393,8 @@ function writeSignalMatrixStudy(study: Map<string, number[]>, start: number, end
 async function main() {
   // SIM_END pins the window so two runs (before and after a change) see the same bars.
   const end = Number(process.env.SIM_END) || Date.now()
-  const start = end - DAYS * 24 * 60 * 60_000
+  const tradeStart = end - DAYS * 24 * 60 * 60_000
+  const start = tradeStart - WARMUP_DAYS * 24 * 60 * 60_000
   const settings = normalizeFamilySettings({})
   const signalConfigs = buildSignalRangeConfigs()
   const blocks = ensureProcessingStageLastN({}, 4, "full")
@@ -562,32 +568,11 @@ async function main() {
     return
   }
 
-  if (VARIANTS.size > 0) {
-    const parents = new Map<string, typeof trades>()
-    for (const trade of trades) {
-      if (!trade.rule.endsWith("|normal")) continue
-      const key = `${trade.symbol}|${trade.type}|${trade.rule}|${trade.direction}`
-      const list = parents.get(key)
-      if (list) list.push(trade)
-      else parents.set(key, [trade])
-    }
-    let added = 0
-    for (const parent of parents.values()) {
-      const lanes = [
-        ...(VARIANTS.has("block") ? blockLaneTrades(parent, {
-          ratio: Number(process.env.SIM_BLOCK_RATIO ?? 0.2),
-          steps: Number(process.env.SIM_BLOCK_STEPS ?? 3),
-          pauseRatio: Number(process.env.SIM_BLOCK_PAUSE ?? 1),
-        }) : []),
-        ...(VARIANTS.has("axis") ? axisLaneTrades(parent, { positionCostPct: COST }) : []),
-      ]
-      for (const lane of lanes) {
-        const { variant: _variant, lane: _lane, volumeMultiplier: _volume, ...row } = lane
-        trades.push(row)
-        added++
-      }
-    }
-    process.stdout.write(`variants ${[...VARIANTS].join(",")} added ${added} lane trades from ${parents.size} normal configs\n`)
+  // Prehistoric warm-up: evaluated history, never booked.
+  if (WARMUP_DAYS > 0) {
+    let warm = 0
+    for (const trade of trades) if (trade.entryTime < tradeStart && trade.booked) { trade.booked = false; warm++ }
+    process.stdout.write(`warm-up ${WARMUP_DAYS}d: ${warm} history closes before ${new Date(tradeStart).toISOString()}\n`)
   }
 
   const seen = new Set<string>()
@@ -622,7 +607,17 @@ async function main() {
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
     positionCostPct: COST,
     stakeUsd: STAKE,
-    splitAt: start + (end - start) / 2,
+    splitAt: tradeStart + (end - tradeStart) / 2,
+    longModeByStage: Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLongMode(blocks, stage)])),
+    variants: {
+      ...(VARIANTS.has("axis") ? { axis: { performingOnly: process.env.SIM_AXIS_FULL !== "1", axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT } } : {}),
+      ...(VARIANTS.has("block") ? { block: {
+        maxStack: Number(process.env.SIM_BLOCK_STEPS_MAX ?? 6),
+        volumeRatio: Number(process.env.SIM_BLOCK_RATIO ?? 0.2),
+        incrementSteps: Number(process.env.SIM_BLOCK_STEPS ?? 3),
+        pauseRatio: Number(process.env.SIM_BLOCK_PAUSE ?? 1),
+      } } : {}),
+    },
   })
   const raw = bookStats(book)
   const families = [...new Set(book.map((trade) => trade.type))].sort()

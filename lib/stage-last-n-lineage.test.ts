@@ -1,0 +1,27 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { prepareStageLastNTape } from "./stage-last-n-lineage.ts"
+import type { BlockPolicy } from "../shared/cts-lastn/blocks.ts"
+
+const row = (pct: number) => `${pct}|0|0|${pct}|0.1`
+const policy: BlockPolicy = { long: 0, short: 4, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive", autoPfRatio: 1 }
+// Newest first: the evaluated Short 4, then the 24 older closes the auto PF calibrates on.
+const tapeWith = (older: number[]) => [0.5, 0.5, 0.5, 0.5, ...older].map(row)
+const mixed = Array.from({ length: 24 }, (_, i) => (i % 2 ? -0.2 : 0.3)) // PF 1.5
+const clean = Array.from({ length: 24 }, () => 0.3) // no losses
+const floorOf = (records: string[], total: number) => {
+  const decision = prepareStageLastNTape(records, 1.1, "test:held-floor", total)(policy)
+  assert.equal(decision.state, "qualified")
+  return Number(decision.stats?.blockDecision?.minPf)
+}
+
+test("the held auto-PF floor recalculates by the Set's lifetime closes, not the fixed tape length", () => {
+  const first = floorOf(tapeWith(mixed), 100)
+  assert.ok(Math.abs(first - (1.1 + 0.4 / 6)) < 1e-9)
+  // Same lifetime count: the floor is held even though the tape changed.
+  assert.equal(floorOf(tapeWith(clean), 100), first)
+  // Fewer new closes than the recalculation interval: still held.
+  assert.equal(floorOf(tapeWith(clean), 111), first)
+  // Enough new closes: recalculated on the current tape (no losses, so the +0.2 cap).
+  assert.ok(Math.abs(floorOf(tapeWith(clean), 112) - 1.3) < 1e-9)
+})

@@ -1941,6 +1941,7 @@ lib/stage-funnel-contract.ts
 lib/stage-lane-open-entries.test.ts
 lib/stage-lane-open-entries.ts
 lib/stage-lane-rules.test.ts
+lib/stage-last-n-lineage.test.ts
 lib/stage-last-n-lineage.ts
 lib/stage-pf-default-migration.ts
 lib/stage-row-snapshot.ts

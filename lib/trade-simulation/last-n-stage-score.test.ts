@@ -437,3 +437,42 @@ test("stress: a persistent edge raises PF at every stage until Live, with many o
   const none = run(0)
   assert.ok(none.every((row) => row.pf < 1.1), `no edge, no high PF: ${JSON.stringify(none)}`)
 })
+
+test("variant Sets appear where the engine creates them: Axis from Main, Block counts from Real, with their volumes", async () => {
+  const { ensureProcessingStageLastN, stageLastNChoices } = await import("../disjoint-last-n.ts")
+  const { MAIN_TRADE_STAGE_PF_DEFAULTS } = await import("../main-trade-profit-factor.ts")
+  const blocks = ensureProcessingStageLastN({}, 4, "full")
+  const policiesByStage = Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLastNChoices(blocks, stage)]))
+  let seed = 11
+  const rnd = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32)
+  const trades: import("../trade-simulation/last-n-stage-score.ts").LastNScoreTrade[] = []
+  for (let config = 0; config < 8; config++) {
+    for (let k = 0; k < 200; k++) {
+      const entryTime = k * 900_000 + config * 1000
+      const win = rnd() < 0.64
+      trades.push({
+        symbol: `S${config}`, type: "t", direction: config % 2 ? "short" : "long", rule: "r", coordinate: `S${config}|r|${config % 2 ? "short" : "long"}`,
+        entryTime, exitTime: entryTime + 1_800_000, booked: true,
+        netPct: win ? 0.3 + rnd() * 0.6 : -(0.3 + rnd() * 0.5),
+      })
+    }
+  }
+  const run = (variants?: Parameters<typeof progressLastNLanes>[0]["variants"]) => progressLastNLanes({
+    trades, policiesByStage, stages: LAST_N_STAGES, stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS, positionCostPct: 0.08, stakeUsd: 10, variants,
+  })
+  const plain = run()
+  const result = run({ axis: { performingOnly: true, axisMinProfitFactor: 1.2 }, block: { maxStack: 6 } })
+  const row = (stage: string) => result.stages.find((item) => item.stage === stage)!
+  assert.equal(row("base").variantBooks?.axis.sets, 0)
+  assert.ok((row("main").variantBooks?.axis.sets ?? 0) > 0, JSON.stringify(row("main").variantBooks))
+  assert.equal(row("main").variantBooks?.block.sets, 0)
+  assert.ok((row("real").variantBooks?.block.sets ?? 0) > 0, JSON.stringify(row("real").variantBooks))
+  assert.equal(row("real").variantBooks?.axis.sets, 0)
+  // Variant Sets are parents of the next stage, so the next stage evaluates more parents than without them.
+  const parentsOf = (progress: typeof result, stage: string) => progress.stages.find((item) => item.stage === stage)!.parents
+  assert.ok(parentsOf(result, "real") > parentsOf(plain, "real"))
+  assert.ok(parentsOf(result, "live") > parentsOf(plain, "live"))
+  // Long and Short coordinates both progress: nothing is netted.
+  const directions = new Set(result.admitted.filter((trade) => trade.stage === "live").map((trade) => trade.direction))
+  assert.deepEqual([...directions].sort(), ["long", "short"])
+})

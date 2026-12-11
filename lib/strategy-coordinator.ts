@@ -3469,13 +3469,15 @@ export class StrategyCoordinator {
     const countsAll = new Map<string, number>()
     const paperAll = new Map<string, string[]>()
     const exchangeAll = new Map<string, string[]>()
+    // Lifetime closed counts per Set: the held auto-PF floor recalculates as these grow.
+    const paperClosedAll = new Map<string, number>()
     const loadedKeys = new Set<string>()
     const ensureLoaded = async (wanted: string[]) => {
       const missing = [...new Set(wanted)].filter(key => !loadedKeys.has(key))
       if (missing.length === 0) return
       const counts = venue ? await getLiveSetClosedCounts(this.connectionId, missing, true) : new Map<string, number>()
       const [paper, exchange] = await Promise.all([
-        readMeasuredStrategySetOutcomes(this.connectionId, missing.filter(key => (counts.get(key) ?? 0) < venueMinimum), retention),
+        readMeasuredStrategySetOutcomes(this.connectionId, missing.filter(key => (counts.get(key) ?? 0) < venueMinimum), retention, paperClosedAll),
         readMeasuredLiveSetOutcomes(this.connectionId, counts, retention, venueMinimum),
       ])
       for (const [key, count] of counts) countsAll.set(key, count)
@@ -3496,11 +3498,11 @@ export class StrategyCoordinator {
       const tapes = new Map<string, StageLastNTape>()
       for (const key of keys) {
         const rows = paperAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`, paperClosedAll.get(key)) : () => ({ state: "unknown" }))
       }
       for (const key of keys) {
         const rows = exchangeAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `venue:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `venue:${this.connectionId}:${key}`, countsAll.get(key)) : () => ({ state: "unknown" }))
       }
       const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
