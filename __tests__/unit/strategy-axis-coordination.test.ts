@@ -438,6 +438,7 @@ describe("strategy position-count axis coordination", () => {
     "generates the complete enabled-axis configuration matrix (mask %i)",
     (mask) => {
       const coordinator = new StrategyCoordinator(`axis-matrix-${mask}`) as any
+      coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
       const enabled = (bit: number) => (mask & (1 << bit)) !== 0
       coordinator._coordinationSettings.axes = {
         prev: { enabled: enabled(0), maxWindow: 12 },
@@ -503,6 +504,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("uses closed PnLs and direction-specific live counts while rejecting a failed previous-PF window", () => {
     const coordinator = new StrategyCoordinator("axis-test") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: true, maxWindow: 4 },
       last: { enabled: true, maxWindow: 2 },
@@ -535,6 +537,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("emits the p0_l0_c0 no-filter baseline even without completed positions", () => {
     const coordinator = new StrategyCoordinator("axis-empty") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: true, maxWindow: 12 },
       last: { enabled: true, maxWindow: 4 },
@@ -549,6 +552,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("each materialized Main variant owns all its Axis children", () => {
     const coordinator = new StrategyCoordinator("axis-source-parent") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 }, last: { enabled: false, maxWindow: 0 },
       cont: { enabled: true, maxWindow: 1 }, pause: { enabled: false, maxWindow: 0 },
@@ -569,6 +573,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("ignores the legacy output budget and emits every Continuous combination", () => {
     const coordinator = new StrategyCoordinator("axis-budget") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -582,6 +587,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("refreshes cached axis projections when the per-Set volume ratio changes", () => {
     const coordinator = new StrategyCoordinator("axis-volume-refresh") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -610,6 +616,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("inherits only the exact parent direction and its independent open count", () => {
     const coordinator = new StrategyCoordinator("axis-direction-lineage") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -648,6 +655,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("fails closed when an axis parent has no valid indication direction", () => {
     const coordinator = new StrategyCoordinator("axis-invalid-direction") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -859,99 +867,4 @@ describe("strategy position-count axis coordination", () => {
     expect(counts).toEqual({ real: 1, live: 1, liveEvaluated: 5000 })
   })
 
-  test("combines pos-count Sets per exact Base and direction without hedging", async () => {
-    const coordinator = new StrategyCoordinator("combine-pos") as any
-    const longA = {
-      setKey: "BTCUSDT:direction:long#axis:p4_l1_c1_opos_dlong",
-      parentSetKey: "BTCUSDT:direction:long",
-      direction: "long" as const,
-      variant: "default" as const,
-      axisWindows: { prev: 4, last: 1, cont: 1, pause: 0, direction: "long", outcome: "pos", axisKey: "p4_l1_c1_opos_dlong" },
-      posCountsVolumeRatio: 0.02,
-      avgProfitFactor: 2.0,
-      avgConfidence: 0.9,
-      avgDrawdownTime: 10,
-      entryCount: 3,
-      entries: [{ id: "e", sizeMultiplier: 0.05, leverage: 1, positionState: "new", profitFactor: 2, drawdownTime: 10, confidence: 0.9 }],
-      indicationType: "direction",
-    }
-    const longB = {
-      ...longA,
-      setKey: "BTCUSDT:direction:long#axis:p4_l2_c2_opos_dlong",
-      posCountsVolumeRatio: 0.02,
-      entryCount: 2,
-      avgProfitFactor: 1.5,
-      entries: [{ id: "e2", sizeMultiplier: 0.06, leverage: 1, positionState: "new", profitFactor: 1.5, drawdownTime: 12, confidence: 0.85 }],
-    }
-    const shortA = {
-      ...longA,
-      setKey: "BTCUSDT:direction:long#axis:p4_l1_c1_opos_dshort",
-      direction: "short" as const,
-      posCountsVolumeRatio: 0.02,
-      avgProfitFactor: 1.8,
-      entries: [{ id: "e3", sizeMultiplier: 0.04, leverage: 1, positionState: "new", profitFactor: 1.8, drawdownTime: 11, confidence: 0.88 }],
-    }
-    const nonAxis = { setKey: "BTCUSDT:direction:long", direction: "long" as const, variant: "default" as const, avgProfitFactor: 1.2 }
-    const input = [longA, longB, shortA, nonAxis]
-
-    const result = await coordinator.combinePosCountAxisSets(input, "BTCUSDT")
-
-    // Non-axis set passes through unchanged
-    expect(result).toContainEqual(nonAxis)
-
-    // The same Base parent owns one combined row for each direction.
-    const axisResults = result.filter((s: any) => !!(s.axisWindows?.direction))
-    expect(axisResults).toHaveLength(2)
-
-    const combinedLong = axisResults.find((s: any) => s.direction === "long")
-    const combinedShort = axisResults.find((s: any) => s.direction === "short")
-    expect(combinedLong).toBeDefined()
-    expect(combinedLong.setKey).toBe("BTCUSDT:direction:long#poscounts:combined:long")
-    expect(combinedLong.combinedPosCounts).toBe(true)
-    expect(combinedLong.accumulatedSetKeys).toEqual([longA.setKey, longB.setKey])
-    expect(combinedLong.posCountsVolumeRatio).toBeCloseTo(0.04, 4)
-    expect(combinedLong.sizeMultiplier).toBeCloseTo(0.04, 4)
-    expect(combinedLong.posCountsLongSetCount).toBe(2)
-    expect(combinedLong.posCountsShortSetCount).toBe(0)
-    expect(combinedLong.posCountsNetSetCount).toBe(2)
-    expect(combinedShort).toMatchObject({
-      setKey: "BTCUSDT:direction:long#poscounts:combined:short",
-      parentSetKey: "BTCUSDT:direction:long",
-      combinedPosCounts: true,
-      posCountsLongSetCount: 0,
-      posCountsShortSetCount: 1,
-      posCountsNetSetCount: 1,
-      posCountsTargetFlat: false,
-      posCountsVolumeRatio: 0.02,
-      sizeMultiplier: 0.02,
-    })
-  })
-
-  test("keeps equal long and short pos-count rows independently", async () => {
-    const coordinator = new StrategyCoordinator("combine-flat") as any
-    const axis = (direction: "long" | "short") => ({
-      setKey: `BTCUSDT:direction:${direction}#axis:p4_l1_c1_opos_d${direction}`,
-      parentSetKey: "BTCUSDT:direction:shared",
-      direction,
-      variant: "default" as const,
-      axisWindows: { prev: 4, last: 1, cont: 1, pause: 0, direction, outcome: "pos", axisKey: `p4_l1_c1_opos_d${direction}` },
-      posCountsVolumeRatio: 0.02,
-      avgProfitFactor: 2,
-      avgConfidence: 0.9,
-      avgDrawdownTime: 10,
-      entryCount: 1,
-      entries: [],
-      indicationType: "direction",
-    })
-    const result = await coordinator.combinePosCountAxisSets([axis("long"), axis("short")], "BTCUSDT")
-    expect(result).toHaveLength(2)
-    expect(result.map((set: StrategySet) => set.direction).sort()).toEqual(["long", "short"])
-    expect(result.every((set: StrategySet) =>
-      set.combinedPosCounts === true &&
-      set.posCountsTargetFlat === false &&
-      set.posCountsNetSetCount === 1 &&
-      set.posCountsVolumeRatio === 0.02 &&
-      set.accumulatedSetKeys?.length === 1
-    )).toBe(true)
-  })
 })

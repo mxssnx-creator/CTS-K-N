@@ -294,6 +294,7 @@ __tests__/unit/inline-local-redis.test.ts
 __tests__/unit/instaforex-base-connection.test.ts
 __tests__/unit/install-deployment-contract.test.ts
 __tests__/unit/lane-closed-counts.test.ts
+__tests__/unit/lane-set-own-closes.test.ts
 __tests__/unit/last-n-caps-wiring.test.ts
 __tests__/unit/last-n-default-grid-modes.test.ts
 __tests__/unit/last-n-grouped-own-close-reads.test.ts
@@ -1244,6 +1245,7 @@ components/statistics/direct-trade-statistics.tsx
 components/statistics/family-performance-panel.tsx
 components/statistics/indication-analytics-dashboard.tsx
 components/statistics/preset-trade-stats.tsx
+components/statistics/stage-floor-stats.tsx
 components/statistics/statistics-section-nav.tsx
 components/statistics/strategy-performance-table.tsx
 components/stats/simulated-book-panel.tsx
@@ -1317,6 +1319,7 @@ docs/REMOTE-CHISEL-WORKMODE.md
 docs/REMOTE-TAILSCALE-PULL-AGENT.md
 docs/SPECIAL-VST-7D-8S-VALIDATION-2026-08-15.md
 docs/STAGE-FUNNEL-AND-PROCESSING.md
+docs/STAGES-WORKLIST.md
 docs/audit/round5-findings.md
 docs/auto-pf-calibration.md
 docs/baseline/STABLE-BASELINE-2026-09-19.md
@@ -1503,6 +1506,7 @@ lib/auto-backup.ts
 lib/auto-hold-time.ts
 lib/auto-indication-engine.ts
 lib/auto-pf-cache.ts
+lib/axis-performing.ts
 lib/backtest-engine.ts
 lib/backup-system.ts
 lib/base-connection-credentials.ts
@@ -1730,7 +1734,11 @@ lib/indication-calculator.ts
 lib/indication-config-manager.ts
 lib/indication-configuration-counts.ts
 lib/indication-evaluator.ts
+lib/indication-families.test.ts
+lib/indication-families.ts
 lib/indication-lane-identity.ts
+lib/indication-optimal-pause.test.ts
+lib/indication-optimal-pause.ts
 lib/indication-range-calculator.ts
 lib/indication-sets-processor.ts
 lib/indication-state-manager.ts
@@ -1807,6 +1815,7 @@ lib/overall-control-orders.ts
 lib/overview-poller.ts
 lib/performance-dashboard.ts
 lib/performance-profiler.ts
+lib/performing-project-indications.ts
 lib/persistent-paths.ts
 lib/portfolio-analytics.ts
 lib/portfolio-risk-budget.ts
@@ -1818,6 +1827,7 @@ lib/position-calculator.ts
 lib/position-cost.ts
 lib/position-data-retrieval.ts
 lib/position-flow-coordinator.ts
+lib/position-hold-auto.test.ts
 lib/position-hold-time.ts
 lib/position-manager.ts
 lib/position-monitor.ts
@@ -1857,6 +1867,8 @@ lib/pseudo-positions-coordinator.ts
 lib/quickstart-bootstrap-state.ts
 lib/quickstart-change-detection.ts
 lib/quickstart-timeouts.ts
+lib/range-indication-grids.test.ts
+lib/range-indication-grids.ts
 lib/rate-limiter.ts
 lib/real-closed-window.ts
 lib/real-trade-gates.ts
@@ -1908,6 +1920,8 @@ lib/signal-historic-eval.ts
 lib/signal-indication.ts
 lib/signal-orthogonal-sources.ts
 lib/signal-position-policy.ts
+lib/signal-range-sets.test.ts
+lib/signal-range-sets.ts
 lib/signal-source-optimizer.ts
 lib/signal-source-registry.ts
 lib/signal-source-validation-store.ts
@@ -1924,9 +1938,15 @@ lib/sqlite-bulk-operations.ts
 lib/sse-client.ts
 lib/stage-funnel-contract.cjs
 lib/stage-funnel-contract.ts
+lib/stage-lane-open-entries.test.ts
+lib/stage-lane-open-entries.ts
+lib/stage-lane-rules.test.ts
+lib/stage-last-n-lineage.test.ts
 lib/stage-last-n-lineage.ts
 lib/stage-pf-default-migration.ts
 lib/stage-row-snapshot.ts
+lib/stage-set-validated.test.ts
+lib/stage-set-validated.ts
 lib/startup-coordinator.ts
 lib/startup-diagnostics.ts
 lib/startup-validation.ts
@@ -2013,17 +2033,23 @@ lib/trade-engine/type-measurement.ts
 lib/trade-execution-orchestrator.ts
 lib/trade-history.ts
 lib/trade-protection-contract.ts
+lib/trade-simulation/block-axis-variants.test.ts
+lib/trade-simulation/block-axis-variants.ts
 lib/trade-simulation/gate-explain.ts
 lib/trade-simulation/last-n-stage-score.test.ts
 lib/trade-simulation/last-n-stage-score.ts
 lib/trade-simulation/last-n-window-order.test.ts
 lib/trade-simulation/ledger.ts
+lib/trade-simulation/signal-replay.test.ts
+lib/trade-simulation/signal-replay.ts
 lib/trading-pair-keys.ts
 lib/trading-round-trip-cost.cjs
 lib/trading-round-trip-cost.ts
 lib/trading.ts
 lib/trailing-activation.ts
 lib/trailing-settings.ts
+lib/trend-break-situation.test.ts
+lib/trend-break-situation.ts
 lib/trend-indication.ts
 lib/ttl-single-flight.ts
 lib/types-auto-optimal.ts
@@ -2102,6 +2128,7 @@ scripts/baseline/simulate-24h-portfolio.ts
 scripts/benchmark-direct-trade-symbol-coordination.cjs
 scripts/bingx-comprehensive-test.mjs
 scripts/bingx-x02-vst-baseline.ts
+scripts/block-axis-study.mts
 scripts/bootstrap-install.sh
 scripts/build-24h-report.mjs
 scripts/build-direct-trade-replay-report.mjs
@@ -2222,6 +2249,8 @@ scripts/service-control.sh
 scripts/setup-github-cli.sh
 scripts/short-range-capture.ts
 scripts/short-range-research.ts
+scripts/sim-25x3d-lastn.mts
+scripts/sim-all-50x3d.mts
 scripts/simulate-last-6h.ts
 scripts/simulate-signal-source-ranking.ts
 scripts/simulate-trade-window.ts

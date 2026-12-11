@@ -288,6 +288,34 @@ describe("Real-stage Block overlays", () => {
     )).toBe(true)
   })
 
+  test("keeps every Long and Short Set independently (no netting) and drops Sets not above PF 1", async () => {
+    const coordinator = new StrategyCoordinator(`${connectionId}-no-netting`) as any
+    coordinator._coordinationSettings.variants.block = false
+    coordinator._coordinationSettings.realEvalPosCount = 1
+    coordinator.getOpenLiveSetKeys = jest.fn(async () => new Set<string>())
+    coordinator.buildIndependentBlockCountOverlaysForReal = jest.fn(async () => [])
+    coordinator.buildScopedBlockOverlaysForReal = jest.fn(async () => [])
+    coordinator.buildActiveRealBlockOverlaysForReal = jest.fn(async () => [])
+    const sets: StrategySet[] = [
+      { ...source("BTCUSDT:direction:cfg-a", "long"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-b", "long"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-c", "short"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-d", "short"), parentSetKey: "BTCUSDT:direction" },
+      { ...source("BTCUSDT:direction:cfg-weak", "long"), parentSetKey: "BTCUSDT:direction", avgProfitFactor: 1 },
+    ]
+    const evaluated = await coordinator.evaluateRealSets("BTCUSDT", sets, undefined, {
+      prevPosCount: 0, prevLosses: 0, lastPosCount: 0, lastWins: 0, lastLosses: 0, continuousCount: 0,
+      perSymbolOpen: { BTCUSDT: 0 },
+      perSymbolOpenByDir: { BTCUSDT: { long: 0, short: 0 } },
+      perSymbolLiveOpenByDir: { BTCUSDT: { long: 0, short: 0 } },
+      activeStrategySetKeysBySymbol: { BTCUSDT: [] },
+      liveTradingEnabled: false,
+    })
+    const raw = evaluated.sets.filter((set: StrategySet) => set.rowStage !== "real").map((set: StrategySet) => set.setKey).sort()
+    expect(raw).toEqual(["BTCUSDT:direction:cfg-a", "BTCUSDT:direction:cfg-b", "BTCUSDT:direction:cfg-c", "BTCUSDT:direction:cfg-d"])
+    expect(evaluated.sets.every((set: StrategySet) => set.avgProfitFactor > 1)).toBe(true)
+  })
+
   test("evaluates and retains every Real candidate despite legacy cap fields", async () => {
     const coordinator = new StrategyCoordinator(`${connectionId}-post-eval-boundary`) as any
     coordinator._coordinationSettings.variants.block = false
@@ -397,12 +425,12 @@ describe("Real-stage Block overlays", () => {
       metadata: { direction: "long", signal: signalRisk },
     }])
 
-    expect(result.sets).toHaveLength(162)
+    expect(result.sets).toHaveLength(81)
     const standardSets = result.sets.filter((set) => !set.trailingProfile)
     const trailingSets = result.sets.filter((set) => set.trailingProfile?.mode === "signal_dynamic")
     expect(standardSets).toHaveLength(27)
-    expect(trailingSets).toHaveLength(135)
-    expect(new Set(result.sets.map((set) => set.setKey)).size).toBe(162)
+    expect(trailingSets).toHaveLength(54)
+    expect(new Set(result.sets.map((set) => set.setKey)).size).toBe(81)
     const standard = standardSets.find((set) =>
       set.signalRisk?.configId === "tp1_00:slr0_50:standard")
     const trailing = trailingSets.find((set) =>
@@ -518,7 +546,7 @@ describe("Real-stage Block overlays", () => {
       invalidateSignalSettingsCache()
       const trailingOnly = await (new StrategyCoordinator(`${connectionId}-trailing-only`) as any)
         .createBaseSets("BTCUSDT", [indication])
-      expect(trailingOnly.sets).toHaveLength(135)
+      expect(trailingOnly.sets).toHaveLength(54)
       expect(trailingOnly.sets.every((set: StrategySet) =>
         set.trailingProfile?.mode === "signal_dynamic")).toBe(true)
 

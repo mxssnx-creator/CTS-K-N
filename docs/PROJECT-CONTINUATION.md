@@ -1,3 +1,53 @@
+## 2026-12-11 — Mark join restored, performing Axis, Signal trailing pruned
+
+The join-at-entry change (f8ed7e1) is reverted. A parent position joins a lane's Set once it is open and its mark is above 1, as before, in the engine (`fillEmptyLaneSet`, `isActiveValidOpen`) and the sim (`SIM_JOIN=entry` keeps the other model as an opt-in). Sim, 25 symbols, 5m/15m/1h, 10 days to Dec 10 17:00, PF from entry: Base 1.714 (164,845 orders), Main 1.61 (80,199), Real 1.667 (31,316), Live 1.639 (11,224). With entry joins the same window was 0.878 / 0.785 / 0.807 / 0.685. Counted from the moment a position joins (mark above 1), the same orders are 0.892 / 0.839 / 0.859 / 0.859: most of the profit is made before the join.
+
+Performing Axis (`lib/axis-performing.ts`): by default only the Axis lane prev 4 / last 1 after a losing close runs, and its prev window must reach the Axis min PF (default 1.2, at least the stage floor). Real study: 1.65 then 1.28. Settings `axisPerformingOnly` and `axisMinProfitFactor` are in the settings API and the Strategy tab.
+
+Signal matrix study (8 sources x 162 configs x 2 directions, select Nov 30 - Dec 5, validate Dec 5 - 10): 1,284 of 2,592 lanes had PF above 1 in the first half and none in the second. Trailing distances 1.6-2.4% lost more per order than both the standard exit and the 0.8/1.2% trails on both halves, so the matrix stops at 1.2% (81 configs). Sources and take-profit values ranked differently in each half, so they are unchanged; the per-config gate (12 bootstrap, min PF 1.25, 16-result disable) stays the protection.
+
+## 2026-12-11 — Complete sim by default, engine Signal, Block/Axis study, regime check
+
+The Last-N sim now runs every timeframe (1m, 3m, 5m, 15m, 30m, 1h, 4h) over 10 days by default, the engine's direct indication types through the engine's own replay on 1-minute bars (`SIM_DIRECT=0` turns it off), and the engine Signal (`lib/trade-simulation/signal-replay.ts`: `evaluateSignalCandles`, its stop/target/strength/confidence gates and the dynamic trailing tick). On one venue tape every established source reads the same 1-minute candles, so the consensus is that one evaluation; venue disagreement is not simulated. The old dominated-direction stand-in is `signal_range` and now uses each config's own exit and take-profit ladder. `SIM_SIGNAL_GRID=full` adds the 162-config Signal grid; `SIM_STUDY=signal` runs only the grid with a select/validate split. `SIM_SYMBOLS` limits the symbols.
+
+Signal study (25 symbols, 10 days): no config clears PF 1 on both halves; the default is 0.889 then 0.748 (about 1,700 orders a day).
+
+Block/Axis study on the stage Sets (`scripts/block-axis-study.mts`, select Nov 30 - Dec 7, validate after): at Real the Axis lane p4_l1_oneg (prev 4 PositionCost ratio >= 1.2, last close negative) gives PF 1.65 then 1.28 (1,485 / 866 orders). Block with pause ratio 4 beats the stage Set on both halves at Main (0.98 / 0.76 against 0.86 / 0.69) and Real (1.07 / 0.78 against 0.85 / 0.70). Defaults are unchanged: one period chose them.
+
+Regime check (15m, same code): Nov 25 - Dec 5 gives Base 1.652, Main 2.451, Real 2.584, Live 1.605 (99 Live orders); Nov 30 - Dec 10 gives 0.947, 0.696, 0.668, 0.463. Per-policy books show the same: a period where a config's results persist lifts PF at every stage, the next one reverses it. There is no causal leak: the strong days stay strong whether they open or close the window.
+
+## 2026-12-11 — Full sim with entry joins; Block floors and Real Block fallback
+
+Full rerun with joins at entry (the default now): 10 days, 25 symbols, 5m+15m+1h, every configuration (1,048,735 raw trades, PF 0.888, 30,685 Base Sets). Base 313,753 orders PF 0.878, Main 150,123 PF 0.785, Real 45,641 PF 0.807, Live 9,992 PF 0.685. With entry joins PF from entry and from join are the same, and it is below 1 at every stage: these indications have no persistent edge on this period, so the stages cannot lift PF (the CTS-H reference states this). The planted-edge stress test shows the engine does lift PF when an edge exists.
+
+`block-stage-floor` expected the fixed 1.25/1.15 window floors that c631c6b removed on purpose (the stage minimum is the window floor); the test now checks the stage minimum. The Real Block overlays called `stageFloor(source, "real")` without the caller's metrics, so a set without its own take-profit used the connection default instead of the passed Real minimum; all twelve calls now pass `metrics.minProfitFactor` as the fallback, as Base and Main do.
+
+The sim's `block` strategy was a PnL x1.2 overlay. Block and Axis are now lanes of each normal configuration (`lib/trade-simulation/block-axis-variants.ts`): Block Count C at 1 + C x ratio x step with the engine lifecycle (win pauses C x pauseRatio entries and resets the step; C non-positive closes raise it), Axis lanes (prev, last, outcome) filtered on the parent's earlier closes. Each lane is its own Set. `SIM_VARIANTS=none` turns them off.
+
+15m, 10 days, 25 symbols: parent (normal) raw PF 0.929, Block 0.816 (127,773 trades), Axis 0.998 (300,040). Stage PF stays below 1 for all three (Block Real 1.062 on 161 orders, Axis Live 1.095 on 7, too few to read). The Block step-up after losses enlarges losing streaks on data without an edge: steps 1 gives raw PF 0.834 and 14% lower drawdown than the default 3. That is one period without validation, so the engine defaults are unchanged. `SIM_BLOCK_STEPS`, `SIM_BLOCK_RATIO` and `SIM_BLOCK_PAUSE` set the sim's Block lifecycle.
+
+## 2026-12-11 — A lane is judged on its stage's Set, and the sim runs every configuration
+
+A lane is evaluated on its stage's Set (the parent's closed orders), within that lane's own policy. It is no longer judged on its own closes first: a lane judged on its own closes froze for good once they failed, because a failed lane takes no entry, so its closes never change. Its own closes are the tape of the next stage, where it is the Set. The expansion reads no lane key at all now.
+
+The Last-N trade sim keeps one Base Set per configuration (symbol, timeframe, indication config, strategy, direction), as live does, over every timeframe in `SIM_INTERVALS` (paged bars with OHLC) and every strategy (normal, trailing-fixed, trailing-dynamic, block, dca). `SIM_COORD=family` restores the earlier per-family grouping; `SIM_JOIN=entry` makes a lane take positions at entry instead of once their mark is above 1.
+
+10 days, 25 symbols, 5m+15m+1h, 5 strategies (1,048,735 raw trades, PF 0.888, 30,685 Base Sets), PF from entry: Base 1.686, Main 1.535, Real 1.662, Live 1.645 (14,925 Live orders). PF from the join point (where a new stage's order would open) is below 1 at every stage (0.927, 0.845, 0.895, 0.910). As the CTS-H stage reference states, PF holds through the stages only when Base has a persistent edge; these indications do not show one out of sample.
+
+## 2026-12-11 — Independent stage listings, sequential Last-N ranges, change-only evaluation
+
+Each new stage Set starts empty and is filled only with the related parent's active open positions above 1, on its own lane. A filled position joins the lane Set's ledger, so its close is booked to that Set's own listing. A lane Set never borrows a closed window: too few own closes is insufficient, so it is not valid. Ranges are decided in sequence (Last, then Short, then Long). A negative range validates when its positions are negative on average. The whole window must also hold a profit factor of at least 1 on top of the stage or take-profit floor. An empty Short is Short 12, positive. A parent's lanes are evaluated again only when its closed counts change, with a full evaluation at least every 5 minutes. No child cap is applied.
+
+10-day sim (25 symbols, 15m, causal, raw 19,021 trades at PF 0.893): Base 31,128 lanes, 7,023 closed orders, PF 1.843. Main 67,472 / 4,554 / 1.747. Real 34,896 / 2,171 / 1.503. Live 10,146 / 842 / 0.875. Compared with the previous run (different raw trades after main added indications): Real PF rose from 1.181 and Live from 0.562, and orders rose at every stage. Live is still below 1 out of sample.
+
+## 2026-12-10 — Lane Sets fill from the parent's active entries, at the moment they are valid
+
+A later-stage lane Set (under a Main or Real lane) now fills only from its parent lane Set's current active entries. Positions keep their Base key when they open, so the old key match never found them and Real/Live Sets stayed empty. A lane under a Base Set still fills from that Base Set's open positions. Every pass starts empty and takes the open positions above 1 at that moment. In the sim, a position joins a new Set when its mark first goes above 1 and only if the lane is valid then; a position never above 1 while open joins nothing. 25 symbols, 10 days, 15m (raw 14,501 orders, PF 0.858): closed PF counted from entry, as the ledger books it, Base 1.919 (3,333), Main 2.051 (1,790), Real 1.181 (606), Live 0.562 (125). Counted from the join price, what a new order opened at the join would earn, Base 0.938, Main 1.068, Real 0.616, Live 0.321. The difference is the gain each position already had when it joined.
+
+## 2026-12-10 — New stage Sets start empty and evaluate their own closed orders
+
+At every stage a validated lane becomes a new Set that starts empty. It is never filled with the parent Set's entries or a copy of the window that cleared. It takes the active valid open positions (open on the lane or its parent, mark above 1) on every pass, and each one is registered as a member of the new Set, so its close is booked to that Set's own ring. The next stage evaluates the Set only on those closed orders; too few is not evaluated. The paper score and `progressLastNLanes` follow the same rule causally: an entry belongs to a lane's new Set only if the lane was valid at that entry, and an open position is never read as a close. Retest, 25 symbols, 3 days, same cached bars: the old window copy booked Base 400 orders at PF 1.505 (Main 1.578, Real 1.602, Live 1.604), but those were the closes that validated the lanes. The empty Sets book Base 111 closed orders at PF 0.57 plus 98 open orders above 1 (90 dropped at or under 1), Main 7 closed at PF 0.093; Real and Live do not yet have enough own closes in 3 days.
+
 ## 2026-12-10 — After PF rises with the stage again
 
 The open fill had become the scoring tape, so the stage profit factor was either infinite or stuck. A new Set is still created empty and filled only with opens above 1. The profit factor is the validating window, each order once. On the 25-symbol, 3-day book that is Base 1.505, Main 1.540, Real 1.555, Live 1.556. The lowest window ratio rises with the floor: 1.102, 1.113, 1.126, 1.138. The raw book is still a loss, profit factor 0.646.

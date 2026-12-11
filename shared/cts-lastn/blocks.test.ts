@@ -25,9 +25,13 @@ test('all requested signed combinations are distinct and agree with an independe
       const positive=(a:number[],floor:number)=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gp>gl&&(gl===0||gp/gl>=floor)};
       // The configured stage minimum is the floor of Long, Short and Last. 1.1 is not raised.
       const floor=1.1;
-      const negativeLast=(a:number[])=>{const gp=a.reduce((s,v)=>s+Math.max(v,0),0),gl=a.reduce((s,v)=>s+Math.max(-v,0),0);return gl>gp&&gl>=gp*floor};
+      // A negative range validates when its positions are negative on average.
+      const negativeLast=(a:number[])=>a.length===0||a.reduce((s,v)=>s+v,0)<0;
       const long=values.slice(p.short+p.minimal,p.short+p.minimal+p.long),short=values.slice(p.minimal,p.minimal+p.short),minimal=values.slice(0,p.minimal);
-      const pass=positive(long,floor)&&(p.shortPolarity==='positive'?positive(short,floor):positive(short.map(value=>-value),floor))&&(p.minimalPolarity==='positive'?positive(minimal,floor):negativeLast(minimal));
+      const pooled=[long,...(p.shortPolarity==='positive'?[short]:[]),...(p.minimalPolarity==='positive'?[minimal]:[])].flat();
+      const pgp=pooled.reduce((s,v)=>s+Math.max(v,0),0),pgl=pooled.reduce((s,v)=>s+Math.max(-v,0),0);
+      const pooledOk=!(p.long>0||p.short>0)||pooled.length<4||(pgl>0?pgp/pgl>=1:pgp>0);
+      const pass=positive(long,floor)&&(p.shortPolarity==='positive'?positive(short,floor):negativeLast(short))&&(p.minimalPolarity==='positive'?positive(minimal,floor):negativeLast(minimal))&&pooledOk;
       assert.equal(r.state==='qualified',pass);
     }
   }

@@ -90,7 +90,7 @@ describe("Common catalogue and registry", () => {
   test("every ported type maps to a registered CTS-A-O rule and its parameters", () => {
     const nativeIds = new Set(REVERSAL_TACTICS.map(tactic => `trendReversal-${tactic.id}`))
     const imported = COMMON_CATALOG.filter(entry => !nativeIds.has(entry.type))
-    expect(imported).toHaveLength(123)
+    expect(imported).toHaveLength(126)
     expect(COMMON_CATALOG.filter(entry => nativeIds.has(entry.type)).map(entry => entry.type)).toEqual([...nativeIds])
     for (const entry of imported) {
       const mapping = NEW_RULE_MAPPINGS[entry.type]

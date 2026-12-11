@@ -1,4 +1,12 @@
 import { holdLimitsSignature } from "@/lib/position-hold-time"
+import { stageSetValidated } from "@/lib/stage-set-validated"
+import {
+  AXIS_MIN_PROFIT_FACTOR_DEFAULT,
+  AXIS_PERFORMING_ONLY_DEFAULT,
+  axisLaneAllowed,
+  normalizeAxisMinProfitFactor,
+  normalizeAxisPerformingOnly,
+} from "@/lib/axis-performing"
 import { applyLiveExposureCaps, normalizeLiveExposureCaps, type LiveExposureCaps } from "@/lib/live-exposure-caps"
 import {
   LAST_N_STAGES,
@@ -29,6 +37,7 @@ import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
 import { DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples, setAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
+import { DEFAULT_OVERALL_PF_MIN_SAMPLES, normalizeOverallPfMinSamples, setOverallPfMinSamples } from "@/shared/cts-lastn/blocks"
 import {
   BLOCK_SHARED_RELATIONS_DEFAULT,
   BLOCK_SHARED_VOLUME_RATIO_DEFAULT,
@@ -96,7 +105,6 @@ import {
   getStrategySetLedgerBatch,
   readMeasuredStrategySetOutcomes,
   strategyOutcomeRecord,
-  getStrategyLaneClosedCounts,
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
   baseMeasuredHistoryRejection,
@@ -106,7 +114,7 @@ import {
 } from "@/lib/pos-history"
 import { findDeactivatedLiveSetKeys } from "@/lib/live-config-performance"
 import { liveConfigLossPolicy } from "@/lib/live-config-loss-policy"
-import { getLiveLaneClosedCounts, getLiveSetClosedCounts, getLiveSetWindowBatch, liveSetCloseIdsKey, readMeasuredLiveSetOutcomes } from "@/lib/live-set-outcomes"
+import { getLiveSetClosedCounts, getLiveSetWindowBatch, liveSetCloseIdsKey, readMeasuredLiveSetOutcomes } from "@/lib/live-set-outcomes"
 import { DEFAULT_LIVE_OUTCOME_MIN_CLOSES, normalizeLiveOutcomeMinCloses } from "@/lib/live-outcome-settings"
 import { normalizeStrategyAxes } from "@/lib/strategy-axis-settings"
 import { buildProgressionScope } from "@/lib/progression-scope"
@@ -394,7 +402,6 @@ let strategyMacrotaskYieldInFlight: Promise<void> | null = null
 // collection than the final Real row. Keep its individual slices bounded
 // without yielding once per tiny scalar operation (which would make the cold
 // Historic pass needlessly slow).
-const STRATEGY_POS_COUNT_COMBINE_YIELD_INTERVAL = 64
 
 // Large exhaustive hashes can contain tens of thousands of fields. Sending
 // one HSET with 50k+ arguments makes the Redis client synchronously encode one
@@ -3077,6 +3084,11 @@ export function getStrategyCoordinator(
 /** A symbol whose strategy flow exceeds this is reported with its stage split. */
 const STRATEGY_FLOW_SLOW_SYMBOL_MS = 5_000
 
+/** One qualified lane of a parent Set: what its new Set is built from. */
+type LaneDecision = { setKey: string; parentSetKey: string; policyKey: string; stats: PosWindowStats; historySetKey: string; stageMin: number }
+/** A parent's lanes are evaluated again at least this often, even without a new close. */
+const LANE_MEMO_FULL_EVAL_MS = 5 * 60_000
+
 export class StrategyCoordinator {
   static forceNextSettingsReload(connectionId: string): number {
     const generation = Date.now()
@@ -3245,6 +3257,12 @@ export class StrategyCoordinator {
     liveOutcomeMinCloses: number
     /** New closes a Set must add before its auto PF floor is recalculated (lib/auto-pf-cache). */
     autoPfRecalcSamples: number
+    /** Positive-range samples the overall PF-of-1 check needs before it runs (only with Long or Short set). */
+    lastNOverallMinSamples: number
+    /** Expand only the performing Axis lanes (lib/axis-performing). */
+    axisPerformingOnly: boolean
+    /** PositionCost ratio the Axis prev window must clear. */
+    axisMinProfitFactor: number
     lastNBlocks?: StageBlockPolicies
     lastNLaneChoices?: Record<LastNStage, BlockPolicy[]>
     /** Most qualified Last-N children a parent passes to the next stage (0 = all). */
@@ -3301,6 +3319,9 @@ export class StrategyCoordinator {
     liveEvalPosCount: 20,
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
+    lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
+    axisPerformingOnly: AXIS_PERFORMING_ONLY_DEFAULT,
+    axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT,
   }
   private _coordinationLoadedAt = 0
   private readonly _coordinationTtlMs = 5_000
@@ -3347,6 +3368,7 @@ export class StrategyCoordinator {
   }
   private _liveTradingModeCache: { enabled: boolean; at: number } | null = null
   private _liveConfigLossGateEnabled = true
+  private _netTargetCleared = false
   private _outcomeSourceNotes = new Map<OutcomeSourceStage, { startedAt: number; exchangeJudged: Set<string>; exchangePending: Set<string> }>()
   private _strategyLedgerTotalsCache: { totals: StrategyLedgerTotals; at: number } | null = null
 
@@ -3373,6 +3395,9 @@ export class StrategyCoordinator {
           id,
           setKey: String(position.strategy_set_key || position.strategySetKey || position.setKey || "").trim() || undefined,
           parentSetKey: String(position.parent_set_key || position.parentSetKey || "").trim() || undefined,
+          symbol: String(position.symbol || "").trim() || undefined,
+          direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
+          indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
           profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
@@ -3397,6 +3422,35 @@ export class StrategyCoordinator {
     const choices = this._coordinationSettings.lastNLaneChoices?.[stage]
     if (!choices?.length || sources.length === 0) return { sets: sources, evaluated: sources.length, blockEvaluated: 0 }
     const openBook = await this.laneOpenPositions(isPrehistoric)
+    // The book is indexed once. A lane reads only the opens on its own key and its parent's accepted ones,
+    // not the whole book per lane.
+    const openById = new Map<string, LaneOpenPosition>()
+    const openByKey = new Map<string, LaneOpenPosition[]>()
+    for (const position of openBook) {
+      openById.set(position.id, position)
+      for (const key of new Set([position.setKey, position.parentSetKey])) {
+        if (!key) continue
+        const list = openByKey.get(key)
+        if (list) list.push(position)
+        else openByKey.set(key, [position])
+      }
+    }
+    const parentOpens = new Map<string, LaneOpenPosition[]>()
+    const lanePositions = (source: StrategySet, laneKey: string): LaneOpenPosition[] => {
+      let fromParent = parentOpens.get(source.setKey)
+      if (!fromParent) {
+        const near: LaneOpenPosition[] = [...(openByKey.get(source.setKey) ?? [])]
+        for (const entry of source.entries ?? []) {
+          const position = openById.get(String(entry?.id || ""))
+          if (position) near.push(position)
+        }
+        fromParent = opensForNextStage(source, near)
+        parentOpens.set(source.setKey, fromParent)
+      }
+      const own = openByKey.get(laneKey)
+      return own ? fromParent.concat(own) : fromParent
+    }
+    const memberships: Array<{ positionId: string; setKey: string; parentSetKey: string }> = []
     const predecessor = LAST_N_STAGES.slice(0, LAST_N_STAGES.indexOf(stage)).reverse()
       .find(value => this._coordinationSettings.lastNLaneChoices?.[value].length)
     const retention = stageLastNRetention(choices)
@@ -3408,18 +3462,22 @@ export class StrategyCoordinator {
     const candidates: Array<{ source: StrategySet; setKey: string; parentSetKey: string; policy: BlockPolicy; historyKeys: string[] }> = []
     let evaluated = 0
     let blockEvaluated = 0
+    // Qualified lanes per parent evaluated this pass, kept so an unchanged parent is not evaluated again.
+    const decisionsByParent = new Map<string, LaneDecision[]>()
 
     // Each key's outcome ring is read once per expansion, however many lanes or batches reuse it.
     const countsAll = new Map<string, number>()
     const paperAll = new Map<string, string[]>()
     const exchangeAll = new Map<string, string[]>()
+    // Lifetime closed counts per Set: the held auto-PF floor recalculates as these grow.
+    const paperClosedAll = new Map<string, number>()
     const loadedKeys = new Set<string>()
     const ensureLoaded = async (wanted: string[]) => {
       const missing = [...new Set(wanted)].filter(key => !loadedKeys.has(key))
       if (missing.length === 0) return
       const counts = venue ? await getLiveSetClosedCounts(this.connectionId, missing, true) : new Map<string, number>()
       const [paper, exchange] = await Promise.all([
-        readMeasuredStrategySetOutcomes(this.connectionId, missing.filter(key => (counts.get(key) ?? 0) < venueMinimum), retention),
+        readMeasuredStrategySetOutcomes(this.connectionId, missing.filter(key => (counts.get(key) ?? 0) < venueMinimum), retention, paperClosedAll),
         readMeasuredLiveSetOutcomes(this.connectionId, counts, retention, venueMinimum),
       ])
       for (const [key, count] of counts) countsAll.set(key, count)
@@ -3440,11 +3498,11 @@ export class StrategyCoordinator {
       const tapes = new Map<string, StageLastNTape>()
       for (const key of keys) {
         const rows = paperAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `paper:${this.connectionId}:${key}`, paperClosedAll.get(key)) : () => ({ state: "unknown" }))
       }
       for (const key of keys) {
         const rows = exchangeAll.get(key)
-        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `venue:${this.connectionId}:${key}`) : () => ({ state: "unknown" }))
+        if (rows) tapes.set(key, rows.length > 0 ? prepareStageLastNTape(rows, metrics.minProfitFactor, `venue:${this.connectionId}:${key}`, countsAll.get(key)) : () => ({ state: "unknown" }))
       }
       const qualified: Array<{ row: StrategySet; source: StrategySet }> = []
       for (const { source, setKey, parentSetKey, policy, historyKeys } of candidates) {
@@ -3461,8 +3519,21 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
-        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
-        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
+        const decision: LaneDecision = { setKey, parentSetKey, policyKey: blockPolicyKey(policy), stats, historySetKey, stageMin: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0) }
+        decisionsByParent.get(source.setKey)?.push(decision)
+        qualified.push({ row: buildLaneRow(source, decision), source })
+      }
+      publishQualified(qualified)
+      candidates.length = 0
+      await yieldStrategyScheduler(false, shouldContinue)
+    }
+
+    // The new Set starts empty. It is related to the parent, but the parent's
+    // positions are not copied. Only active opens already above 1 are added.
+    // Last-N for the next stage stays on the closed orders of this lane.
+    const buildLaneRow = (source: StrategySet, decision: LaneDecision): StrategySet => {
+        const { setKey, parentSetKey, stats, historySetKey } = decision
+        const ratio = stats.positionCostRatio
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
         // The new Set starts empty. It is related to the parent, but the parent's
         // positions are not copied. Only active opens already above 1 are added.
@@ -3471,20 +3542,21 @@ export class StrategyCoordinator {
           ...laneSource,
           entries: [],
           entryCount: 0,
-          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
-          lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
+          lastNLane: { stage, parentSetKey, policyKey: decision.policyKey, historySetKey },
           prevPos: stats,
           avgProfitFactor: ratio,
-          stageMinProfitFactor: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0),
+          stageMinProfitFactor: decision.stageMin,
           avgDrawdownTime: stats.avgDDT,
           avgDrawdownRatio: stats.drawdownRatio,
           rowEntryQualified: true,
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        const filled = fillEmptyLaneSet(row, opensForNextStage(source, openBook))
+        // A parent position joins the lane's Set once it is open and valid (its mark above 1), as before.
+        const filled = fillEmptyLaneSet(row, lanePositions(source, setKey))
+        for (const positionId of filled.kept) memberships.push({ positionId, setKey, parentSetKey: source.setKey })
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length
@@ -3496,8 +3568,9 @@ export class StrategyCoordinator {
           row.rowEvaluationWindow = stats.count
           row.rowRealizedProfitFactor = stats.profitFactor
         }
-        qualified.push({ row, source })
-      }
+        return row
+    }
+    const publishQualified = (qualified: ReadonlyArray<{ row: StrategySet; source: StrategySet }>) => {
       for (const { row, source } of qualified) {
           const record = coordIndex?.byCoordKey.get(source.setKey) ?? (
             source.rowSourceSetKey ? coordIndex?.byCoordKey.get(source.rowSourceSetKey) : undefined
@@ -3515,8 +3588,6 @@ export class StrategyCoordinator {
           }
           sets.push(row)
       }
-      candidates.length = 0
-      await yieldStrategyScheduler(false, shouldContinue)
     }
 
     const parents: Array<{ source: StrategySet; parentSetKey: string; predecessorHistory: string[] }> = []
@@ -3536,6 +3607,49 @@ export class StrategyCoordinator {
       ).filter((key, index, list): key is string => Boolean(key) && list.indexOf(key) === index)
       parents.push({ source, parentSetKey, predecessorHistory })
     }
+    // Change-only evaluation. A parent whose closed orders (its own and its predecessors')
+    // did not change since its last evaluation keeps that result: no ring is read and nothing is evaluated.
+    // Its lane Sets are rebuilt from the current parent and refilled from the current open book every pass.
+    // A full evaluation still runs every few minutes, so nothing depends on a counter alone.
+    const memoConfig = [
+      stage, venue ? "venue" : "paper", venueMinimum, this._pfBaseFactor, this._pfIncreaseFactor,
+      metrics.minProfitFactor, metrics.maxDrawdownTime, metrics.maxDrawdownRatio ?? 0,
+      this._coordinationSettings.lastNOverallMinSamples,
+      choices.map(policy => blockPolicyKey(policy)).join(";"), JSON.stringify(this._coordinationSettings.lastNBlocks ?? {}),
+    ].join("|")
+    const now = Date.now()
+    const memoKey = (source: StrategySet) => `${memoConfig}\u0000${source.setKey}\u0000${Number((source as { takeProfitMarketPct?: unknown }).takeProfitMarketPct) || 0}\u0000${Number(source.blockMinimumProfitFactor) || 0}`
+    // A lane's members are members of its parent too, so every close of a lane is also a close on the
+    // parent's predecessor keys: their closed counts are the whole signature.
+    const signatureKeys = (plan: { predecessorHistory: string[] }) => plan.predecessorHistory
+    const allSignatureKeys = [...new Set(parents.flatMap(signatureKeys))]
+    const closedNow = allSignatureKeys.length > 0
+      ? (await getStrategySetLedgerBatch(this.connectionId, allSignatureKeys, ["closed"], true).catch(() => null))?.closed ?? null
+      : {}
+    const venueNow = venue && allSignatureKeys.length > 0
+      ? await getLiveSetClosedCounts(this.connectionId, allSignatureKeys, true).catch(() => null)
+      : new Map<string, number>()
+    const signatureOf = (plan: { source: StrategySet; predecessorHistory: string[] }) => closedNow && venueNow
+      ? signatureKeys(plan).map(key => `${Number(closedNow[key]) || 0}/${venueNow.get(key) ?? 0}`).join(",")
+      : null
+    const signatures = new Map<string, string | null>()
+    const changedParents: typeof parents = []
+    let reused = 0
+    for (const plan of parents) {
+      const key = memoKey(plan.source)
+      const signature = signatureOf(plan)
+      const memo = this._laneMemo.get(key)
+      if (memo && signature !== null && memo.signature === signature && now - memo.at < LANE_MEMO_FULL_EVAL_MS) {
+        publishQualified(memo.decisions.map(decision => ({ row: buildLaneRow(plan.source, decision), source: plan.source })))
+        reused++
+        continue
+      }
+      signatures.set(plan.source.setKey, signature)
+      decisionsByParent.set(plan.source.setKey, [])
+      changedParents.push(plan)
+    }
+    parents.length = 0
+    parents.push(...changedParents)
     // Load every predecessor ring once. A lane's own closes are a subset of its parent's, so the
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
@@ -3545,6 +3659,8 @@ export class StrategyCoordinator {
     // for a lane, and the Set's entries stay the active opens, not those closes.
     for (const { source } of parents) {
       const key = source.setKey
+      // Only a Base Set uses its bucket window. A lane Set is new: too few own closes is invalid, never borrowed.
+      if (source.lastNLane) continue
       if (!source.lastNBootstrap?.length) continue
       if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
       paperAll.set(key, source.lastNBootstrap)
@@ -3572,121 +3688,81 @@ export class StrategyCoordinator {
       }
       return lanes
     }
-    // Parents are planned in groups and the own closes of a whole group are read together, not one transaction per
-    // parent (about 1.3 ms each, in series, the larger part of a strategy pass at 60 symbols). With scripting the
-    // server builds the lane fields itself and answers only the lanes that hold closes, so a group is large; without it
-    // the built keys are read in one packed lookup of about 2000 keys.
-    const scripted = typeof getRedisClient()?.eval === "function"
-    const OWN_CLOSE_GROUP_LANES = scripted ? 40_000 : 2_000
-    type ParentPlan = {
-      source: StrategySet
-      parentSetKey: string
-      predecessorHistory: string[]
-      available: number
-      lanes: LaneList
-      needsOwnCloses: boolean
-    }
-    for (let next = 0; next < parents.length;) {
-      const group: ParentPlan[] = []
-      let wanted = 0
-      while (next < parents.length && (group.length === 0 || wanted < OWN_CLOSE_GROUP_LANES)) {
-        const { source, parentSetKey, predecessorHistory } = parents[next++]
+    // A lane is judged on its stage's Set (the parent) only. Its own closes are the next stage's tape: judging it
+    // on them would freeze a lane for good once they fail, since a failed lane takes no entry and they never change.
+    // So no lane ring is read here, and a lane needing more closes than the parent holds is skipped before its key
+    // is built.
+    for (const { source, parentSetKey, predecessorHistory } of parents) {
         const available = predecessorHistory.reduce((most, key) => Math.max(
           most, paperAll.get(key)?.length ?? 0, exchangeAll.get(key)?.length ?? 0, countsAll.get(key) ?? 0,
         ), 0)
         const lanes = lanesFor(stageLastNBaseLong(source.setKey))
-        // A parent whose predecessors already hold every close any of its lanes needs is not asked.
-        const needsOwnCloses = lanes.mostRequired > available
-        if (needsOwnCloses) wanted += lanes.policies.length
-        group.push({ source, parentSetKey, predecessorHistory, available, lanes, needsOwnCloses })
-      }
-      // A lane's own closes can exceed its parent's (they are booked under the lane's own keys), so its own closed
-      // count (paper ledger and venue) also decides.
-      const own = await this.readOwnLaneCloses(group.filter(plan => plan.needsOwnCloses), venue)
-      assertStrategyGenerationCurrent(shouldContinue)
-      for (const plan of group) {
-        const { source, parentSetKey, predecessorHistory, available, lanes } = plan
-        const ownLanes = own.get(plan)
         evaluated += lanes.policies.length
         if (source.variant === "block") blockEvaluated += lanes.policies.length
         for (let index = 0; index < lanes.policies.length; index++) {
-          // Exact: a window needing more closes than the parent's history and the lane's own closes hold is
-          // "insufficient" on every tape, so the lane cannot qualify. Skip it before its key is built or any ring is read.
           const required = lanes.required[index]
-          if (required > available && (ownLanes?.get(index) ?? 0) < required) continue
+          if (required > available) continue
           const setKey = source.setKey + lanes.suffixes[index]
-          candidates.push({ source, setKey, parentSetKey, policy: lanes.policies[index], historyKeys: [setKey, ...predecessorHistory] })
+          candidates.push({ source, setKey, parentSetKey, policy: lanes.policies[index], historyKeys: predecessorHistory })
         }
         // Flush only between parents, so one parent's lanes are never split across batches.
         if (candidates.length >= 250) await evaluateBatch()
-      }
     }
     if (candidates.length > 0) await evaluateBatch()
+    for (const plan of parents) {
+      const signature = signatures.get(plan.source.setKey)
+      if (signature == null) continue
+      this._laneMemo.set(memoKey(plan.source), { signature, decisions: decisionsByParent.get(plan.source.setKey) ?? [], at: now })
+    }
+    if (this._laneMemo.size > 400_000) this._laneMemo.clear()
+    this._laneMemoStats = { stage, reused, evaluatedParents: parents.length }
+    await this.registerLaneMemberships(memberships, openById)
     return { sets, evaluated, blockEvaluated }
   }
 
+  /** Last lane evaluation per parent Set, keyed by stage settings and parent. Reused only while its closes are unchanged. */
+  private readonly _laneMemo = new Map<string, { signature: string; decisions: LaneDecision[]; at: number }>()
+  private _laneMemoStats: { stage: LastNStage; reused: number; evaluatedParents: number } | null = null
+
+  /** Lane membership already written this process. The ledger is idempotent; this only saves the round trips. */
+  private readonly _laneMembers = new Set<string>()
+
   /**
-   * Own closes of every lane of the given parents: for each parent plan, lane index -> the larger of the paper-ledger
-   * count and, on an exchange-judged connection, the settled real count. Only lanes with a close appear.
-   *
-   * Plans that share a lane list share one scripted lookup (the parent keys go out once, the server builds the lane
-   * fields). A lookup the server cannot answer exactly (no scripting, an error) is read from the built keys instead,
-   * packed into one ledger read for the whole group, which is also how adapters without scripting always work.
+   * An open position filled into a new lane Set joins that Set's ledger. When it closes, its result is booked to
+   * the lane Set's own ring, so the next stage evaluates this Set on its own closed orders, not the parent's.
    */
-  private async readOwnLaneCloses<P extends { source: StrategySet; lanes: { suffixes: string[] } }>(
-    plans: P[],
-    venue: boolean,
-  ): Promise<Map<P, Map<number, number>>> {
-    const result = new Map<P, Map<number, number>>()
-    if (plans.length === 0) return result
-    const merge = (plan: P, lane: number, closes: number) => {
-      let lanes = result.get(plan)
-      if (!lanes) { lanes = new Map(); result.set(plan, lanes) }
-      if (closes > (lanes.get(lane) ?? 0)) lanes.set(lane, closes)
-    }
-    const classes = new Map<object, P[]>()
-    for (const plan of plans) {
-      const members = classes.get(plan.lanes)
-      if (members) members.push(plan)
-      else classes.set(plan.lanes, [plan])
-    }
-    const byKeyPaper: P[] = []
-    const byKeyVenue: P[] = []
-    for (const members of classes.values()) {
-      const parents = members.map(plan => plan.source.setKey)
-      const { suffixes } = members[0].lanes
-      const paper = await getStrategyLaneClosedCounts(this.connectionId, parents, suffixes)
-      if (paper) for (const [parent, hits] of paper) for (const hit of hits) merge(members[parent], hit.lane, hit.closes)
-      else byKeyPaper.push(...members)
-      if (!venue) continue
-      const live = await getLiveLaneClosedCounts(this.connectionId, parents, suffixes)
-      if (live) for (const [parent, hits] of live) for (const hit of hits) merge(members[parent], hit.lane, hit.closes)
-      else byKeyVenue.push(...members)
-    }
-    const read = async (members: P[], source: "paper" | "venue") => {
-      if (members.length === 0) return
-      const keys: string[] = []
-      for (const plan of members) for (const suffix of plan.lanes.suffixes) keys.push(plan.source.setKey + suffix)
-      let closesOf: (key: string) => number
-      if (source === "paper") {
-        const closed = (await getStrategySetLedgerBatch(this.connectionId, keys, ["closed"])).closed
-        closesOf = key => Number(closed[key]) || 0
-      } else {
-        const closed = await getLiveSetClosedCounts(this.connectionId, keys, true)
-        closesOf = key => closed.get(key) ?? 0
-      }
-      let offset = 0
-      for (const plan of members) {
-        for (let lane = 0; lane < plan.lanes.suffixes.length; lane++, offset++) {
-          const closes = closesOf(keys[offset])
-          if (closes > 0) merge(plan, lane, closes)
+  private async registerLaneMemberships(
+    memberships: ReadonlyArray<{ positionId: string; setKey: string; parentSetKey: string }>,
+    openById: ReadonlyMap<string, LaneOpenPosition>,
+  ): Promise<void> {
+    const pending = memberships.filter(({ positionId, setKey }) => !this._laneMembers.has(`${positionId}\u0000${setKey}`))
+    if (pending.length === 0) return
+    const { recordStrategyPositionEntry } = await import("@/lib/pos-history")
+    for (let start = 0; start < pending.length; start += 64) {
+      await Promise.all(pending.slice(start, start + 64).map(async ({ positionId, setKey, parentSetKey }) => {
+        const position = openById.get(positionId)
+        if (!position?.symbol || !position.direction) return
+        try {
+          await recordStrategyPositionEntry({
+            connectionId: this.connectionId,
+            positionId,
+            entryId: `${positionId}:member:${setKey}`,
+            setKey,
+            parentSetKey,
+            symbol: position.symbol,
+            indicationType: position.indicationType || setKey.split("|")[1] || "unknown",
+            direction: position.direction,
+            countGlobalPosition: false,
+          })
+          this._laneMembers.add(`${positionId}\u0000${setKey}`)
+        } catch {
+          // Retried on the next pass; the entry id keeps it from being booked twice.
         }
-      }
+      }))
     }
-    await read(byKeyPaper, "paper")
-    await read(byKeyVenue, "venue")
-    return result
+    if (this._laneMembers.size > 200_000) this._laneMembers.clear()
   }
+
 
   /**
    * Read exact rolling result rings only for Set keys that the close ledger
@@ -4279,6 +4355,16 @@ export class StrategyCoordinator {
         (s as any).autoPfRecalcSamples ?? (s as any).auto_pf_recalc_samples,
       )
       setAutoPfRecalcSamples(this._coordinationSettings.autoPfRecalcSamples)
+      this._coordinationSettings.lastNOverallMinSamples = normalizeOverallPfMinSamples(
+        (s as any).lastNOverallMinSamples ?? (s as any).last_n_overall_min_samples,
+      )
+      setOverallPfMinSamples(this._coordinationSettings.lastNOverallMinSamples)
+      this._coordinationSettings.axisPerformingOnly = normalizeAxisPerformingOnly(
+        (s as any).axisPerformingOnly ?? (s as any).axis_performing_only,
+      )
+      this._coordinationSettings.axisMinProfitFactor = normalizeAxisMinProfitFactor(
+        (s as any).axisMinProfitFactor ?? (s as any).axis_min_profit_factor,
+      )
       // Stop-loss / trailing floors are process-wide. The engine process only
       // refreshed them when a live entry executed, so paper and prehistoric
       // evaluation used the built-in default instead of the saved floors.
@@ -6052,6 +6138,7 @@ export class StrategyCoordinator {
     let mainSets: StrategySet[] = []
     const emittedMainSetKeys = new Set<string>()
     let collapsedMainOutputSets = 0
+    let mainRejectedNotAboveOne = 0
     const appendMainSet = (set: StrategySet): boolean => {
       const key = String(set?.setKey ?? "").trim()
       // A missing key remains visible to the caller rather than being silently
@@ -6062,6 +6149,13 @@ export class StrategyCoordinator {
       }
       if (emittedMainSetKeys.has(key)) {
         collapsedMainOutputSets++
+        return false
+      }
+      // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Main.
+      // A Set that already holds an open position stays in the graph so the position keeps its owner;
+      // it is not counted in the stage PF and takes no new entry at Live unless it validates again.
+      if (!stageSetValidated(set) && (set as { _hasLivePositions?: boolean })._hasLivePositions !== true) {
+        mainRejectedNotAboveOne++
         return false
       }
       emittedMainSetKeys.add(key)
@@ -6604,6 +6698,7 @@ export class StrategyCoordinator {
     // 4 extra reduce/filter sweeps that each allocate a result value.
     let mainEntriesTotal      = 0
     let mainSumPF             = 0
+    let mainValidatedCount    = 0
     let mainSumDDT            = 0
     let mainProfileEntries    = 0   // profile-variant sets only (no axis dir)
     let axisSetsCount         = 0
@@ -6641,7 +6736,8 @@ export class StrategyCoordinator {
       agg.sumDDT  += ddt * ec
 
       mainEntriesTotal += ec
-      mainSumPF        += pf
+      // The stage PF is the validated Sets' PF: a kept Set that holds a position but no longer validates is excluded.
+      if (stageSetValidated(set)) { mainSumPF += pf; mainValidatedCount++ }
       mainSumDDT       += ddt
       uniqueBaseSetsProduced.add(set.parentSetKey ?? set.setKey)
 
@@ -6664,7 +6760,7 @@ export class StrategyCoordinator {
       }
     }
     const n = mainSets.length
-    const mainAvgPF         = n > 0 ? mainSumPF  / n : 0
+    const mainAvgPF         = mainValidatedCount > 0 ? mainSumPF / mainValidatedCount : 0
     const mainAvgDDT        = n > 0 ? mainSumDDT / n : 0
     const mainAvgPosPerSet  = n > 0 ? mainEntriesTotal / n : 0
     const mainProfileEntriesTotal = mainProfileEntries
@@ -6800,7 +6896,7 @@ export class StrategyCoordinator {
         client.hset(mainDetailKey, {
           created_sets:      String(mainSets.length),
           avg_profit_factor: String(mainAvgPF.toFixed(4)),
-          avg_profit_factor_source: "realtime_coordination",
+          avg_profit_factor_source: "validated_main",
           avg_profit_factor_count: String(mainSets.length),
           avg_profit_factor_calc_at: new Date().toISOString(),
           avg_drawdown_time: String(Math.round(mainAvgDDT)),
@@ -6809,6 +6905,7 @@ export class StrategyCoordinator {
           entries_count:     String(mainEntriesTotal),
           input_clone_sets_collapsed: String(collapsedBaseInputSets),
           output_clone_sets_collapsed: String(collapsedMainOutputSets),
+          rejected_not_above_one: String(mainRejectedNotAboveOne),
           axis_sets:         String(axisSetsAdded),
           evaluated:         String(mainLogicalEvaluated),
           passed_sets:       String(mainPassedParentCount),
@@ -7477,18 +7574,18 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
         )
       const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-        this.stageFloor(source, "real"),
+        this.stageFloor(source, "real", metrics.minProfitFactor),
         profitFactorRatio,
         blockVolumeIncrementRatio,
       )
       if (scope === "global") activeVolumeIncrementByDirection[source.direction] = blockVolumeIncrementRatio
       const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
         source,
-        this.stageFloor(source, "real"),
+        this.stageFloor(source, "real", metrics.minProfitFactor),
         minimumSampleCount,
       )
       const performance = resolveBlockProfitFactorDecision({
-        defaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
         normalProfitFactor: blockNormalProfitFactor,
         observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
@@ -7561,7 +7658,7 @@ export class StrategyCoordinator {
         blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
         blockProfitFactorRatio: profitFactorRatio,
-        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         blockConfiguredMinimumProfitFactor,
         blockNormalProfitFactor,
         blockMinimumProfitFactor,
@@ -7913,17 +8010,17 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
         )
         const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-          this.stageFloor(source, "real"),
+          this.stageFloor(source, "real", metrics.minProfitFactor),
           profitFactorRatio,
           blockVolumeIncrementRatio,
         )
         const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
           source,
-          this.stageFloor(source, "real"),
+          this.stageFloor(source, "real", metrics.minProfitFactor),
           minimumSampleCount,
         )
         const performance = resolveBlockProfitFactorDecision({
-          defaultMinimumProfitFactor: this.stageFloor(source, "real"),
+          defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
           configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
           normalProfitFactor: blockNormalProfitFactor,
           observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
@@ -8009,7 +8106,7 @@ export class StrategyCoordinator {
           blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
           blockProfitFactorRatio: profitFactorRatio,
-          blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
+          blockDefaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
           blockConfiguredMinimumProfitFactor,
           blockNormalProfitFactor,
           blockMinimumProfitFactor,
@@ -8422,7 +8519,7 @@ export class StrategyCoordinator {
           blockEffectiveIncrementStep,
       )
       const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-        this.stageFloor(source, "real"),
+        this.stageFloor(source, "real", metrics.minProfitFactor),
         profitFactorRatio,
         blockVolumeIncrementRatio,
       )
@@ -8431,11 +8528,11 @@ export class StrategyCoordinator {
         scopedNormalProfitFactor ??
         resolveBlockNormalProfitFactor(
           source,
-          this.stageFloor(source, "real"),
+          this.stageFloor(source, "real", metrics.minProfitFactor),
           minimumSampleCount,
         )
       const performance = resolveBlockProfitFactorDecision({
-        defaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
         normalProfitFactor: blockNormalProfitFactor,
         observedProfitFactor: laneWindow && laneWindow.positionCostRatioCount > 0
@@ -8581,7 +8678,7 @@ export class StrategyCoordinator {
         blockIncrementSteps: incrementSteps,
           blockEffectiveIncrementStep,
         blockProfitFactorRatio: profitFactorRatio,
-        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real"),
+        blockDefaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
         blockConfiguredMinimumProfitFactor,
         blockNormalProfitFactor,
         blockMinimumProfitFactor,
@@ -8828,150 +8925,26 @@ export class StrategyCoordinator {
       ).catch(() => {})
     }
 
-    // Position-count members are independently validated above. At the Real
-    // row they become one directional target per exact Base parent, with every
-    // member's configured volume ratio summed. This reduces memory without
-    // dropping calculations and deliberately keeps Long and Short separate.
-    // `combinePosCountAxisSets` sorts each member group before choosing its
-    // representative, and the final physical row is sorted below. Sorting the
-    // complete pre-combination matrix here as well was therefore redundant and
-    // could block the event loop for several seconds at 32 symbols.
-    const realSorted = (independentReal ? realQualifying : await this.combinePosCountAxisSets(
-      realQualifying,
-      symbol,
-      shouldContinue,
-    ))
-      .sort(compareStrategySetsBestFirst)
+    // Every position-count (Axis) Set stays its own Set: members are not combined into one row per parent, so each
+    // keeps its own evaluation, volume ratio and position. Long and Short stay separate.
+    const realSorted = realQualifying.sort(compareStrategySetsBestFirst)
 
-    // ── HEDGE NETTING (operator spec: Real stage only) ─────────────────────
-    //
-    // The Main-stage Position-Count Cartesian emits a long/short pair for
-    // every (prev × last × cont × outcome) tuple. Real collapses that to
-    // the NET direction per bucket so Live only opens positions where the
-    // realised signal is asymmetric.
-    //
-    // EXCEPTION: Real-row Pos-Count targets are never subject to
-    // opposite-direction netting. Every
-    // exact Base parent can therefore expose both one combined Long row and
-    // one combined Short row when both directions have valid members.
-    // Profile-variant Sets (default, trailing, block, DCA) still participate
-    // in netting since their long/short pairs represent hedging signal.
-    //
-    // Bucket identity: `${symbol}|${ind}|p${prev}|l${last}|c${cont}|o${outcome}`
-    //   • Profile-variant Sets (no `axisWindows.direction`): participate in netting
-    //   • Axis Sets: pass through unchanged — SKIP netting entirely
-    //   • Outcome is part of the bucket: pos and neg Sets represent
-    //     different realised market regimes and must NOT cancel each
-    //     other.
-    //   • Within bucket: keep |L − S| Sets in the dominant direction
-    //     (PF-sorted by parent `realSorted` order). If L == S → drop
-    //     both sides (perfect hedge ��� no exchange exposure for this
-    //     bucket).
-    //
-    // Per-bucket net target is persisted to `live_net_target:{conn}` so
-    // the Live exchange layer can reconcile via partial-open / partial-
-    // close orders when the dominant direction or magnitude changes
-    // between cycles.
-    type HedgeBucket = { long: StrategySet[]; short: StrategySet[] }
-    const hedgeBuckets = new Map<string, HedgeBucket>()
+    // ── No Long/Short netting ───────────────────────────────────────────────
+    // Every Set is processed independently: a Long and a Short Set of the same
+    // parent, axis or variant never cancel each other. Each keeps its own
+    // evaluation, volume and position. Position-count rows stay in
+    // axisPassthrough so their accounting below is unchanged.
     const passthrough: StrategySet[] = []
     const axisPassthrough: StrategySet[] = []
-    let axisSetsCounted = 0
-    let hedgeInputIndex = 0
+    let realSplitIndex = 0
     for (const s of realSorted) {
-      if (
-        hedgeInputIndex > 0 &&
-        hedgeInputIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0
-      ) {
+      if (realSplitIndex > 0 && realSplitIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0) {
         await yieldStrategyScheduler(false, shouldContinue)
       }
-      hedgeInputIndex++
+      realSplitIndex++
       const dir = s.axisWindows?.direction
-      if (s.combinedPosCounts || (dir && isPositionCountStrategySet(s))) {
-        axisPassthrough.push(s)
-        axisSetsCounted += Number(s.posCountsNetSetCount || s.accumulatedSetKeys?.length || 1)
-        continue
-      }
-      if (!dir || !s.axisWindows) {
-        passthrough.push(s)
-        continue
-      }
-      // Defensive compatibility: a directional legacy row without explicit
-      // Pos-Count metadata remains a normal profile row.
-      passthrough.push(s)
-    }
-    const netted: StrategySet[] = []
-    const netTargetWrites: Record<string, string> = {}
-    let netCancelled = 0
-    let passthroughIndex = 0
-    for (const s of passthrough) {
-      if (
-        passthroughIndex > 0 &&
-        passthroughIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      passthroughIndex++
-      const aw = s.axisWindows
-      // ── CRITICAL FIX: Profile-variant Sets always go to hedging ──
-      // Sets in `passthrough` are profile-variant (default/trailing/block/DCA)
-      // and MUST participate in hedge netting. Previously, sets without
-      // axisWindows were auto-added to netted, bypassing the netting logic.
-      // This caused Real stage to include more sets than should qualify.
-      // Now: ALL profile-variant sets go through the bucketing/netting phase,
-      // regardless of whether they have axisWindows. Only Axis Sets bypass
-      // netting (handled separately via axisPassthrough).
-      const outcome = aw?.outcome ?? "pos"
-      const parentKey = s.parentSetKey ?? s.setKey.split("#")[0]
-      // ── Variant-INDEPENDENT bucketing (operator spec: each activated
-      // variant is handled independently) ───────────────────────────────────
-      // The bucket key MUST include the variant. Without it, every variant
-      // derived from the same Base Set + axis context (default/trailing/block/
-      // dca/pause) collapsed into ONE hedge bucket and competed against each
-      // other: only the |L−S| highest-PF survivors were kept, so the variant
-      // with the lowest pfBias (pause: 1.00–1.06) was always sorted last and
-      // dropped entirely — its Real aggregate stayed 0 even when activated and
-      // correctly built. Keying the bucket by variant nets each variant's
-      // long/short pairs WITHIN that variant only, preserving independence so
-      // every activated variant surfaces on its own merit.
-      const variantKey = (s.variant as string) ?? "default"
-      const bucketKey = `${parentKey}|${symbol}|${s.indicationType}|v${variantKey}|p${aw?.prev ?? 0}|l${aw?.last ?? 0}|c${aw?.cont ?? 0}|o${outcome}`
-      let b = hedgeBuckets.get(bucketKey)
-      if (!b) { b = { long: [], short: [] }; hedgeBuckets.set(bucketKey, b) }
-      const dir = normalizeStrategyDirection(s.direction)
-      if (!dir) continue
-      if (dir === "short") b.short.push(s); else b.long.push(s)
-    }
-
-    // Hedge only ordinary profile variants. Position-count rows already live
-    // in axisPassthrough and retain both directions independently.
-    let hedgeBucketIndex = 0
-    for (const [bucketKey, b] of hedgeBuckets) {
-      if (
-        hedgeBucketIndex > 0 &&
-        hedgeBucketIndex % STRATEGY_COOPERATIVE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      hedgeBucketIndex++
-      const L = b.long.length
-      const S = b.short.length
-      if (L === S) {
-        netCancelled += L + S
-        netTargetWrites[bucketKey] = "flat:0"
-        continue
-      }
-      const winnerDir: "long" | "short" = L > S ? "long" : "short"
-      const winnerPool                  = L > S ? b.long : b.short
-      const remainder                   = Math.abs(L - S)
-      // PF-desc preserved by `realSorted` upstream → winnerPool is best-first.
-      netted.push(...winnerPool.slice(0, remainder))
-      // Cancelled = total inputs minus survivors.
-      //   total   = L + S
-      //   survivors = remainder = |L − S|
-      //   cancelled = (L + S) − |L − S| = 2 × min(L, S)
-      netCancelled += L + S - remainder
-      netTargetWrites[bucketKey] = `${winnerDir}:${remainder}`
+      if (s.combinedPosCounts || (dir && isPositionCountStrategySet(s))) axisPassthrough.push(s)
+      else passthrough.push(s)
     }
     const axisSetsAfterHedge = axisPassthrough.length
     if (!isPrehistoric) {
@@ -8983,44 +8956,7 @@ export class StrategyCoordinator {
         }).catch(() => {})
       } catch { /* non-critical */ }
     }
-    // `netted` contains profile-variant survivors. `axisPassthrough` contains
-    // the independently combined per-parent/per-direction Pos-Count rows.
-    //
-    // Bootstrap fallback: when ALL profile-variant Sets are in OPPOSING direction
-    // pairs that cancel each other AND there are no axis sets, the netting
-    // produces netted=[]. We only activate the bootstrap when this happens due
-    // to a genuine one-sided signal asymmetry (e.g. the very first cycle when no
-    // history exists). We do NOT bootstrap when L==S cancellation is the correct
-    // hedge outcome — that is the intended behaviour and should not be overridden.
-    //
-    // PREVIOUS BUG: the bootstrap fired every cycle on symmetric inputs, keeping
-    // 1 long + 1 short regardless — bypassing hedge logic and producing 2
-    // pseudo-positions per symbol per cycle on every fresh boot.
-    //
-    // FIX: Only bootstrap when there is EXACTLY one direction present across all
-    // realSorted sets (pure one-sided signal with no opposing pairs). When both
-    // directions exist and cancel, respect the hedge — return empty. The engine
-    // will build asymmetric history over subsequent cycles naturally.
-    let effectiveNetted = netted
-    if (netted.length === 0 && axisPassthrough.length === 0 && realSorted.length > 0) {
-      const hasLong  = realSorted.some((s) => s.direction === "long")
-      const hasShort = realSorted.some((s) => s.direction === "short")
-      // Bootstrap ONLY when signal is purely one-directional (no opposing pairs)
-      if (hasLong !== hasShort) {
-        const topLong  = hasLong  ? realSorted.find((s) => s.direction === "long")  : undefined
-        const topShort = hasShort ? realSorted.find((s) => s.direction === "short") : undefined
-        effectiveNetted = [topLong, topShort].filter(Boolean) as StrategySet[]
-        if (effectiveNetted.length > 0) {
-          console.log(
-            `[v0] [StrategyCoordinator] ${this.connectionId}:${symbol} hedge-bootstrap: ` +
-            `pure-${hasLong ? "long" : "short"} signal — keeping top-PF set (${effectiveNetted.length})`
-          )
-        }
-      }
-      // When hasLong === hasShort === true: symmetric cancel is correct — no bootstrap.
-      // When hasLong === hasShort === false: no sets at all — nothing to bootstrap.
-    }
-    let realPostHedge = [...effectiveNetted, ...axisPassthrough].sort(compareStrategySetsBestFirst)
+    let realPostHedge = [...passthrough, ...axisPassthrough].sort(compareStrategySetsBestFirst)
 
     // Materialize the complete regular Block ladder at Real from normal
     // Base-derived Sets only. Pos-Count axis Sets remain their own execution
@@ -9106,22 +9042,6 @@ export class StrategyCoordinator {
         `[v0] [StrategyFlow] ${symbol} Real-stage active-position Block overlay failed:`,
         err instanceof Error ? err.message : String(err),
       )
-    }
-
-    if (!isPrehistoric && hedgeBuckets.size > 0) {
-      logProgressionEvent(
-        this.connectionId,
-        "real_stage",
-        "debug",
-        `${symbol} REAL hedge-net: ${hedgeBuckets.size} buckets, ${netted.length} survivors, ${netCancelled} profile-variant pairs cancelled`,
-        {
-          symbol,
-          buckets:   hedgeBuckets.size,
-          survivors: netted.length,
-          cancelled: netCancelled,
-          axis:      axisPassthrough.length,
-        },
-      ).catch(() => {})
     }
 
     // ── Row-Real: final continuous Real evaluation ──────────────────────────
@@ -9238,8 +9158,11 @@ export class StrategyCoordinator {
     // Candidates this stage evaluated, before de-duplication by Set key and
     // before any materialisation ceiling.
     const realCandidateCount = realPostHedge.length
+    // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Real.
     const qualifiedRealSets = Array.from(new Map(
-      realPostHedge.map((set) => [set.setKey, set]),
+      realPostHedge
+        .filter((set) => stageSetValidated(set) || realActiveKeysForVP.has(set.setKey) || (set as { _hasLivePositions?: boolean })._hasLivePositions === true)
+        .map((set) => [set.setKey, set]),
     ).values()).sort(compareStrategySetsBestFirst)
     const configuredRealMaterializationCeiling = Number.parseInt(
       process.env.STRATEGY_REAL_SETS_CEILING || "0",
@@ -9273,8 +9196,6 @@ export class StrategyCoordinator {
     // ── Populate CoordIndex.validRealKeys — O(N) single pass ───────────────
     // Stamp every surviving real set's coord record as `valid_real` and
     // populate the fast Set<string> for O(1) membership checks downstream.
-    // Normal opposite-direction profile rows cancelled by their strategy hedge
-    // remain `valid_main`.
     if (coordIndex) {
       for (const s of realSets) {
         coordIndex.validRealKeys.add(s.setKey)
@@ -9349,30 +9270,11 @@ export class StrategyCoordinator {
       console.warn(`[v0] [StrategyFlow] ${symbol} Real tuner failed:`, tunerErr)
     }
 
-    // Persist per-bucket net targets for the Live-stage partial open/close
-    // reconciliation hook. Documented on `reconcileLivePositions` —
-    // direction unchanged & magnitude grew → partial OPEN for ��; direction
-    // unchanged & magnitude shrunk → partial CLOSE lowest-PF; direction
-    // flipped or flat:0 ���� close all in bucket then optionally re-open.
-    // live_net_target tracks hedge-direction net positions for the live dispatch.
-    if (!isPrehistoric) {
-      try {
-        const netClient = getRedisClient()
-        const targetKey = `live_net_target:${this.connectionId}`
-        // This hash is a current-cycle projection, not an append-only ledger.
-        // Replace it atomically at the cycle boundary so retired symbols,
-        // indication axes, and outcome combinations cannot accumulate forever.
-        await netClient.del(targetKey)
-        if (Object.keys(netTargetWrites).length > 0) {
-          await hsetStrategyRecordInBatches(
-            netClient,
-            targetKey,
-            netTargetWrites,
-            shouldContinue,
-          )
-          await netClient.expire(targetKey, 7 * 24 * 60 * 60)
-        }
-      } catch { /* non-critical */ }
+    // Long and Short are not netted, so no per-bucket net target exists. The old
+    // live_net_target projection is removed so nothing can read a stale one.
+    if (!isPrehistoric && !this._netTargetCleared) {
+      this._netTargetCleared = true
+      try { await getRedisClient().del(`live_net_target:${this.connectionId}`) } catch { /* non-critical */ }
     }
 
     // Persist REAL as a scalar runtime projection for the same reason as
@@ -9423,14 +9325,16 @@ export class StrategyCoordinator {
       // Single pass over realSets — replaces 4 separate .reduce() calls that each
       // allocated an intermediate result and iterated the full array independently.
       let _sumPF = 0, _sumDDT = 0, _sumConf = 0, _sumEC = 0
+      let _validated = 0
       for (const st of realSets) {
-        _sumPF   += st.avgProfitFactor
+        // The stage PF is the validated Sets' PF: a kept Set that holds a position but no longer validates is excluded.
+        if (stageSetValidated(st)) { _sumPF += st.avgProfitFactor; _validated++ }
         _sumDDT  += st.avgDrawdownTime  || 0
         _sumConf += st.avgConfidence    || 0
         _sumEC   += st.entryCount       || 0
       }
       const n = realSets.length
-      const realAvgPF        = n > 0 ? _sumPF   / n : 0
+      const realAvgPF        = _validated > 0 ? _sumPF / _validated : 0
       const realAvgDDT       = n > 0 ? _sumDDT  / n : 0
       const realAvgConf      = n > 0 ? _sumConf / n : 0
       const realEntriesTotal = _sumEC
@@ -9519,7 +9423,7 @@ export class StrategyCoordinator {
           // for backwards compat; /stats prefers per-symbol sums below.
           created_sets:       String(realSets.length),
           avg_profit_factor:  String(realAvgPF.toFixed(4)),
-          avg_profit_factor_source: "realtime_coordination",
+          avg_profit_factor_source: "validated_real",
           avg_profit_factor_count: String(realSets.length),
           avg_profit_factor_calc_at: new Date().toISOString(),
           avg_drawdown_time:  String(Math.round(realAvgDDT)),
@@ -9927,150 +9831,6 @@ export class StrategyCoordinator {
    */
 
   /**
-   * Combine independently validated Pos-Count members into one Real row per
-   * exact Base parent and direction. Long and Short are deliberately never
-   * hedged against each other: a Base config with both sides produces two
-   * Real rows. Each row sums every member's exact configured volume ratio.
-   */
-  private async combinePosCountAxisSets(
-    sets: StrategySet[],
-    symbol: string,
-    shouldContinue?: () => boolean,
-  ): Promise<StrategySet[]> {
-    const passthrough: StrategySet[] = []
-    const groups = new Map<string, {
-      parentSetKey: string
-      direction: "long" | "short"
-      representative: StrategySet
-      memberKeys: string[]
-      memberRatios: Record<string, number>
-      totalRatio: number
-      weightedProfitFactor: number
-      weightedConfidence: number
-      weightedDrawdownTime: number
-      entryCount: number
-    }>()
-
-    for (let setIndex = 0; setIndex < sets.length; setIndex++) {
-      if (
-        setIndex > 0 &&
-        setIndex % STRATEGY_POS_COUNT_COMBINE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      const set = sets[setIndex]
-      if (set.combinedPosCounts) {
-        passthrough.push(set)
-        continue
-      }
-      const direction = normalizeStrategyDirection(set.direction)
-      const ratio = Number(set.posCountsVolumeRatio)
-      if (!set.axisWindows?.direction || !direction || !(ratio > 0)) {
-        passthrough.push(set)
-        continue
-      }
-      const parentSetKey = String(
-        set.parentSetKey || set.setKey.split("#axis:")[0] || `${symbol}:${direction}`,
-      )
-      const groupKey = `${parentSetKey}\u0000${direction}`
-      const exactRatio = Number(set.posCountsVolumeRatio)
-      const existing = groups.get(groupKey)
-      if (!existing) {
-        groups.set(groupKey, {
-          parentSetKey,
-          direction,
-          representative: set,
-          memberKeys: [set.setKey],
-          memberRatios: { [set.setKey]: exactRatio },
-          totalRatio: exactRatio,
-          weightedProfitFactor: Number(set.avgProfitFactor ?? 1) * exactRatio,
-          weightedConfidence: Number(set.avgConfidence ?? 0) * exactRatio,
-          weightedDrawdownTime: Number(set.avgDrawdownTime ?? 0) * exactRatio,
-          entryCount: Math.max(0, Number(set.entryCount || 0)),
-        })
-        continue
-      }
-      // Exact axis keys are unique by construction. Keep the defensive guard
-      // so a duplicated upstream row cannot inflate the physical volume target.
-      if (Object.prototype.hasOwnProperty.call(existing.memberRatios, set.setKey)) continue
-      existing.memberKeys.push(set.setKey)
-      existing.memberRatios[set.setKey] = exactRatio
-      existing.totalRatio += exactRatio
-      existing.weightedProfitFactor += Number(set.avgProfitFactor ?? 1) * exactRatio
-      existing.weightedConfidence += Number(set.avgConfidence ?? 0) * exactRatio
-      existing.weightedDrawdownTime += Number(set.avgDrawdownTime ?? 0) * exactRatio
-      existing.entryCount += Math.max(0, Number(set.entryCount || 0))
-      if (
-        Number(set.avgProfitFactor ?? 0) >
-        Number(existing.representative.avgProfitFactor ?? 0)
-      ) {
-        existing.representative = set
-      }
-    }
-    const combined: StrategySet[] = []
-    let groupIndex = 0
-    for (const group of groups.values()) {
-      if (
-        groupIndex > 0 &&
-        groupIndex % STRATEGY_POS_COUNT_COMBINE_YIELD_INTERVAL === 0
-      ) {
-        await yieldStrategyScheduler(false, shouldContinue)
-      }
-      groupIndex++
-      const {
-        parentSetKey,
-        direction,
-        representative,
-        memberKeys,
-        memberRatios,
-        totalRatio,
-      } = group
-      if (memberKeys.length === 0 || !(totalRatio > 0)) continue
-      const weighted = (sum: number, fallback: number): number => {
-        const value = sum / totalRatio
-        return Number.isFinite(value) ? value : fallback
-      }
-      combined.push({
-        ...representative,
-        setKey: `${parentSetKey}#poscounts:combined:${direction}`,
-        parentSetKey,
-        direction,
-        variant: "default",
-        avgProfitFactor: weighted(
-          group.weightedProfitFactor,
-          Number(representative.avgProfitFactor ?? 1),
-        ),
-        avgConfidence: weighted(
-          group.weightedConfidence,
-          Number(representative.avgConfidence ?? 0),
-        ),
-        avgDrawdownTime: weighted(
-          group.weightedDrawdownTime,
-          Number(representative.avgDrawdownTime ?? 0),
-        ),
-        entryCount: group.entryCount,
-        entries: representative.entries,
-        axisWindows: {
-          ...representative.axisWindows!,
-          direction,
-          axisKey: `combined:${direction}`,
-        },
-        posCountsVolumeRatio: totalRatio,
-        sizeMultiplier: totalRatio,
-        combinedPosCounts: true,
-        accumulatedSetKeys: memberKeys,
-        posCountsSetRatios: memberRatios,
-        posCountsLongSetCount: direction === "long" ? memberKeys.length : 0,
-        posCountsShortSetCount: direction === "short" ? memberKeys.length : 0,
-        posCountsNetSetCount: memberKeys.length,
-        posCountsTargetFlat: false,
-      })
-    }
-
-    return passthrough.concat(combined)
-  }
-
-  /**
    * Add the independent final Row-Live Block ladder after Row-Live has passed
    * its own PF/DDT window. This is deliberately separate from the active
    * Real/Live exposure overlay: changing a row-block ratio cannot alter an
@@ -10450,9 +10210,9 @@ export class StrategyCoordinator {
           return { symbol, direction: set.direction, setKey: set.setKey, executionIntents: [intent] }
         }))
       : new Set<string>()
-    const allQualifying = lossGateDeactivated.size > 0
-      ? qualifyingBeforeLossGate.filter((set) => !lossGateDeactivated.has(set.setKey))
-      : qualifyingBeforeLossGate
+    // Only a Set whose evaluation PF is above 1 (and at least its stage minimum) validates for Live.
+    const allQualifying = qualifyingBeforeLossGate.filter((set) =>
+      stageSetValidated(set) && !(lossGateDeactivated.size > 0 && lossGateDeactivated.has(set.setKey)))
     const liveEvaluated = rowLive.evaluated + rowLiveBlockEvaluated + dcaAdditionalSets.length
     const declinedLiveRows = rowLive.evaluated - entryRows.length
     if (coordIndex) {
@@ -10621,6 +10381,7 @@ export class StrategyCoordinator {
           // for backwards compat; /stats prefers per-symbol sums below.
           created_sets:      String(qualifying.length),
           avg_profit_factor: String(liveAvgPF.toFixed(4)),
+          avg_profit_factor_source: "validated_live",
           avg_drawdown_time: String(Math.round(liveAvgDDT)),
           evaluated:         String(rowLive.evaluated),
           passed_sets:       String(entryRows.length),
@@ -12348,6 +12109,9 @@ export class StrategyCoordinator {
     const axisSets: StrategySet[] = []
 
     const axes = this._coordinationSettings.axes
+    // The Axis prev window clears the configured Axis minimum, never less than the caller's floor.
+    const axisMinPF = Math.max(minPF, this._coordinationSettings.axisMinProfitFactor ?? AXIS_MIN_PROFIT_FACTOR_DEFAULT)
+    const performingOnly = this._coordinationSettings.axisPerformingOnly ?? AXIS_PERFORMING_ONLY_DEFAULT
     if (!axes.prev.enabled && !axes.last.enabled && !axes.cont.enabled && !axes.pause.enabled) {
       return axisSets
     }
@@ -12440,7 +12204,7 @@ export class StrategyCoordinator {
             recentPositionCostPcts,
             prev,
           )
-      if (prevPF === null || prevPF < minPF) continue
+      if (prevPF === null || prevPF < axisMinPF) continue
 
       for (const last of lastValues) {
         // ── last OUTCOME SPLIT ───────────────────────────���───────────
@@ -12459,6 +12223,7 @@ export class StrategyCoordinator {
           const dirLiveCont = parentOpen
           if (axes.cont.enabled && cont > dirLiveCont) continue
           for (const outcome of outcomes) {
+              if (!axisLaneAllowed(performingOnly, prev, last, outcome, cont)) continue
               const axisKey = `${axisKeyOf(prev, last, cont, outcome, dir)}_u${pause}`
 
               // ── Live continuous-count cap (operator spec) ──────────

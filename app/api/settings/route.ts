@@ -73,6 +73,8 @@ import {
 import { liveConfigLossPolicy, normalizeLiveConfigLossWindow } from "@/lib/live-config-loss-policy"
 import { DEFAULT_LIVE_OUTCOME_MIN_CLOSES, normalizeLiveOutcomeMinCloses } from "@/lib/live-outcome-settings"
 import { DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
+import { DEFAULT_OVERALL_PF_MIN_SAMPLES, normalizeOverallPfMinSamples } from "@/shared/cts-lastn/blocks"
+import { AXIS_MIN_PROFIT_FACTOR_DEFAULT, AXIS_PERFORMING_ONLY_DEFAULT, normalizeAxisMinProfitFactor, normalizeAxisPerformingOnly } from "@/lib/axis-performing"
 import { COMMON_INDICATOR_TYPES } from "@/lib/common-indicator-config"
 
 /**
@@ -196,6 +198,15 @@ function normalizePositionCostSettings<T extends Record<string, any>>(settings: 
   if (normalized.autoPfRecalcSamples !== undefined) {
     normalized.autoPfRecalcSamples = normalizeAutoPfRecalcSamples(normalized.autoPfRecalcSamples)
   }
+  if (normalized.lastNOverallMinSamples !== undefined) {
+    normalized.lastNOverallMinSamples = normalizeOverallPfMinSamples(normalized.lastNOverallMinSamples)
+  }
+  if (normalized.axisPerformingOnly !== undefined) {
+    normalized.axisPerformingOnly = normalizeAxisPerformingOnly(normalized.axisPerformingOnly)
+  }
+  if (normalized.axisMinProfitFactor !== undefined) {
+    normalized.axisMinProfitFactor = normalizeAxisMinProfitFactor(normalized.axisMinProfitFactor)
+  }
   if (normalized.liveConfigAutoDeactivateEnabled !== undefined) {
     normalized.liveConfigAutoDeactivateEnabled = liveConfigLossPolicy(normalized).enabled
   }
@@ -281,6 +292,9 @@ function getDefaultSettings(): Record<string, any> {
     liveConfigLossWindow: 12,
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
+    lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
+    axisPerformingOnly: AXIS_PERFORMING_ONLY_DEFAULT,
+    axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT,
     ...flattenSpecialSettings(DEFAULT_SPECIAL_STRATEGY_SETTINGS),
     ...defaultStrategyIndicationVariantSettings(),
     mainEngineIntervalMs: 700,

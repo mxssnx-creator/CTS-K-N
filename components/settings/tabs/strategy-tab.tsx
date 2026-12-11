@@ -16,6 +16,7 @@ import {
   type StageCountOption,
 } from "@/lib/disjoint-last-n"
 import { AUTO_PF_RECALC_SAMPLES_MAX, AUTO_PF_RECALC_SAMPLES_MIN, DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
+import { DEFAULT_OVERALL_PF_MIN_SAMPLES, OVERALL_PF_MIN_SAMPLES_MAX, OVERALL_PF_MIN_SAMPLES_MIN, normalizeOverallPfMinSamples } from "@/shared/cts-lastn/blocks"
 import { DEFAULT_LIVE_EXPOSURE_CAPS, LIVE_EXPOSURE_CAP_RANGE, normalizeLiveExposureCaps } from "@/lib/live-exposure-caps"
 import { type Polarity } from "@/shared/cts-lastn/blocks"
 import {VolumeRatioSliders} from "@/shared/cts-volume/sliders.tsx"
@@ -23,6 +24,7 @@ import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolve
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { AXIS_MIN_PROFIT_FACTOR_MAX, AXIS_MIN_PROFIT_FACTOR_MIN, AXIS_MIN_PROFIT_FACTOR_STEP, normalizeAxisMinProfitFactor, normalizeAxisPerformingOnly } from "@/lib/axis-performing"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Slider } from "@/components/ui/slider"
@@ -259,6 +261,8 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
   // blockAdjustment / dcaAdjustment are legacy mirrors kept in step for older readers.
   const blockAdjustmentEnabled = parseStoredBoolean(settings.variantBlockEnabled ?? settings.blockAdjustment, true)
   const axisEnabled = parseStoredBoolean(settings.axisEnabled, true)
+  const axisPerformingOnly = normalizeAxisPerformingOnly(settings.axisPerformingOnly)
+  const axisMinProfitFactor = normalizeAxisMinProfitFactor(settings.axisMinProfitFactor)
   const processingByRange = normalizeStrategyProcessingByRange(settings.strategyProcessingByRange)
   // DCA is off unless enabled, exactly as the engine defaults it.
   const dcaAdjustmentEnabled = parseStoredBoolean(settings.variantDcaEnabled ?? settings.dcaAdjustment, false)
@@ -402,6 +406,15 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
             value={[normalizeAutoPfRecalcSamples(settings.autoPfRecalcSamples)]}
             onValueChange={([count]) => handleSettingChange("autoPfRecalcSamples", count)} />
           <p className="text-xs text-muted-foreground">Each Set calibrates its own auto PF floor once it has the minimal closes, then holds it until this many further closes have settled. Block decisions still use the live ring every close.</p>
+          <Separator />
+          <Label htmlFor="last-n-overall-min-samples">
+            Overall PF of at least 1 from {normalizeOverallPfMinSamples(settings.lastNOverallMinSamples)} positive-range samples (default {DEFAULT_OVERALL_PF_MIN_SAMPLES})
+          </Label>
+          <Slider id="last-n-overall-min-samples" aria-label="Positive-range samples before the overall PF of 1 is checked"
+            min={OVERALL_PF_MIN_SAMPLES_MIN} max={OVERALL_PF_MIN_SAMPLES_MAX} step={1}
+            value={[normalizeOverallPfMinSamples(settings.lastNOverallMinSamples)]}
+            onValueChange={([count]) => handleSettingChange("lastNOverallMinSamples", count)} />
+          <p className="text-xs text-muted-foreground">Independent of the stage minimum PF, every lane's positive Last-N ranges (Long, and Short or Last when positive) together must hold a PF of at least 1. It applies only when Long or Short is set and the positive ranges hold at least this many closes.</p>
         </CardContent>
       </Card>
       <Card>
@@ -751,6 +764,28 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                         id="global-axis-enabled"
                         checked={axisEnabled}
                         onCheckedChange={(checked) => handleSettingChange("axisEnabled", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
+                        <Label htmlFor="axis-performing-only">Performing Axis only</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Only the Axis lanes that passed the trade sim run (prev 4, last 1, after a losing close).
+                          Each lane still needs its prev window at the Axis min PF and its own auto evals.
+                        </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <Label htmlFor="axis-min-profit-factor" className="text-xs">Axis min PF</Label>
+                          <Input id="axis-min-profit-factor" type="number" className="h-8 w-24"
+                            min={AXIS_MIN_PROFIT_FACTOR_MIN} max={AXIS_MIN_PROFIT_FACTOR_MAX} step={AXIS_MIN_PROFIT_FACTOR_STEP}
+                            value={axisMinProfitFactor}
+                            onChange={(e) => handleSettingChange("axisMinProfitFactor", normalizeAxisMinProfitFactor(e.target.value))}
+                          />
+                        </div>
+                      </div>
+                      <Switch
+                        id="axis-performing-only"
+                        checked={axisPerformingOnly}
+                        onCheckedChange={(checked) => handleSettingChange("axisPerformingOnly", checked)}
                       />
                     </div>
                     <div className="flex items-center justify-between p-4 border rounded-lg">

@@ -66,7 +66,13 @@ export function prepareStageLastNTape(
   records: string[],
   stageMinimum?: number | ((prefix: BlockPrefix, policy: BlockPolicy) => number),
   calibrationKey?: string,
+  /**
+   * The Set's lifetime closed count. The tape holds only the newest `retention` closes, so its length stops
+   * growing; the held auto-PF floor is recalculated by this count, as new closes arrive.
+   */
+  totalSamples?: number,
 ) {
+  const samples = Math.max(records.length, Number.isFinite(totalSamples) ? Number(totalSamples) : 0)
   const values = records.map(measuredLastNNetPercent)
   const prefix = blockPrefix(values, values.length)
   const aggregates = new Map<number, PosWindowStats>()
@@ -82,7 +88,7 @@ export function prepareStageLastNTape(
     const minPf = calibrationKey !== undefined && policy.autoPfRatio !== undefined
       ? autoPfFloorFor(
           `${calibrationKey}|${required}:${policy.autoPfRatio}|${floorToken}`,
-          records.length,
+          samples,
           required + AUTO_PF_CALIBRATION,
           calibrate,
         )
