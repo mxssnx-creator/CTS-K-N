@@ -49,3 +49,9 @@ test("Axis drops the prev window once its PF is below the minimum", () => {
   const lanes = axisLaneTrades(seq([-1, -1, -1, -1, 1]), { prev: [4], last: [0], minPf: 1.1, positionCostPct: 0.1 })
   assert.equal(lanes.length, 0)
 })
+
+test("momentum Block mirrors the lifecycle: a loss pauses, wins raise the step", () => {
+  const lane = blockLaneTrades(seq([1, 1, -1, 1, 1]), { counts: [1], ratio: 0.5, steps: 3, mode: "momentum" })
+  // x1.5 win -> step 2; x2 win -> step 3; x2.5 loss -> pause 1 (entry 3 skipped); entry 4 x1.5.
+  assert.deepEqual(lane.map(t => [t.entryTime, t.volumeMultiplier]), [[0, 1.5], [10, 2], [20, 2.5], [40, 1.5]])
+})

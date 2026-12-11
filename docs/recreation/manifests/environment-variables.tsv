@@ -536,7 +536,10 @@ SIM_BLOCK_RATIO	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_STEPS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_CONNECTION_ID	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_COORD	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_COST	test-or-operator-tool	no	no	1	scripts/block-axis-study.mts
 SIM_DAYS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_DIRECT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_DUMP	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_DUMP_TRADES	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_END	test-or-operator-tool	no	no	2	scripts/sim-25x3d-lastn.mts,scripts/simulate-trade-window.ts
 SIM_INTERVALS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
@@ -545,8 +548,11 @@ SIM_OUT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_OUT_DIR	test-or-operator-tool	no	no	2	scripts/simulate-last-6h.ts,scripts/simulate-trade-window.ts
 SIM_PLAN	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_ROLE	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_SIGNAL	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_SIGNAL_GRID	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_STRATEGIES	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
-SIM_SYMBOLS	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_STUDY	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_SYMBOLS	test-or-operator-tool	no	no	2	scripts/sim-25x3d-lastn.mts,scripts/simulate-trade-window.ts
 SIM_TP_RR	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_VARIANTS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_WORKER_HEAP_MB	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
@@ -586,6 +592,8 @@ STRATEGY_REAL_SETS_CEILING	application-runtime	no	yes	3	.env.example,__tests__/u
 STRATEGY_REDIS_HASH_WRITE_BATCH_SIZE	application-runtime	no	yes	2	.env.example,lib/strategy-coordinator.ts
 STRATEGY_TUPLE_COVERAGE	application-runtime	no	no	1	lib/trade-engine/indication-processor-fixed.ts
 STRATEGY_VARIANT_BUILD_CONCURRENCY	application-runtime	no	yes	2	.env.example,lib/strategy-coordinator.ts
+STUDY_MIN_ORDERS	test-or-operator-tool	no	no	2	scripts/block-axis-study.mts,scripts/sim-25x3d-lastn.mts
+STUDY_STAGES	test-or-operator-tool	no	no	1	scripts/block-axis-study.mts
 SYMBOL_COUNT	test-or-operator-tool	no	no	2	scripts/test-quickstart-3symbols.js,scripts/verify-prod-soak.mjs
 SYMBOLS	test-or-operator-tool	no	no	2	scripts/run-engine-probe.mjs,scripts/test-quickstart-3symbols.js
 TRADE_ENGINE_MAX_ACTIVE	application-runtime	no	no	1	lib/trade-engine.ts

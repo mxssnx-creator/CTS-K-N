@@ -13,7 +13,13 @@ import {
 } from "../lib/indication-families.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
 import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, rangeTradePnl } from "../lib/range-indication-grids.ts"
-import { buildSignalRangeConfigs, dominatedDirection } from "../lib/signal-range-sets.ts"
+import { buildSignalRangeConfigs, dominatedDirection, signalRangeExitPnl } from "../lib/signal-range-sets.ts"
+import { defaultSignalReplayConfig, replaySignalConfigs, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
+import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
+import { replayDirectIndicationTypes, typeReplayWarmupMinutes } from "../lib/trade-engine/prehistoric-type-replay.ts"
+import { loadDirectIndicationSettings } from "../lib/trade-engine/indication-processor-fixed.ts"
+import { StepBasedIndicators } from "../lib/step-based-indicators.ts"
+import { deriveAdaptiveTrendProtection, deriveProtectionFromProfitFactor } from "../lib/strategy-coordinator.ts"
 import { axisLaneTrades, blockLaneTrades } from "../lib/trade-simulation/block-axis-variants.ts"
 import { progressLastNLanes, type LastNAdmittedTrade, type LastNStage } from "../lib/trade-simulation/last-n-stage-score.ts"
 
@@ -21,13 +27,13 @@ const SYMBOLS = [
   "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "LINK", "DOT",
   "ATOM", "LTC", "UNI", "NEAR", "OP", "ARB", "APT", "SUI", "INJ", "TIA",
   "SEI", "WLD", "PYTH", "JUP", "TRX",
-].map((base) => `${base}-USDT`)
+].map((base) => `${base}-USDT`).filter((symbol) => !process.env.SIM_SYMBOLS || process.env.SIM_SYMBOLS.split(",").includes(symbol.replace("-USDT", "")))
 
 const COST = 0.08
-// SIM_DAYS up to 10: one 1000-bar page of 15m bars per symbol.
-const DAYS = Math.min(10, Math.max(1, Number(process.env.SIM_DAYS) || 3))
-// SIM_INTERVALS: every timeframe the engine runs, e.g. "5m,15m,1h". Default 15m.
-const INTERVALS = (process.env.SIM_INTERVALS || "15m").split(",").map((value) => value.trim()).filter(Boolean)
+// SIM_DAYS up to 10, default 10. Bars are fetched in pages, so every timeframe covers the whole window.
+const DAYS = Math.min(10, Math.max(1, Number(process.env.SIM_DAYS) || 10))
+// SIM_INTERVALS: the timeframes to run. Default every one: 1m, 3m, 5m, 15m, 30m, 1h, 4h.
+const INTERVALS = (process.env.SIM_INTERVALS || "1m,3m,5m,15m,30m,1h,4h").split(",").map((value) => value.trim()).filter(Boolean)
 const INTERVAL_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000 }
 const INTERVAL = INTERVALS.join("+")
 const STAKE = 10
@@ -38,7 +44,7 @@ type Strategy = "normal" | "trailing-fixed" | "trailing-dynamic" | "block" | "dc
 // SIM_VARIANTS=none turns them off. The "block" strategy keeps the old x1.2 overlay for comparison only.
 const VARIANTS = new Set((process.env.SIM_VARIANTS ?? "block,axis").split(",").map((value) => value.trim()).filter((value) => value && value !== "none"))
 
-interface Bar { t: number; c: number; o: number; h: number; l: number }
+interface Bar { t: number; c: number; o: number; h: number; l: number; v?: number }
 
 /** PnL of one entry under a strategy overlay, net of cost. Null when the hold does not end inside the bars. */
 function strategyPnl(bars: Bar[], index: number, direction: "long" | "short", hold: number, strategy: Strategy): number | null {
@@ -95,6 +101,8 @@ interface RawTrade {
   netPct: number
   booked: true
   validAt: number | null
+  /** Market-price take-profit in percent of a config with a fixed target: its own stage floor ladder. */
+  takeProfit?: number
 }
 interface OpenPosition {
   symbol: string
@@ -157,7 +165,7 @@ async function fetchPage(symbol: string, interval: string, start: number, end: n
       for (const row of rows) {
         const item = row as Record<string, unknown>
         const c = num(item.close ?? item.c)
-        const bar = { t: num(item.time ?? item.t), c, o: num(item.open ?? item.o) || c, h: num(item.high ?? item.h) || c, l: num(item.low ?? item.l) || c }
+        const bar = { t: num(item.time ?? item.t), c, o: num(item.open ?? item.o) || c, h: num(item.high ?? item.h) || c, l: num(item.low ?? item.l) || c, v: num(item.volume ?? item.v) }
         if (bar.t >= start && bar.t < end && bar.c > 0) bars.push(bar)
       }
       return bars
@@ -284,6 +292,47 @@ async function cachedBars(symbol: string, interval: string, start: number, end: 
   return bars
 }
 
+// SIM_STUDY=signal: replay the engine Signal grid on every symbol's 1-minute tape only, select settings on the
+// first half (PF, drawdown, orders) and report them on the second half. No stage pipeline.
+const STUDY = process.env.SIM_STUDY || ""
+
+function writeSignalStudy(closes: ReturnType<typeof replaySignalConfigs>, start: number, end: number) {
+  const mid = start + (end - start) / 2
+  const days = (end - start) / 86_400_000
+  const book = () => ({ n: 0, gp: 0, gl: 0, eq: 0, peak: 0, dd: 0 })
+  type B = ReturnType<typeof book>
+  const byConfig = new Map<string, { a: B; b: B }>()
+  for (const close of [...closes].sort((x, y) => x.exitTime - y.exitTime)) {
+    let row = byConfig.get(close.config)
+    if (!row) byConfig.set(close.config, row = { a: book(), b: book() })
+    const b = close.entryTime < mid ? row.a : row.b
+    b.n++
+    if (close.netPct > 0) b.gp += close.netPct
+    else b.gl -= close.netPct
+    b.eq += close.netPct
+    b.peak = Math.max(b.peak, b.eq)
+    b.dd = Math.max(b.dd, b.peak - b.eq)
+  }
+  const out = (b: B) => ({ orders: b.n, perDay: +(b.n / (days / 2)).toFixed(1), pf: +(b.gl > 0 ? b.gp / b.gl : b.gp > 0 ? 999 : 0).toFixed(3), net: +(b.gp - b.gl).toFixed(2), drawdown: +b.dd.toFixed(2) })
+  const rows = [...byConfig].map(([config, row]) => ({ config, select: out(row.a), validate: out(row.b) }))
+  const minOrders = Number(process.env.STUDY_MIN_ORDERS ?? 200)
+  // Score: PF, with drawdown relative to net as a penalty; enough orders required.
+  const score = (r: { pf: number; net: number; drawdown: number; orders: number }) => r.orders < minOrders ? -Infinity : r.pf - 0.25 * (r.drawdown / Math.max(1, Math.abs(r.net)))
+  rows.sort((x, y) => score(y.select) - score(x.select))
+  const report = {
+    window: { start: new Date(start).toISOString(), mid: new Date(mid).toISOString(), end: new Date(end).toISOString() },
+    configs: rows.length,
+    default: rows.find((r) => r.config === `a${DEFAULT_SIGNAL_INDICATION_SETTINGS.stopLossAtrMultiplier}_rr${DEFAULT_SIGNAL_INDICATION_SETTINGS.takeProfitRewardRisk}_s${DEFAULT_SIGNAL_INDICATION_SETTINGS.minimumStrength}_c${DEFAULT_SIGNAL_INDICATION_SETTINGS.minimumConfidence}_trailing`),
+    pfAbove1BothHalves: rows.filter((r) => r.select.pf > 1 && r.validate.pf > 1 && r.select.orders >= minOrders).length,
+    topBySelect: rows.slice(0, 15),
+    topByValidate: [...rows].filter((r) => r.validate.orders >= minOrders / 2).sort((x, y) => y.validate.pf - x.validate.pf).slice(0, 5),
+  }
+  const outDir = process.env.SIM_OUT || "/workspace/artifacts"
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(`${outDir}/signal-study.json`, JSON.stringify({ ...report, rows }))
+  console.log(JSON.stringify(report, null, 1))
+}
+
 async function main() {
   // SIM_END pins the window so two runs (before and after a change) see the same bars.
   const end = Number(process.env.SIM_END) || Date.now()
@@ -297,7 +346,7 @@ async function main() {
   const missed: string[] = []
   const loaded: { symbol: string; bars: number }[] = []
 
-  for (const interval of INTERVALS) for (let index = 0; index < SYMBOLS.length; index += 5) {
+  for (const interval of STUDY === "signal" ? [] : INTERVALS) for (let index = 0; index < SYMBOLS.length; index += 5) {
     const batch = SYMBOLS.slice(index, index + 5)
     const pages = await Promise.all(batch.map(async (symbol) => {
       try {
@@ -318,7 +367,7 @@ async function main() {
       for (let bar = 40; bar < bars.length - 8; bar++) {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
         // One entry per indication config. Its PnL under each strategy is computed from the same bars.
-        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null }[] = []
+        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null; takeProfit?: number }[] = []
         const history = closes.slice(0, bar + 1)
         for (const signal of evaluateIndicationFamilies(history, settings)) {
           const hold = signalHoldBars(signal)
@@ -329,10 +378,11 @@ async function main() {
           if (!signal) continue
           entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, normal: rangeTradePnl(closes, bar, signal.direction, profile, signal.size) })
         }
+        // The dominated-direction range configs, each with its own exit (stop, target, trailing).
         for (const config of signalConfigs) {
           const direction = dominatedDirection(history, bar, config.sourcesRequired)
           if (!direction) continue
-          entries.push({ family: "signal", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: null })
+          entries.push({ family: "signal_range", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: signalRangeExitPnl(closes, bar, direction, config), takeProfit: config.takeProfitPct })
         }
         for (const entry of entries) {
           const key = `${entry.family}|${entry.name}|${entry.direction}`
@@ -358,6 +408,7 @@ async function main() {
             if (pnl === null || !Number.isFinite(pnl)) continue
             trades.push({
               symbol: page.symbol, type: entry.family, direction: entry.direction, rule,
+              ...(entry.takeProfit ? { takeProfit: entry.takeProfit } : {}),
               entryTime: bars[bar].t, exitTime: bars[exitBar].t, netPct: pnl, booked: true,
               // Before the exit bar: a position is filled while it is still open.
               validAt: firstValidAt(bars, bar, exitBar - 1, entry.direction,
@@ -368,6 +419,80 @@ async function main() {
       }
     }
     process.stdout.write(`loaded ${interval} ${Math.min(index + 5, SYMBOLS.length)}/${SYMBOLS.length} trades ${trades.length}\n`)
+  }
+
+  // The engine's direct indication types (direction, move, active, optimal, auto, trend, common, ...) replayed by
+  // the engine itself on 1-minute bars, with the engine's TP/SL and max hold. SIM_DIRECT=0 turns it off.
+  const signalStudy: ReturnType<typeof replaySignalConfigs> = []
+  if (process.env.SIM_DIRECT !== "0" || STUDY === "signal") {
+    const directSettings = await loadDirectIndicationSettings("sim-25x3d-lastn")
+    const positionCostPct = Number(directSettings?.positionCost) > 0 ? Number(directSettings.positionCost) : COST
+    const warmup = typeReplayWarmupMinutes(directSettings)
+    const direct: Record<string, number> = {}
+    for (let index = 0; index < SYMBOLS.length; index += 5) {
+      await Promise.all(SYMBOLS.slice(index, index + 5).map(async (symbol) => {
+        let bars: Bar[] = []
+        try { bars = await cachedBars(symbol, "1m", start - warmup * 60_000, end) } catch (error) {
+          missed.push(`${symbol} 1m direct: ${error instanceof Error ? error.message : String(error)}`)
+          return
+        }
+        if (bars.length < 200) { missed.push(`${symbol} 1m direct: ${bars.length} bars`); return }
+        const candles = bars.map((bar) => ({ timestamp: bar.t, open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v ?? 0 }))
+        if (STUDY === "signal") {
+          for (const close of replaySignalConfigs({ candles, configs: signalReplayGrid(), positionCostPct, costPct: COST, rangeStartMs: start })) signalStudy.push(close)
+          loaded.push({ symbol: `${symbol} 1m signal study`, bars: bars.length })
+          return
+        }
+        const result = await replayDirectIndicationTypes({
+          symbol: symbol.replace("-", ""),
+          bars: candles,
+          rangeStartMs: start,
+          rangeEndMs: end,
+          positionCostPct,
+          indicationSettings: directSettings,
+          protectionFor: ({ type, profitFactor, row }) => (type === "trend"
+            ? deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, positionCostPct)
+            : null) ?? deriveProtectionFromProfitFactor(profitFactor, positionCostPct),
+          stepIndicatorSeries: (history, timeframes) => StepBasedIndicators.createSummarySeries(
+            history, timeframes, directSettings?.commonIndicatorTypes, directSettings?.commonSettings,
+          ),
+        })
+        for (const close of result.closes) {
+          const rule = `1m|${close.type}:${close.rule}|normal`
+          direct[close.type] = (direct[close.type] || 0) + 1
+          trades.push({
+            symbol, type: close.type, direction: close.direction, rule,
+            entryTime: close.entryTime, exitTime: close.exitTime, netPct: close.netPct, booked: true, validAt: close.entryTime,
+          })
+        }
+        // The engine's Signal indication on the same 1-minute tape, every config of the grid as its own Set.
+        if (process.env.SIM_SIGNAL !== "0") {
+          for (const close of replaySignalConfigs({ candles, configs: process.env.SIM_SIGNAL_GRID === "full" ? signalReplayGrid() : [defaultSignalReplayConfig()], positionCostPct, costPct: COST, rangeStartMs: start })) {
+            direct.signal = (direct.signal || 0) + 1
+            trades.push({
+              symbol, type: "signal", direction: close.direction, rule: `1m|signal:${close.config}|normal`,
+              entryTime: close.entryTime, exitTime: close.exitTime, netPct: close.netPct, booked: true, validAt: close.entryTime,
+            })
+          }
+        }
+        const lastClose = bars[bars.length - 1].c
+        for (const position of result.open) {
+          const sign = position.direction === "long" ? 1 : -1
+          opens.push({
+            symbol, type: position.type, direction: position.direction, rule: `1m|${position.type}:${position.rule}|normal`,
+            entryTime: position.entryTime, exitTime: bars[bars.length - 1].t,
+            netPct: (lastClose - position.entryPrice) / position.entryPrice * 100 * sign - COST, booked: false, validAt: position.entryTime,
+          })
+        }
+        loaded.push({ symbol: `${symbol} 1m direct`, bars: bars.length })
+      }))
+      process.stdout.write(`direct ${Math.min(index + 5, SYMBOLS.length)}/${SYMBOLS.length} ${JSON.stringify(direct)}\n`)
+    }
+  }
+
+  if (STUDY === "signal") {
+    writeSignalStudy(signalStudy, start, end)
+    return
   }
 
   if (VARIANTS.size > 0) {
@@ -430,11 +555,23 @@ async function main() {
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
     positionCostPct: COST,
     stakeUsd: STAKE,
+    splitAt: start + (end - start) / 2,
   })
   const raw = bookStats(book)
   const families = [...new Set(book.map((trade) => trade.type))].sort()
   const symbols = loaded.map((item) => item.symbol)
   const stageNames = LAST_N_STAGES.map((stage) => stage)
+  // Per-policy PF at every stage, selection half and validation half.
+  {
+    const pf = (b: { gp: number; gl: number }) => b.gl > 0 ? +(b.gp / b.gl).toFixed(3) : b.gp > 0 ? 999 : 0
+    const policyReport = Object.fromEntries(progress.stages.map((row) => [row.stage, Object.fromEntries(Object.entries(row.byPolicy ?? {})
+      .map(([name, book]) => [name, { first: [book.first.n, pf(book.first)], second: [book.second.n, pf(book.second)] }]))]))
+    const outDir = process.env.SIM_OUT || "/workspace/artifacts"
+    mkdirSync(outDir, { recursive: true })
+    writeFileSync(`${outDir}/policy-stages.json`, JSON.stringify(policyReport, null, 1))
+  }
+  // SIM_DUMP writes every admitted trade (stage, config, entry/exit, net) for offline Block/Axis studies.
+  if (process.env.SIM_DUMP) writeFileSync(process.env.SIM_DUMP, JSON.stringify(progress.admitted.map((trade) => [trade.stage, `${trade.symbol}|${trade.type}|${trade.rule}|${trade.direction}`, trade.entryTime, trade.exitTime, Number(trade.netPct.toFixed(5))])))
   const admittedOf = (stage: string) => progress.admitted.filter((trade) => trade.stage === stage)
   const stageBook = Object.fromEntries(stageNames.map((stage) => [stage, bookStats(admittedOf(stage))]))
   // The ledger books a position from its entry. A new order opened when the position joined the Set (mark above 1)

@@ -541,6 +541,13 @@ export interface LastNStageProgress {
   /** Opens left out because their profit factor was not above 1. */
   opensDroppedLowPf?: number
   openMinRatio?: number | null
+  /**
+   * Booked closes of every lane, per Last-N policy (long/short polarity/last polarity), split at `splitAt`
+   * when given: the first half selects, the second half validates.
+   */
+  /** Lane Sets of this stage whose entries are identical to another lane of the same parent (duplicates). */
+  duplicateLaneSets?: number
+  byPolicy?: Record<string, { first: { n: number; gp: number; gl: number }; second: { n: number; gp: number; gl: number } }>
 }
 
 export interface LastNAdmittedTrade {
@@ -646,6 +653,8 @@ export function progressLastNLanes(input: {
    * entry. An open position is never a close, so it is never evaluated.
    */
   openPositions?: readonly LastNScoreTrade[]
+  /** Entry time that splits the per-policy books into a selection and a validation half. */
+  splitAt?: number
 }): LastNLiveProgress {
   const stages = input.stages ?? LAST_N_STAGES
   const groups = new Map<string, { closes: ProgressClose[]; takeProfit: number }>()
@@ -744,6 +753,11 @@ export function progressLastNLanes(input: {
     let floorSeen = false
     const nextParents: ProgressParent[] = []
     const samples: LastNLaneSample[] = []
+    const splitAt = input.splitAt ?? Number.POSITIVE_INFINITY
+    let duplicateLaneSets = 0
+    const policyNames = policies.map((policy) => `${policy.long}/${policy.short}${policy.shortPolarity === "negative" ? "n" : "p"}/${policy.minimal}${policy.minimalPolarity === "negative" ? "n" : "p"}`)
+    const byPolicy: NonNullable<LastNStageProgress["byPolicy"]> = {}
+    for (const name of policyNames) byPolicy[name] ??= { first: { n: 0, gp: 0, gl: 0 }, second: { n: 0, gp: 0, gl: 0 } }
 
     for (const parent of parents) {
       if (policies.length === 0 || parent.closes.length === 0) continue
@@ -800,6 +814,13 @@ export function progressLastNLanes(input: {
           else lane.entries.push({ ...trade })
         }
       }
+      const signatures = new Set<string>()
+      for (const lane of lanes) {
+        if (!lane) continue
+        const signature = lane.entries.map((entry) => entry.id).join(",") + "|" + lane.open.map((entry) => entry.id).join(",")
+        if (signatures.has(signature)) duplicateLaneSets++
+        else signatures.add(signature)
+      }
       for (let index = 0; index < policies.length; index++) {
         const lane = lanes[index]
         if (!lane) continue
@@ -832,8 +853,13 @@ export function progressLastNLanes(input: {
         let bookedEntries = 0
         let wins = 0
         let losses = 0
+        const policyBook = byPolicy[policyNames[index]]
         for (const trade of lane.entries) {
           if (!trade.booked) continue
+          const half = trade.entryTime < splitAt ? policyBook.first : policyBook.second
+          half.n++
+          if (trade.netPct > 0) half.gp += trade.netPct
+          else half.gl -= trade.netPct
           bookedEntries++
           bookedNet += trade.netPct
           if (trade.netPct > 0) wins += trade.netPct
@@ -897,6 +923,8 @@ export function progressLastNLanes(input: {
       else if (net < 0) openGl += -net
     }
     stageRows.push({
+      byPolicy,
+      duplicateLaneSets,
       stage,
       policies: policies.length,
       parents: parents.length,

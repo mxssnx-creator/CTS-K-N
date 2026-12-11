@@ -1,3 +1,13 @@
+## 2026-12-11 — Complete sim by default, engine Signal, Block/Axis study, regime check
+
+The Last-N sim now runs every timeframe (1m, 3m, 5m, 15m, 30m, 1h, 4h) over 10 days by default, the engine's direct indication types through the engine's own replay on 1-minute bars (`SIM_DIRECT=0` turns it off), and the engine Signal (`lib/trade-simulation/signal-replay.ts`: `evaluateSignalCandles`, its stop/target/strength/confidence gates and the dynamic trailing tick). On one venue tape every established source reads the same 1-minute candles, so the consensus is that one evaluation; venue disagreement is not simulated. The old dominated-direction stand-in is `signal_range` and now uses each config's own exit and take-profit ladder. `SIM_SIGNAL_GRID=full` adds the 162-config Signal grid; `SIM_STUDY=signal` runs only the grid with a select/validate split. `SIM_SYMBOLS` limits the symbols.
+
+Signal study (25 symbols, 10 days): no config clears PF 1 on both halves; the default is 0.889 then 0.748 (about 1,700 orders a day).
+
+Block/Axis study on the stage Sets (`scripts/block-axis-study.mts`, select Nov 30 - Dec 7, validate after): at Real the Axis lane p4_l1_oneg (prev 4 PositionCost ratio >= 1.2, last close negative) gives PF 1.65 then 1.28 (1,485 / 866 orders). Block with pause ratio 4 beats the stage Set on both halves at Main (0.98 / 0.76 against 0.86 / 0.69) and Real (1.07 / 0.78 against 0.85 / 0.70). Defaults are unchanged: one period chose them.
+
+Regime check (15m, same code): Nov 25 - Dec 5 gives Base 1.652, Main 2.451, Real 2.584, Live 1.605 (99 Live orders); Nov 30 - Dec 10 gives 0.947, 0.696, 0.668, 0.463. Per-policy books show the same: a period where a config's results persist lifts PF at every stage, the next one reverses it. There is no causal leak: the strong days stay strong whether they open or close the window.
+
 ## 2026-12-11 — Full sim with entry joins; Block floors and Real Block fallback
 
 Full rerun with joins at entry (the default now): 10 days, 25 symbols, 5m+15m+1h, every configuration (1,048,735 raw trades, PF 0.888, 30,685 Base Sets). Base 313,753 orders PF 0.878, Main 150,123 PF 0.785, Real 45,641 PF 0.807, Live 9,992 PF 0.685. With entry joins PF from entry and from join are the same, and it is below 1 at every stage: these indications have no persistent edge on this period, so the stages cannot lift PF (the CTS-H reference states this). The planted-edge stress test shows the engine does lift PF when an edge exists.

@@ -118,7 +118,8 @@ export function dominatedDirection(closes: readonly number[], index: number, nee
   return null
 }
 
-function exitPnl(closes: readonly number[], index: number, direction: "long" | "short", config: SignalRangeConfig): number | null {
+/** The config's own exit (stop, take-profit unless trailing-only, trailing) on closes, net of 0.08 % cost. */
+export function signalRangeExitPnl(closes: readonly number[], index: number, direction: "long" | "short", config: SignalRangeConfig): number | null {
   const entry = closes[index]
   if (!(entry > 0) || index + 2 >= closes.length) return null
   const sign = direction === "long" ? 1 : -1
@@ -164,7 +165,7 @@ export function scoreSignalConfigs(
         const origin = tape.closes[index - span]
         const move = origin > 0 ? (tape.closes[index] - origin) / origin * 100 * (direction === "long" ? 1 : -1) : 0
         if (move < config.stopLossPct * 0.35) continue
-        const pnl = exitPnl(tape.closes, index, direction, config)
+        const pnl = signalRangeExitPnl(tape.closes, index, direction, config)
         if (pnl === null) continue
         trades += 1
         if (tape.chop) chopTrades += 1

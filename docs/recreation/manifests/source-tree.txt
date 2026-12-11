@@ -2036,6 +2036,8 @@ lib/trade-simulation/last-n-stage-score.test.ts
 lib/trade-simulation/last-n-stage-score.ts
 lib/trade-simulation/last-n-window-order.test.ts
 lib/trade-simulation/ledger.ts
+lib/trade-simulation/signal-replay.test.ts
+lib/trade-simulation/signal-replay.ts
 lib/trading-pair-keys.ts
 lib/trading-round-trip-cost.cjs
 lib/trading-round-trip-cost.ts
@@ -2122,6 +2124,7 @@ scripts/baseline/simulate-24h-portfolio.ts
 scripts/benchmark-direct-trade-symbol-coordination.cjs
 scripts/bingx-comprehensive-test.mjs
 scripts/bingx-x02-vst-baseline.ts
+scripts/block-axis-study.mts
 scripts/bootstrap-install.sh
 scripts/build-24h-report.mjs
 scripts/build-direct-trade-replay-report.mjs

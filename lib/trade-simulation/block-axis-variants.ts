@@ -29,6 +29,11 @@ export interface BlockLaneOptions {
   ratio?: number
   steps?: number
   pauseRatio?: number
+  /**
+   * "recovery" is the engine rule. "momentum" is a study-only mirror: a non-positive close resets
+   * the step and pauses, C positive closes raise the step. It is not engine behaviour.
+   */
+  mode?: "recovery" | "momentum"
 }
 
 export interface AxisLaneOptions {
@@ -58,6 +63,7 @@ export function blockLaneTrades<T extends VariantParentTrade>(parent: readonly T
   const ratio = options.ratio ?? 0.2
   const steps = Math.max(1, Math.floor(options.steps ?? 3))
   const pauseRatio = Math.max(1, options.pauseRatio ?? 1)
+  const momentum = options.mode === "momentum"
   const ordered = [...parent].sort((a, b) => a.entryTime - b.entryTime || a.exitTime - b.exitTime)
   const out: VariantTrade<T>[] = []
   for (const rawCount of counts) {
@@ -70,7 +76,7 @@ export function blockLaneTrades<T extends VariantParentTrade>(parent: readonly T
       open.sort((a, b) => a.exitTime - b.exitTime)
       while (open.length > 0 && open[0].exitTime <= until) {
         const closed = open.shift()!
-        if (closed.netPct > 0) {
+        if ((closed.netPct > 0) !== momentum) {
           step = 1
           nonPositive = 0
           remaining = Math.max(1, Math.round(count * pauseRatio))
