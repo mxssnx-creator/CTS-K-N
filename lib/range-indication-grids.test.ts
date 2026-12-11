@@ -7,6 +7,8 @@ import {
   rangeProfiles,
   rangeTradePnl,
 } from "./range-indication-grids.ts"
+import { evaluateIndicationFamilies, normalizeFamilySettings } from "./indication-families.ts"
+import { PERFORMING_PROJECT_INDICATIONS } from "./performing-project-indications.ts"
 import { strategySetRangeSuffix } from "./strategy-execution-policy.ts"
 
 function series(kind: "drift" | "chop", bars: number, seed: number, drift: number): number[] {
@@ -80,6 +82,21 @@ test("every range config is processed and a range does not collapse into main", 
   assert.equal(strategySetRangeSuffix("micro"), ":range:micro")
   assert.equal(strategySetRangeSuffix("low-range"), ":range:low-range")
   assert.equal(strategySetRangeSuffix("main"), "")
+  const prices = series("drift", 120, 4, 0.08)
+  const settings = normalizeFamilySettings({
+    familyPatternEnabled: false,
+    familyFibonacciEnabled: false,
+    familyForecastEnabled: false,
+    familyGeometricEnabled: false,
+    familyTrendComboEnabled: false,
+    familyTrendBreakEnabled: false,
+  })
+  const names = new Set<string>()
+  for (let index = 20; index < prices.length; index++) {
+    for (const signal of evaluateIndicationFamilies(prices.slice(0, index + 1), settings)) names.add(signal.name)
+  }
+  assert.ok([...names].some((name) => name.startsWith("micro_") || name.startsWith("minimum_") || name.startsWith("short_")))
+  assert.ok(PERFORMING_PROJECT_INDICATIONS.every((item) => item.pf > 1 && item.closes >= 8 && item.range === "short"))
   for (const band of ["micro", "minimum", "short"] as const) {
     const [thin, intense] = rangeProfiles(band)
     assert.equal(intense.impulseMultiple, thin.impulseMultiple)

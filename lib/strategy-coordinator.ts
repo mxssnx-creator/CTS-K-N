@@ -24,7 +24,7 @@ import {
   type StageLastNLane,
   type StageLastNTape,
 } from "@/lib/stage-last-n-lineage"
-import { fillEmptyLaneSet, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
+import { fillEmptyLaneSet, opensForNextStage, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
@@ -3368,19 +3368,17 @@ export class StrategyCoordinator {
       for (const position of active) {
         const id = String(position?.id || position?.position_id || "").trim()
         if (!id) continue
+        const storedFactor = Number(position.profit_factor ?? position.profitFactor ?? position.effective_profit_factor)
         book.push({
           id,
           setKey: String(position.strategy_set_key || position.strategySetKey || position.setKey || "").trim() || undefined,
           parentSetKey: String(position.parent_set_key || position.parentSetKey || "").trim() || undefined,
-          profitFactor: Number(position.profit_factor ?? position.profitFactor ?? position.effective_profit_factor),
+          profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
           leverage: Number(position.leverage) || undefined,
           drawdownTime: Number(position.drawdown_time ?? position.drawdownTime) || undefined,
           confidence: Number(position.confidence),
-          symbol: String(position.symbol || "").trim() || undefined,
-          direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
-          indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
         })
       }
       return book
@@ -3399,9 +3397,6 @@ export class StrategyCoordinator {
     const choices = this._coordinationSettings.lastNLaneChoices?.[stage]
     if (!choices?.length || sources.length === 0) return { sets: sources, evaluated: sources.length, blockEvaluated: 0 }
     const openBook = await this.laneOpenPositions(isPrehistoric)
-    const openById = new Map(openBook.map(position => [position.id, position]))
-    // Filled positions become members of the new lane Set, so their closes are booked to its own ring.
-    const memberships: Array<{ positionId: string; setKey: string; parentSetKey: string }> = []
     const predecessor = LAST_N_STAGES.slice(0, LAST_N_STAGES.indexOf(stage)).reverse()
       .find(value => this._coordinationSettings.lastNLaneChoices?.[value].length)
     const retention = stageLastNRetention(choices)
@@ -3466,14 +3461,17 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
+        const ring = exchangeAll.get(historySetKey) ?? paperAll.get(historySetKey) ?? []
+        const windowRecords = ring.slice(0, Math.max(0, Math.floor(stats.count)))
         const { entries: _previousEntries, lastNBootstrap: _previousTape, entryCount: _previousCount, ...laneSource } = source
-        // The new Set is created empty and is filled after, from the live book, with only the active-valid
-        // open positions (above 1). It carries no copy of the window that cleared: the next stage evaluates
-        // it from new on its own closes, and too few own closes is not evaluated.
+        // The new Set starts empty. It is related to the parent, but the parent's
+        // positions are not copied. Only active opens already above 1 are added.
+        // Last-N for the next stage stays on the closed orders of this lane.
         const row: StrategySet = {
           ...laneSource,
           entries: [],
           entryCount: 0,
+          ...(windowRecords.length > 0 ? { lastNBootstrap: windowRecords } : {}),
           setKey,
           parentSetKey: source.setKey,
           lastNLane: { stage, parentSetKey, policyKey: blockPolicyKey(policy), historySetKey },
@@ -3486,15 +3484,10 @@ export class StrategyCoordinator {
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        // A lane under a Base Set fills from that Base Set's open positions. A lane under an earlier lane Set fills
-        // only from that Set's current active entries, never from the Base Set's whole book.
-        const filled = fillEmptyLaneSet(row, openBook, source.lastNLane
-          ? { parentEntryIds: new Set((source.entries ?? []).map(entry => String(entry.id))) }
-          : {})
+        const filled = fillEmptyLaneSet(row, opensForNextStage(source, openBook))
         if (filled.after.length > 0) {
           row._hasLivePositions = true
           row.confirmedActiveCount = filled.after.length
-          for (const positionId of filled.kept) memberships.push({ positionId, setKey, parentSetKey: source.setKey })
         }
         if (stage === "real" || stage === "live") {
           row.rowStage = stage
@@ -3547,18 +3540,11 @@ export class StrategyCoordinator {
     // most closes any predecessor holds bounds what any lane can use.
     await ensureLoaded(parents.flatMap(parent => parent.predecessorHistory))
     assertStrategyGenerationCurrent(shouldContinue)
-    // Cold start. A Base Set has no result ring of its own until one of its positions has closed, and only Sets
-    // that passed the gate open positions, so lanes judged on Set rings alone could never qualify on a fresh
-    // database: nothing qualifies, nothing opens, no ring appears. The Base Set already carries the measured
-    // closes of its type x direction bucket (real 1-minute bars, net of the real round trip, the same evidence the
-    // Base gate always used). Until the Set has closes of its own, that window is its parent tape.
-    // A lane Set made at Main/Real/Live is new: it is not given this window or the one that cleared. It holds the
-    // parent lane's active-valid positions, those close under its own key, and the next stage judges only those.
-    // Too few own closes is not evaluated (insufficient), so it waits for its own results.
+    // A lane Set is evaluated on its own closed orders. That window is installed
+    // only while the Set has no closes of its own. The Base ring is not read
+    // for a lane, and the Set's entries stay the active opens, not those closes.
     for (const { source } of parents) {
       const key = source.setKey
-      // Only a Base Set uses its bucket window. A lane Set is new: no tape until its own positions close.
-      if (source.lastNLane) continue
       if (!source.lastNBootstrap?.length) continue
       if ((paperAll.get(key)?.length ?? 0) > 0 || (exchangeAll.get(key)?.length ?? 0) > 0) continue
       paperAll.set(key, source.lastNBootstrap)
@@ -3636,47 +3622,7 @@ export class StrategyCoordinator {
       }
     }
     if (candidates.length > 0) await evaluateBatch()
-    await this.registerLaneMemberships(memberships, openById)
     return { sets, evaluated, blockEvaluated }
-  }
-
-  /** Lane membership already written this process. The ledger is idempotent; this only saves the round trips. */
-  private readonly _laneMembers = new Set<string>()
-
-  /**
-   * An open position filled into a new lane Set joins that Set's ledger. When it closes, its result is booked to
-   * the lane Set's own ring, so the next stage evaluates this Set on its own closed orders, not the parent's.
-   */
-  private async registerLaneMemberships(
-    memberships: ReadonlyArray<{ positionId: string; setKey: string; parentSetKey: string }>,
-    openById: ReadonlyMap<string, LaneOpenPosition>,
-  ): Promise<void> {
-    const pending = memberships.filter(({ positionId, setKey }) => !this._laneMembers.has(`${positionId}\u0000${setKey}`))
-    if (pending.length === 0) return
-    const { recordStrategyPositionEntry } = await import("@/lib/pos-history")
-    for (let start = 0; start < pending.length; start += 64) {
-      await Promise.all(pending.slice(start, start + 64).map(async ({ positionId, setKey, parentSetKey }) => {
-        const position = openById.get(positionId)
-        if (!position?.symbol || !position.direction) return
-        try {
-          await recordStrategyPositionEntry({
-            connectionId: this.connectionId,
-            positionId,
-            entryId: `${positionId}:member:${setKey}`,
-            setKey,
-            parentSetKey,
-            symbol: position.symbol,
-            indicationType: position.indicationType || setKey.split("|")[1] || "unknown",
-            direction: position.direction,
-            countGlobalPosition: false,
-          })
-          this._laneMembers.add(`${positionId}\u0000${setKey}`)
-        } catch {
-          // Retried on the next pass; the entry id keeps it from being booked twice.
-        }
-      }))
-    }
-    if (this._laneMembers.size > 200_000) this._laneMembers.clear()
   }
 
   /**
@@ -3893,11 +3839,7 @@ export class StrategyCoordinator {
           ...(Array.isArray(position?.accumulatedSetKeys) ? position.accumulatedSetKeys : []),
         ]) {
           const setKey = String(raw || "").trim()
-          if (!setKey) continue
-          keys.add(setKey)
-          for (const stageKey of stageLastNAncestors(setKey)) keys.add(stageKey)
-          const parent = setKey.split("#")[0]
-          if (parent) keys.add(parent)
+          if (setKey) keys.add(setKey)
         }
       }
     } catch { /* fail-open: empty set just means no exemption this cycle */ }
@@ -3926,12 +3868,7 @@ export class StrategyCoordinator {
         { count: 250 },
       ).catch(() => [])).map(String).filter(Boolean)
     const keys = new Set<string>()
-    for (const setKey of raw) {
-      keys.add(setKey)
-      for (const stageKey of stageLastNAncestors(setKey)) keys.add(stageKey)
-      const parent = setKey.split("#")[0]
-      if (parent) keys.add(parent)
-    }
+    for (const setKey of raw) keys.add(setKey)
     return keys
   }
 

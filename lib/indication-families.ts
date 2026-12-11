@@ -16,6 +16,7 @@
  */
 
 import { trendBreakReading } from "@/lib/trend-break-situation"
+import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, type RangeBand } from "@/lib/range-indication-grids"
 
 export const INDICATION_FAMILY_NAMES = [
   "pattern",
@@ -24,6 +25,7 @@ export const INDICATION_FAMILY_NAMES = [
   "geometric",
   "trend_combo",
   "trend_break",
+  "range",
 ] as const
 
 export type IndicationFamily = (typeof INDICATION_FAMILY_NAMES)[number]
@@ -36,6 +38,7 @@ export const FAMILY_VOLUME_DEFAULTS: Record<IndicationFamily, number> = {
   geometric: 1,
   trend_combo: 1,
   trend_break: 1,
+  range: 0.6,
 }
 
 export interface FamilySignal {
@@ -53,6 +56,7 @@ export interface FamilyToggleSettings {
   geometric: boolean
   trendCombo: boolean
   trendBreak: boolean
+  range: boolean
   costPct: number
 }
 
@@ -75,6 +79,7 @@ export function normalizeFamilySettings(raw: Record<string, unknown> | null | un
     geometric: flag(source.familyGeometricEnabled),
     trendCombo: flag(source.familyTrendComboEnabled),
     trendBreak: flag(source.familyTrendBreakEnabled),
+    range: flag(source.familyRangeEnabled),
     costPct: Math.min(5, Math.max(0, finite(source.familyCostPct, 0.05))),
   }
 }
@@ -375,6 +380,33 @@ function collectFamilies(closes: readonly number[], settings: FamilyToggleSettin
   if (settings.trendBreak) {
     for (const lookback of TREND_BREAK_LOOKBACKS) out.push(...trendBreak(closes, lookback, settings.costPct, end))
   }
+  if (settings.range) out.push(...rangeBandSignals(closes, end))
+  return out
+}
+
+const RANGE_LOOKBACK: Record<RangeBand, number> = { micro: 6, minimum: 12, short: 20 }
+
+/** Micro, minimum and short continuations. Each density is its own Set. */
+function rangeBandSignals(closes: readonly number[], end: number): FamilySignal[] {
+  const slice = end < closes.length ? closes.slice(0, end) : closes
+  const out: FamilySignal[] = []
+  for (const profile of RANGE_INDICATION_PROFILES) {
+    const signal = rangeContinuationSignal(slice, profile)
+    if (!signal) continue
+    out.push({
+      family: "range",
+      name: `${profile.band}_${profile.density}`,
+      direction: signal.direction,
+      range: RANGE_LOOKBACK[profile.band],
+      config: {
+        takeProfitPct: profile.takeProfitPct,
+        stopLossPct: profile.stopLossPct,
+        holdBars: profile.holdBars,
+        blockCount: profile.blockCount,
+        blockVolumeRatio: profile.blockVolumeRatio,
+      },
+    })
+  }
   return out
 }
 
@@ -396,6 +428,8 @@ export function evaluateIndicationFamilies(
 export function signalHoldBars(signal: { name: string; range: number }): number {
   if (signal.name === "forecast_reversal") return 1
   if (signal.name === "micro_impulse") return 3
+  const band = RANGE_INDICATION_PROFILES.find((profile) => signal.name === `${profile.band}_${profile.density}`)
+  if (band) return band.holdBars
   return Math.max(4, Math.min(signal.range, 20))
 }
 

@@ -86,6 +86,7 @@ import {
   noteIndicationValidated,
   type OptimalPauseSettings,
 } from "@/lib/indication-optimal-pause"
+import { currentPerformingSignals } from "@/lib/performing-project-indications"
 import {
   evaluateIndicationFamilies,
   familyOrderScale,
@@ -3353,6 +3354,42 @@ export class IndicationSetsProcessor {
           orderVolumeRatio,
           blockCount: profile?.blockCount,
           blockVolumeRatio: profile?.blockVolumeRatio,
+        },
+      })
+    }
+    const candles = (Array.isArray(marketData?.candles) ? marketData.candles : [])
+      .map((candle: any) => ({
+        t: Number(candle?.t ?? candle?.time ?? candle?.timestamp),
+        o: Number(candle?.open ?? candle?.o),
+        h: Number(candle?.high ?? candle?.h),
+        l: Number(candle?.low ?? candle?.l),
+        c: Number(candle?.close ?? candle?.c),
+        v: Number(candle?.volume ?? candle?.v),
+      }))
+      .filter((candle: { t: number; c: number }) => candle.t > 0 && candle.c > 0)
+    for (const signal of await currentPerformingSignals(candles)) {
+      const name = signal.id.replaceAll("/", "_").replaceAll("+", "-")
+      candidates.push({
+        setKey: `indication_set:${this.connectionId}:${symbol}:project:${signal.direction}:${name}`,
+        indication: {
+          profitFactor: 0,
+          signalScore: 1,
+          confidence: 0.5,
+          direction: signal.direction,
+          strategyRange: signal.range,
+          metadata: {
+            direction: signal.direction,
+            name,
+            family: "range",
+            project: signal.project,
+            strategyRange: signal.range,
+          },
+        },
+        config: {
+          family: "range",
+          strategyRange: signal.range,
+          project: signal.project,
+          name,
         },
       })
     }
