@@ -438,6 +438,7 @@ describe("strategy position-count axis coordination", () => {
     "generates the complete enabled-axis configuration matrix (mask %i)",
     (mask) => {
       const coordinator = new StrategyCoordinator(`axis-matrix-${mask}`) as any
+      coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
       const enabled = (bit: number) => (mask & (1 << bit)) !== 0
       coordinator._coordinationSettings.axes = {
         prev: { enabled: enabled(0), maxWindow: 12 },
@@ -503,6 +504,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("uses closed PnLs and direction-specific live counts while rejecting a failed previous-PF window", () => {
     const coordinator = new StrategyCoordinator("axis-test") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: true, maxWindow: 4 },
       last: { enabled: true, maxWindow: 2 },
@@ -535,6 +537,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("emits the p0_l0_c0 no-filter baseline even without completed positions", () => {
     const coordinator = new StrategyCoordinator("axis-empty") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: true, maxWindow: 12 },
       last: { enabled: true, maxWindow: 4 },
@@ -549,6 +552,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("each materialized Main variant owns all its Axis children", () => {
     const coordinator = new StrategyCoordinator("axis-source-parent") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 }, last: { enabled: false, maxWindow: 0 },
       cont: { enabled: true, maxWindow: 1 }, pause: { enabled: false, maxWindow: 0 },
@@ -569,6 +573,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("ignores the legacy output budget and emits every Continuous combination", () => {
     const coordinator = new StrategyCoordinator("axis-budget") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -582,6 +587,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("refreshes cached axis projections when the per-Set volume ratio changes", () => {
     const coordinator = new StrategyCoordinator("axis-volume-refresh") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -610,6 +616,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("inherits only the exact parent direction and its independent open count", () => {
     const coordinator = new StrategyCoordinator("axis-direction-lineage") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -648,6 +655,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("fails closed when an axis parent has no valid indication direction", () => {
     const coordinator = new StrategyCoordinator("axis-invalid-direction") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     coordinator._coordinationSettings.axes = {
       prev: { enabled: false, maxWindow: 0 },
       last: { enabled: false, maxWindow: 0 },
@@ -861,6 +869,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("combines pos-count Sets per exact Base and direction without hedging", async () => {
     const coordinator = new StrategyCoordinator("combine-pos") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     const longA = {
       setKey: "BTCUSDT:direction:long#axis:p4_l1_c1_opos_dlong",
       parentSetKey: "BTCUSDT:direction:long",
@@ -929,6 +938,7 @@ describe("strategy position-count axis coordination", () => {
 
   test("keeps equal long and short pos-count rows independently", async () => {
     const coordinator = new StrategyCoordinator("combine-flat") as any
+    coordinator._coordinationSettings.axisPerformingOnly = false // full matrix mode
     const axis = (direction: "long" | "short") => ({
       setKey: `BTCUSDT:direction:${direction}#axis:p4_l1_c1_opos_d${direction}`,
       parentSetKey: "BTCUSDT:direction:shared",
@@ -953,5 +963,49 @@ describe("strategy position-count axis coordination", () => {
       set.posCountsVolumeRatio === 0.02 &&
       set.accumulatedSetKeys?.length === 1
     )).toBe(true)
+  })
+
+  describe("performing Axis lanes (default)", () => {
+    const performing = (name: string) => {
+      const coordinator = new StrategyCoordinator(name) as any
+      coordinator._coordinationSettings.axes = {
+        prev: { enabled: true, maxWindow: 12 },
+        last: { enabled: true, maxWindow: 4 },
+        cont: { enabled: true, maxWindow: 8 },
+        pause: { enabled: true, maxWindow: 8 },
+      }
+      return coordinator
+    }
+
+    test("is on by default with a 1.2 Axis minimum", () => {
+      const coordinator = performing("axis-performing-defaults")
+      expect(coordinator._coordinationSettings.axisPerformingOnly).toBe(true)
+      expect(coordinator._coordinationSettings.axisMinProfitFactor).toBe(1.2)
+    })
+
+    test("expands only prev 4 / last 1 after a losing close, without a continuation count", () => {
+      const coordinator = performing("axis-performing-after-loss")
+      // Newest first: the newest close lost; the newest four still clear the 1.2 ratio minimum.
+      const sets = coordinator.expandAxisSets(baseSet([-0.05, 3, 3, 3, 3]), 1.1, 3, { long: 2, short: 0 }, 0) as StrategySet[]
+      expect(sets.map((set) => set.setKey)).toEqual(["BTCUSDT:direction:long#axis:p4_l1_c0_oneg_dlong_u0"])
+    })
+
+    test("expands nothing after a winning close or when the prev window misses the Axis minimum", () => {
+      const coordinator = performing("axis-performing-none")
+      expect(coordinator.expandAxisSets(baseSet([3, 3, 3, 3, 3]), 1.1, 0, { long: 0, short: 0 }, 0)).toHaveLength(0)
+      expect(coordinator.expandAxisSets(baseSet([-0.05, -1, -1, 0.1, 3]), 1.1, 0, { long: 0, short: 0 }, 0)).toHaveLength(0)
+    })
+
+    test("the Axis minimum is a setting and never below the caller's floor", () => {
+      const coordinator = performing("axis-performing-min")
+      // Newest four ratios 0.95, 1.3, 1.3, 1.3: mean 1.2125 clears 1.2 but not 1.3.
+      const window = [-0.05, 0.3, 0.3, 0.3, 0.3]
+      expect(coordinator.expandAxisSets(baseSet(window), 1.1, 0, { long: 0, short: 0 }, 0)).toHaveLength(1)
+      coordinator._coordinationSettings.axisMinProfitFactor = 1.3
+      expect(coordinator.expandAxisSets(baseSet(window), 1.1, 0, { long: 0, short: 0 }, 0)).toHaveLength(0)
+      coordinator._coordinationSettings.axisMinProfitFactor = 1
+      // The caller's 1.25 floor still applies.
+      expect(coordinator.expandAxisSets(baseSet(window), 1.25, 0, { long: 0, short: 0 }, 0)).toHaveLength(0)
+    })
   })
 })

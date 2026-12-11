@@ -14,8 +14,9 @@ import {
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
 import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, rangeTradePnl } from "../lib/range-indication-grids.ts"
 import { buildSignalRangeConfigs, dominatedDirection, signalRangeExitPnl } from "../lib/signal-range-sets.ts"
-import { defaultSignalReplayConfig, replaySignalConfigs, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
+import { defaultSignalReplayConfig, distinctSignalSources, replaySignalConfigs, replaySignalMatrix, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
 import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
+import { buildSignalTradeConfigurations } from "../lib/signal-config-matrix.ts"
 import { replayDirectIndicationTypes, typeReplayWarmupMinutes } from "../lib/trade-engine/prehistoric-type-replay.ts"
 import { loadDirectIndicationSettings } from "../lib/trade-engine/indication-processor-fixed.ts"
 import { StepBasedIndicators } from "../lib/step-based-indicators.ts"
@@ -333,6 +334,57 @@ function writeSignalStudy(closes: ReturnType<typeof replaySignalConfigs>, start:
   console.log(JSON.stringify(report, null, 1))
 }
 
+/** Per source x config x direction: PF, drawdown and orders on each half. Flat [entry, exit, net] triples. */
+function writeSignalMatrixStudy(study: Map<string, number[]>, start: number, end: number) {
+  const mid = start + (end - start) / 2
+  const halfDays = (end - start) / 86_400_000 / 2
+  const stats = (rows: number[][]) => {
+    rows.sort((a, b) => a[1] - b[1])
+    let gp = 0, gl = 0, eq = 0, peak = 0, dd = 0
+    for (const [, , net] of rows) { if (net > 0) gp += net; else gl -= net; eq += net; peak = Math.max(peak, eq); dd = Math.max(dd, peak - eq) }
+    return { orders: rows.length, perDay: +(rows.length / halfDays).toFixed(1), pf: +(gl > 0 ? gp / gl : gp > 0 ? 999 : 0).toFixed(3), net: +(gp - gl).toFixed(2), drawdown: +dd.toFixed(2) }
+  }
+  const rows: { key: string; source: string; config: string; direction: string; select: ReturnType<typeof stats>; validate: ReturnType<typeof stats> }[] = []
+  for (const [key, flat] of study) {
+    const a: number[][] = [], b: number[][] = []
+    for (let i = 0; i < flat.length; i += 3) (flat[i] < mid ? a : b).push([flat[i], flat[i + 1], flat[i + 2]])
+    const [source, config, direction] = key.split("|")
+    rows.push({ key, source, config, direction, select: stats(a), validate: stats(b) })
+  }
+  const minOrders = Number(process.env.STUDY_MIN_ORDERS ?? 100)
+  const pooled = (pick: (r: typeof rows[number]) => string) => {
+    const by = new Map<string, { a: [number, number, number]; b: [number, number, number] }>()
+    for (const r of rows) {
+      const k = pick(r)
+      const g = by.get(k) ?? { a: [0, 0, 0], b: [0, 0, 0] }
+      for (const [half, s] of [[g.a, r.select], [g.b, r.validate]] as const) {
+        half[0] += s.orders
+        half[1] += s.net > 0 ? s.net : 0
+        half[2] += s.net
+      }
+      by.set(k, g)
+    }
+    return [...by].map(([k, g]) => ({ key: k, selectOrders: g.a[0], selectNet: +g.a[2].toFixed(2), validateOrders: g.b[0], validateNet: +g.b[2].toFixed(2) }))
+  }
+  const performing = rows.filter((r) => r.select.orders >= minOrders && r.select.pf > 1)
+  const report = {
+    window: { start: new Date(start).toISOString(), mid: new Date(mid).toISOString(), end: new Date(end).toISOString() },
+    lanes: rows.length,
+    selectedOnFirstHalf: performing.length,
+    selectedStillAbove1OnSecondHalf: performing.filter((r) => r.validate.pf > 1).length,
+    bySource: pooled((r) => r.source),
+    byTakeProfit: pooled((r) => r.config.split(":")[0]),
+    byStopRatio: pooled((r) => r.config.split(":")[1]),
+    byExit: pooled((r) => r.config.split(":")[2]),
+    byDirection: pooled((r) => r.direction),
+    topBySelect: [...rows].filter((r) => r.select.orders >= minOrders).sort((x, y) => y.select.pf - x.select.pf).slice(0, 15),
+  }
+  const outDir = process.env.SIM_OUT || "/workspace/artifacts"
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(`${outDir}/signal-matrix-study.json`, JSON.stringify({ ...report, rows }))
+  console.log(JSON.stringify(report, null, 1))
+}
+
 async function main() {
   // SIM_END pins the window so two runs (before and after a change) see the same bars.
   const end = Number(process.env.SIM_END) || Date.now()
@@ -346,7 +398,7 @@ async function main() {
   const missed: string[] = []
   const loaded: { symbol: string; bars: number }[] = []
 
-  for (const interval of STUDY === "signal" ? [] : INTERVALS) for (let index = 0; index < SYMBOLS.length; index += 5) {
+  for (const interval of STUDY.startsWith("signal") ? [] : INTERVALS) for (let index = 0; index < SYMBOLS.length; index += 5) {
     const batch = SYMBOLS.slice(index, index + 5)
     const pages = await Promise.all(batch.map(async (symbol) => {
       try {
@@ -424,7 +476,8 @@ async function main() {
   // The engine's direct indication types (direction, move, active, optimal, auto, trend, common, ...) replayed by
   // the engine itself on 1-minute bars, with the engine's TP/SL and max hold. SIM_DIRECT=0 turns it off.
   const signalStudy: ReturnType<typeof replaySignalConfigs> = []
-  if (process.env.SIM_DIRECT !== "0" || STUDY === "signal") {
+  const matrixStudy = new Map<string, number[]>()
+  if (process.env.SIM_DIRECT !== "0" || STUDY.startsWith("signal")) {
     const directSettings = await loadDirectIndicationSettings("sim-25x3d-lastn")
     const positionCostPct = Number(directSettings?.positionCost) > 0 ? Number(directSettings.positionCost) : COST
     const warmup = typeReplayWarmupMinutes(directSettings)
@@ -438,6 +491,16 @@ async function main() {
         }
         if (bars.length < 200) { missed.push(`${symbol} 1m direct: ${bars.length} bars`); return }
         const candles = bars.map((bar) => ({ timestamp: bar.t, open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v ?? 0 }))
+        if (STUDY === "signal-matrix") {
+          for (const close of replaySignalMatrix({ candles, configs: buildSignalTradeConfigurations(), sources: distinctSignalSources(), positionCostPct, costPct: COST, rangeStartMs: start })) {
+            const key = `${close.source}|${close.config}|${close.direction}`
+            let list = matrixStudy.get(key)
+            if (!list) matrixStudy.set(key, list = [])
+            list.push(close.entryTime, close.exitTime, close.netPct)
+          }
+          loaded.push({ symbol: `${symbol} 1m signal matrix`, bars: bars.length })
+          return
+        }
         if (STUDY === "signal") {
           for (const close of replaySignalConfigs({ candles, configs: signalReplayGrid(), positionCostPct, costPct: COST, rangeStartMs: start })) signalStudy.push(close)
           loaded.push({ symbol: `${symbol} 1m signal study`, bars: bars.length })
@@ -494,6 +557,10 @@ async function main() {
     writeSignalStudy(signalStudy, start, end)
     return
   }
+  if (STUDY === "signal-matrix") {
+    writeSignalMatrixStudy(matrixStudy, start, end)
+    return
+  }
 
   if (VARIANTS.size > 0) {
     const parents = new Map<string, typeof trades>()
@@ -537,9 +604,9 @@ async function main() {
   // One Base Set per configuration (symbol, timeframe, indication config, strategy, direction), as live keeps them.
   // SIM_COORD=family groups a family's configs into one Set, the earlier sim.
   const perConfig = process.env.SIM_COORD !== "family"
-  // A lane takes a position at its entry, while the lane is valid. SIM_JOIN=mark restores the earlier study model,
-  // where a position joined only once its mark was above 1 (it overstates PF: only winners join).
-  const joinAtEntry = process.env.SIM_JOIN !== "mark"
+  // A position joins a lane's Set once it is open and valid (its mark above 1), as the engine fills lane Sets.
+  // SIM_JOIN=entry makes a lane take positions at entry instead.
+  const joinAtEntry = process.env.SIM_JOIN === "entry"
   if (joinAtEntry) validMarks.clear()
   const withCoordinate = <T extends { symbol: string; type: string; rule: string; direction: string; entryTime: number; validAt: number | null }>(rows: T[]) =>
     rows.map((row) => ({

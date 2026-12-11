@@ -40,3 +40,18 @@ test("no entry before the range start, and one open position per config and dire
 test("the grid covers stop, reward/risk, strength, confidence and exit", () => {
   assert.equal(signalReplayGrid().length, 3 * 3 * 3 * 2 * 3)
 })
+
+test("the matrix exits at each config's own take-profit and stop-loss", async () => {
+  const { replaySignalMatrix, distinctSignalSources } = await import("./signal-replay")
+  const { buildSignalTradeConfigurations } = await import("../signal-config-matrix")
+  const configs = buildSignalTradeConfigurations({ takeProfitValues: [1, 2], stopLossToTakeProfitValues: [0.5], trailingEnabled: false })
+  const candles = tape([...Array(80).fill(0.05), ...Array(200).fill(0.03), ...Array(200).fill(-0.05)])
+  const closes = replaySignalMatrix({ candles, configs, sources: distinctSignalSources().slice(0, 1), positionCostPct: 0.1, costPct: 0.08, rangeStartMs: 0 })
+  const byConfig = (id: string) => closes.filter((close) => close.config === id)
+  for (const config of configs) {
+    const rows = byConfig(config.id)
+    assert.ok(rows.length > 0, config.id)
+    for (const row of rows.filter((close) => close.reason === "take_profit")) assert.ok(Math.abs(row.netPct - (config.takeProfitPct - 0.08)) < 1e-9)
+    for (const row of rows.filter((close) => close.reason === "stop_loss")) assert.ok(row.netPct <= -config.stopLossPct - 0.08 + 1e-9)
+  }
+})

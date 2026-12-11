@@ -18,7 +18,8 @@ import {
   normalizeSignalIndicationSettings,
   type SignalIndicationSettings,
 } from "../signal-indication"
-import { ALL_SIGNAL_SOURCE_DEFINITIONS } from "../signal-source-registry"
+import { ALL_SIGNAL_SOURCE_DEFINITIONS, type SignalSourceDefinition } from "../signal-source-registry"
+import { signalConfigurationTrailingProfile, type SignalTradeConfiguration } from "../signal-config-matrix"
 import { buildSignalTrailingProfile, calculateSignalTrailingTick } from "../signal-trailing"
 
 export interface SignalCandle { timestamp: number; open: number; high: number; low: number; close: number; volume: number }
@@ -189,4 +190,129 @@ export function replaySignalConfigs(input: {
     }
   }
   return closes
+}
+
+/**
+ * The engine's Signal configuration matrix (lib/signal-config-matrix.ts) on one tape, per source.
+ *
+ * Entry: evaluateSignalCandles with the engine settings for each source in `sources` (the established
+ * evaluation and every reversal tactic score differently, so each is its own source). Exit: the config's own
+ * take-profit and stop-loss in percent of entry, and for a trailing config the engine's dynamic trailing tick
+ * with the config's distance as the minimum stop (signalConfigurationTrailingProfile). One position per
+ * source, config and direction at a time.
+ */
+export interface SignalMatrixClose {
+  source: string
+  config: string
+  direction: "long" | "short"
+  entryTime: number
+  exitTime: number
+  netPct: number
+  reason: SignalReplayClose["reason"]
+}
+
+export function replaySignalMatrix(input: {
+  candles: readonly SignalCandle[]
+  configs: readonly SignalTradeConfiguration[]
+  sources: readonly SignalSourceDefinition[]
+  positionCostPct: number
+  costPct: number
+  rangeStartMs: number
+  maxHoldMinutes?: number
+  settings?: Partial<SignalIndicationSettings>
+}): SignalMatrixClose[] {
+  const settings = normalizeSignalIndicationSettings({ ...DEFAULT_SIGNAL_INDICATION_SETTINGS, ...(input.settings ?? {}) })
+  const holdMs = Math.max(1, input.maxHoldMinutes ?? 240) * 60_000
+  const limit = Math.max(20, settings.candleLimit)
+  const candles = input.candles as SignalCandle[]
+  const profiles = input.configs.map((config) => signalConfigurationTrailingProfile(config, {
+    startPct: settings.trailingStartPct,
+    positiveMoveRatio: settings.trailingPositiveMoveRatio,
+    updateStopRangeRatio: settings.trailingUpdateStopRangeRatio,
+  }))
+  type MatrixOpen = { source: string; config: number; direction: "long" | "short"; entryTime: number; entryPrice: number; stopPrice: number; targetPrice: number; deadline: number; trail: { active: boolean; anchor: number; stopRangeRatio: number }; trailed: boolean }
+  const open = new Map<string, MatrixOpen>()
+  const closes: SignalMatrixClose[] = []
+  const settle = (position: MatrixOpen, exitTime: number, exitPrice: number, reason: SignalReplayClose["reason"]) => {
+    const sign = position.direction === "long" ? 1 : -1
+    closes.push({
+      source: position.source,
+      config: input.configs[position.config].id,
+      direction: position.direction,
+      entryTime: position.entryTime,
+      exitTime,
+      netPct: (exitPrice - position.entryPrice) / position.entryPrice * 100 * sign - input.costPct,
+      reason,
+    })
+  }
+  for (let index = 0; index < candles.length; index++) {
+    const bar = candles[index]
+    const barEnd = bar.timestamp + 60_000
+    for (const [key, position] of open) {
+      if (bar.timestamp < position.entryTime) continue
+      const long = position.direction === "long"
+      if (long ? bar.low <= position.stopPrice : bar.high >= position.stopPrice) {
+        settle(position, barEnd, long ? Math.min(bar.open, position.stopPrice) : Math.max(bar.open, position.stopPrice), position.trailed ? "trailing" : "stop_loss")
+        open.delete(key)
+        continue
+      }
+      if (long ? bar.high >= position.targetPrice : bar.low <= position.targetPrice) {
+        settle(position, barEnd, position.targetPrice, "take_profit")
+        open.delete(key)
+        continue
+      }
+      if (barEnd >= position.deadline) {
+        settle(position, barEnd, bar.close, "max_hold")
+        open.delete(key)
+        continue
+      }
+      const profile = profiles[position.config]
+      if (profile) {
+        const tick = calculateSignalTrailingTick({
+          entryPrice: position.entryPrice, currentPrice: bar.close, side: position.direction, profile,
+          active: position.trail.active, anchor: position.trail.anchor, stopPrice: position.stopPrice,
+          stopRangeRatio: position.trail.stopRangeRatio,
+        })
+        if (tick.changed) {
+          position.trail = { active: tick.active, anchor: tick.anchor, stopRangeRatio: tick.stopRangeRatio }
+          if (long ? tick.stopPrice > position.stopPrice : tick.stopPrice < position.stopPrice) {
+            position.stopPrice = tick.stopPrice
+            position.trailed = true
+          }
+        }
+      }
+    }
+    if (barEnd < input.rangeStartMs || index + 1 < limit) continue
+    const window = candles.slice(index + 1 - limit, index + 1)
+    for (const source of input.sources) {
+      const evaluation = evaluateSignalCandles({ source, candles: window, settings, positionCostPct: input.positionCostPct })
+      if (!evaluation) continue
+      const long = evaluation.direction === "long"
+      for (let c = 0; c < input.configs.length; c++) {
+        const key = `${source.id}|${c}|${evaluation.direction}`
+        if (open.has(key)) continue
+        const config = input.configs[c]
+        open.set(key, {
+          source: source.id,
+          config: c,
+          direction: evaluation.direction,
+          entryTime: barEnd,
+          entryPrice: bar.close,
+          stopPrice: bar.close * (1 + (long ? -1 : 1) * config.stopLossPct / 100),
+          targetPrice: bar.close * (1 + (long ? 1 : -1) * config.takeProfitPct / 100),
+          deadline: barEnd + holdMs,
+          trail: { active: false, anchor: 0, stopRangeRatio: 0 },
+          trailed: false,
+        })
+      }
+    }
+  }
+  return closes
+}
+
+/** The sources a single tape can tell apart: the established evaluation and each reversal tactic. */
+export function distinctSignalSources(): SignalSourceDefinition[] {
+  const base = ALL_SIGNAL_SOURCE_DEFINITIONS.find((definition) => !definition.reversal && definition.lifecycle !== "candidate" && definition.assetClass !== "forex")
+  const reversal = ALL_SIGNAL_SOURCE_DEFINITIONS.filter((definition) => definition.reversal)
+  return [...(base ? [{ ...base, id: "established" }] : []), ...reversal]
 }

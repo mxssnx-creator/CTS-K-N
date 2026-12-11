@@ -1,4 +1,11 @@
 import { holdLimitsSignature } from "@/lib/position-hold-time"
+import {
+  AXIS_MIN_PROFIT_FACTOR_DEFAULT,
+  AXIS_PERFORMING_ONLY_DEFAULT,
+  axisLaneAllowed,
+  normalizeAxisMinProfitFactor,
+  normalizeAxisPerformingOnly,
+} from "@/lib/axis-performing"
 import { applyLiveExposureCaps, normalizeLiveExposureCaps, type LiveExposureCaps } from "@/lib/live-exposure-caps"
 import {
   LAST_N_STAGES,
@@ -3252,6 +3259,10 @@ export class StrategyCoordinator {
     autoPfRecalcSamples: number
     /** Positive-range samples the overall PF-of-1 check needs before it runs (only with Long or Short set). */
     lastNOverallMinSamples: number
+    /** Expand only the performing Axis lanes (lib/axis-performing). */
+    axisPerformingOnly: boolean
+    /** PositionCost ratio the Axis prev window must clear. */
+    axisMinProfitFactor: number
     lastNBlocks?: StageBlockPolicies
     lastNLaneChoices?: Record<LastNStage, BlockPolicy[]>
     /** Most qualified Last-N children a parent passes to the next stage (0 = all). */
@@ -3309,6 +3320,8 @@ export class StrategyCoordinator {
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
     lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
+    axisPerformingOnly: AXIS_PERFORMING_ONLY_DEFAULT,
+    axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT,
   }
   private _coordinationLoadedAt = 0
   private readonly _coordinationTtlMs = 5_000
@@ -3384,7 +3397,6 @@ export class StrategyCoordinator {
           symbol: String(position.symbol || "").trim() || undefined,
           direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
           indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
-          openedAt: Date.parse(String(position.opened_at ?? position.entry_time ?? position.created_at ?? "")) || undefined,
           profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
@@ -3539,17 +3551,8 @@ export class StrategyCoordinator {
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        // The lane takes positions at entry while it is valid: a parent position opened before the lane first
-        // validated is not its entry. Positions already in the lane's Set stay.
-        let validSince = this._laneValidSince.get(setKey)
-        if (validSince === undefined) {
-          validSince = Date.now()
-          this._laneValidSince.set(setKey, validSince)
-        }
-        const filled = fillEmptyLaneSet(row, lanePositions(source, setKey), {
-          validSince,
-          isMember: (id) => this._laneMembers.has(`${id}\u0000${setKey}`),
-        })
+        // A parent position joins the lane's Set once it is open and valid (its mark above 1), as before.
+        const filled = fillEmptyLaneSet(row, lanePositions(source, setKey))
         for (const positionId of filled.kept) memberships.push({ positionId, setKey, parentSetKey: source.setKey })
         if (filled.after.length > 0) {
           row._hasLivePositions = true
@@ -3703,16 +3706,6 @@ export class StrategyCoordinator {
         if (candidates.length >= 250) await evaluateBatch()
     }
     if (candidates.length > 0) await evaluateBatch()
-    // A lane of a parent evaluated this pass that did not qualify is no longer valid: it starts over when it does.
-    for (const plan of parents) {
-      const qualifiedKeys = new Set((decisionsByParent.get(plan.source.setKey) ?? []).map(decision => decision.setKey))
-      const lanes = lanesFor(stageLastNBaseLong(plan.source.setKey))
-      for (const suffix of lanes.suffixes) {
-        const key = plan.source.setKey + suffix
-        if (!qualifiedKeys.has(key)) this._laneValidSince.delete(key)
-      }
-    }
-    if (this._laneValidSince.size > 400_000) this._laneValidSince.clear()
     for (const plan of parents) {
       const signature = signatures.get(plan.source.setKey)
       if (signature == null) continue
@@ -3727,9 +3720,6 @@ export class StrategyCoordinator {
   /** Last lane evaluation per parent Set, keyed by stage settings and parent. Reused only while its closes are unchanged. */
   private readonly _laneMemo = new Map<string, { signature: string; decisions: LaneDecision[]; at: number }>()
   private _laneMemoStats: { stage: LastNStage; reused: number; evaluatedParents: number } | null = null
-
-  /** When each lane last became valid. Dropped when the lane is evaluated and does not qualify. */
-  private readonly _laneValidSince = new Map<string, number>()
 
   /** Lane membership already written this process. The ledger is idempotent; this only saves the round trips. */
   private readonly _laneMembers = new Set<string>()
@@ -4366,6 +4356,12 @@ export class StrategyCoordinator {
         (s as any).lastNOverallMinSamples ?? (s as any).last_n_overall_min_samples,
       )
       setOverallPfMinSamples(this._coordinationSettings.lastNOverallMinSamples)
+      this._coordinationSettings.axisPerformingOnly = normalizeAxisPerformingOnly(
+        (s as any).axisPerformingOnly ?? (s as any).axis_performing_only,
+      )
+      this._coordinationSettings.axisMinProfitFactor = normalizeAxisMinProfitFactor(
+        (s as any).axisMinProfitFactor ?? (s as any).axis_min_profit_factor,
+      )
       // Stop-loss / trailing floors are process-wide. The engine process only
       // refreshed them when a live entry executed, so paper and prehistoric
       // evaluation used the built-in default instead of the saved floors.
@@ -12435,6 +12431,9 @@ export class StrategyCoordinator {
     const axisSets: StrategySet[] = []
 
     const axes = this._coordinationSettings.axes
+    // The Axis prev window clears the configured Axis minimum, never less than the caller's floor.
+    const axisMinPF = Math.max(minPF, this._coordinationSettings.axisMinProfitFactor ?? AXIS_MIN_PROFIT_FACTOR_DEFAULT)
+    const performingOnly = this._coordinationSettings.axisPerformingOnly ?? AXIS_PERFORMING_ONLY_DEFAULT
     if (!axes.prev.enabled && !axes.last.enabled && !axes.cont.enabled && !axes.pause.enabled) {
       return axisSets
     }
@@ -12527,7 +12526,7 @@ export class StrategyCoordinator {
             recentPositionCostPcts,
             prev,
           )
-      if (prevPF === null || prevPF < minPF) continue
+      if (prevPF === null || prevPF < axisMinPF) continue
 
       for (const last of lastValues) {
         // ── last OUTCOME SPLIT ───────────────────────────���───────────
@@ -12546,6 +12545,7 @@ export class StrategyCoordinator {
           const dirLiveCont = parentOpen
           if (axes.cont.enabled && cont > dirLiveCont) continue
           for (const outcome of outcomes) {
+              if (!axisLaneAllowed(performingOnly, prev, last, outcome, cont)) continue
               const axisKey = `${axisKeyOf(prev, last, cont, outcome, dir)}_u${pause}`
 
               // ── Live continuous-count cap (operator spec) ──────────

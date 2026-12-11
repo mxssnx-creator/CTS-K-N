@@ -1506,6 +1506,7 @@ lib/auto-backup.ts
 lib/auto-hold-time.ts
 lib/auto-indication-engine.ts
 lib/auto-pf-cache.ts
+lib/axis-performing.ts
 lib/backtest-engine.ts
 lib/backup-system.ts
 lib/base-connection-credentials.ts

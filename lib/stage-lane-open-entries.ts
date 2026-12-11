@@ -8,8 +8,6 @@ export interface LaneOpenPosition {
   symbol?: string
   direction?: "long" | "short"
   indicationType?: string
-  /** When the position opened (ms). A lane takes it only if the lane was already valid then. */
-  openedAt?: number
   profitFactor?: number
   /** "open" is active. "closed", "new" and axis rows are not open positions. */
   status?: string
@@ -24,20 +22,11 @@ function stateOf(position: LaneOpenPosition): string {
   return String(position.status || position.positionState || "").trim().toLowerCase()
 }
 
-/**
- * Open (active). A closed fill or a catalog slot is not this. A lane takes a position at its entry, while the lane
- * is valid; it does not wait for the mark to rise above 1 first (no "join" filter).
- */
+/** Open, and already above 1. A closed fill or a catalog slot is not this. */
 export function isActiveValidOpen(position: LaneOpenPosition): boolean {
   const state = stateOf(position)
-  return state === "open" || state === "active" || state === "running"
-}
-
-/** Opened while the lane was valid. An unknown open time is accepted. */
-export function openedWhileValid(position: LaneOpenPosition, validSince: number | undefined): boolean {
-  if (validSince === undefined || !Number.isFinite(validSince)) return true
-  const openedAt = Number(position.openedAt)
-  return !Number.isFinite(openedAt) || openedAt <= 0 || openedAt >= validSince
+  if (state !== "open" && state !== "active" && state !== "running") return false
+  return Number(position.profitFactor) > 1
 }
 
 /**
@@ -136,15 +125,7 @@ export interface LaneEntryDiff {
 export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: string; entries: StrategySetEntry[]; entryCount: number }>(
   set: T,
   positions: readonly LaneOpenPosition[],
-  options: {
-    /** When this lane became valid. A parent position opened before then is not this lane's entry. */
-    validSince?: number
-    /** Positions already in this lane's Set. They stay, whenever they opened. */
-    isMember?: (id: string) => boolean
-  } = {},
 ): LaneEntryDiff {
-  const timely = (position: LaneOpenPosition) =>
-    options.isMember?.(position.id) === true || openedWhileValid(position, options.validSince)
   const before = set.entries.slice()
   const dropped: LaneEntryDiff["dropped"] = []
   const parent = String(set.parentSetKey || "").trim()
@@ -155,8 +136,8 @@ export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: stri
       dropped.push({ id: position.id, reason: state ? `not open (${state})` : "not open" })
       continue
     }
-    if (!timely(position)) {
-      dropped.push({ id: position.id, reason: "opened before the lane was valid" })
+    if (!(Number(position.profitFactor) > 1)) {
+      dropped.push({ id: position.id, reason: "profit factor is not above 1" })
       continue
     }
     const key = String(position.setKey || "").trim()
@@ -168,7 +149,7 @@ export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: stri
       continue
     }
   }
-  const kept = openPositionsForLane(set, positions.filter(timely))
+  const kept = openPositionsForLane(set, positions)
   const fresh = entriesFromOpenPositions(kept)
   const freshIds = new Set(fresh.map((entry) => entry.id))
   // Keep only opens already added that are still valid, then add the new ones.

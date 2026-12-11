@@ -397,12 +397,12 @@ describe("Real-stage Block overlays", () => {
       metadata: { direction: "long", signal: signalRisk },
     }])
 
-    expect(result.sets).toHaveLength(162)
+    expect(result.sets).toHaveLength(81)
     const standardSets = result.sets.filter((set) => !set.trailingProfile)
     const trailingSets = result.sets.filter((set) => set.trailingProfile?.mode === "signal_dynamic")
     expect(standardSets).toHaveLength(27)
-    expect(trailingSets).toHaveLength(135)
-    expect(new Set(result.sets.map((set) => set.setKey)).size).toBe(162)
+    expect(trailingSets).toHaveLength(54)
+    expect(new Set(result.sets.map((set) => set.setKey)).size).toBe(81)
     const standard = standardSets.find((set) =>
       set.signalRisk?.configId === "tp1_00:slr0_50:standard")
     const trailing = trailingSets.find((set) =>
@@ -518,7 +518,7 @@ describe("Real-stage Block overlays", () => {
       invalidateSignalSettingsCache()
       const trailingOnly = await (new StrategyCoordinator(`${connectionId}-trailing-only`) as any)
         .createBaseSets("BTCUSDT", [indication])
-      expect(trailingOnly.sets).toHaveLength(135)
+      expect(trailingOnly.sets).toHaveLength(54)
       expect(trailingOnly.sets.every((set: StrategySet) =>
         set.trailingProfile?.mode === "signal_dynamic")).toBe(true)
 

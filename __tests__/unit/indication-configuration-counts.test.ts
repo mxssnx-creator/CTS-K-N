@@ -32,7 +32,7 @@ describe("indication configuration counts", () => {
     // default of 2 (then evaluate every integer through MAX_INDICATION_WINDOW).
     expect(defaultCommonTuples).toBe(2_509 + 6 * REVERSAL_TACTICS.length)
     expect(enabledCommonTuples).toBe(2_325)
-    expect(result.totalPossibleSets).toBe(47_938)
+    expect(result.totalPossibleSets).toBe(40_324)
     expect(result.totalEvaluationConfigurations).toBe(16_249)
     expect(result.settings.commonTimeframes).toEqual([1, 5, 15, 30])
     expect(result.settings.enabledCommonIndicators).toBe(129)
@@ -44,7 +44,7 @@ describe("indication configuration counts", () => {
       special: 520,
       optimal: 282,
       auto: 0,
-      signal: 15_228,
+      signal: 7_614,
       trend: 102,
       // timeframes × tuples × long/short
       common: 4 * enabledCommonTuples * 2,
@@ -117,7 +117,7 @@ describe("indication configuration counts", () => {
       },
     )
 
-    expect(result.totalPossibleSets).toBe(15_362)
+    expect(result.totalPossibleSets).toBe(7_748)
     expect(result.types.find((type) => type.type === "auto")).toMatchObject({
       storage: "runtime",
       possibleSets: 0,
@@ -130,7 +130,7 @@ describe("indication configuration counts", () => {
     })
     expect(result.types.find((type) => type.type === "signal")).toMatchObject({
       storage: "independent_set",
-      possibleSets: 15_228,
+      possibleSets: 7_614,
       evaluationConfigurations: 47,
       params: {
         directSourceInputs: 45,
@@ -138,7 +138,7 @@ describe("indication configuration counts", () => {
         cryptoConsensusInputs: 1,
         forexConsensusInputs: 1,
         possibleSourceInputs: 47,
-        tradeConfigurations: 162,
+        tradeConfigurations: 81,
         sourcePerformanceLookback: 12,
         symbolDirectionPerformanceLookback: 10,
       },

@@ -11,7 +11,9 @@ export const SIGNAL_STOP_LOSS_TO_TP_MIN_RATIO = 0.5
 export const SIGNAL_STOP_LOSS_TO_TP_MAX_RATIO = MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO
 export const SIGNAL_STOP_LOSS_TO_TP_STEP_RATIO = 0.5
 export const SIGNAL_TRAILING_STOP_MIN_PCT = 0.8
-export const SIGNAL_TRAILING_STOP_MAX_PCT = 2.4
+// 1.6-2.4% trails lost more per order than both the standard exit and the 0.8/1.2% trails on both halves
+// of the 2026-12-11 signal matrix study (25 symbols, 10 days, 8 sources), so the matrix stops at 1.2%.
+export const SIGNAL_TRAILING_STOP_MAX_PCT = 1.2
 export const SIGNAL_TRAILING_STOP_STEP_PCT = 0.4
 
 export interface SignalTradeConfiguration {

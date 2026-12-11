@@ -800,8 +800,13 @@ export function progressLastNLanes(input: {
           evalSum += ratio
           evalCount++
           if (ratio < evalMin) evalMin = ratio
-          // Taken at entry while the lane is valid, open or closed. No wait for the mark to rise above 1.
           const isOpen = openIds.has(trade.id)
+          // An open position is active-valid only if its mark is already above 1, like the live fill.
+          if (isOpen && !(Number(trade.profitFactor) > 1)) {
+            droppedLowPf.add(trade.id)
+            laneDropped[index]++
+            continue
+          }
           let lane = lanes[index]
           if (!lane) {
             lane = { entries: [], open: [], firstRatio: ratio, lastWindow: [] }

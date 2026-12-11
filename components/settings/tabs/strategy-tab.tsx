@@ -24,6 +24,7 @@ import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolve
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { AXIS_MIN_PROFIT_FACTOR_MAX, AXIS_MIN_PROFIT_FACTOR_MIN, AXIS_MIN_PROFIT_FACTOR_STEP, normalizeAxisMinProfitFactor, normalizeAxisPerformingOnly } from "@/lib/axis-performing"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Slider } from "@/components/ui/slider"
@@ -260,6 +261,8 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
   // blockAdjustment / dcaAdjustment are legacy mirrors kept in step for older readers.
   const blockAdjustmentEnabled = parseStoredBoolean(settings.variantBlockEnabled ?? settings.blockAdjustment, true)
   const axisEnabled = parseStoredBoolean(settings.axisEnabled, true)
+  const axisPerformingOnly = normalizeAxisPerformingOnly(settings.axisPerformingOnly)
+  const axisMinProfitFactor = normalizeAxisMinProfitFactor(settings.axisMinProfitFactor)
   const processingByRange = normalizeStrategyProcessingByRange(settings.strategyProcessingByRange)
   // DCA is off unless enabled, exactly as the engine defaults it.
   const dcaAdjustmentEnabled = parseStoredBoolean(settings.variantDcaEnabled ?? settings.dcaAdjustment, false)
@@ -761,6 +764,28 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                         id="global-axis-enabled"
                         checked={axisEnabled}
                         onCheckedChange={(checked) => handleSettingChange("axisEnabled", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
+                        <Label htmlFor="axis-performing-only">Performing Axis only</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Only the Axis lanes that passed the trade sim run (prev 4, last 1, after a losing close).
+                          Each lane still needs its prev window at the Axis min PF and its own auto evals.
+                        </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <Label htmlFor="axis-min-profit-factor" className="text-xs">Axis min PF</Label>
+                          <Input id="axis-min-profit-factor" type="number" className="h-8 w-24"
+                            min={AXIS_MIN_PROFIT_FACTOR_MIN} max={AXIS_MIN_PROFIT_FACTOR_MAX} step={AXIS_MIN_PROFIT_FACTOR_STEP}
+                            value={axisMinProfitFactor}
+                            onChange={(e) => handleSettingChange("axisMinProfitFactor", normalizeAxisMinProfitFactor(e.target.value))}
+                          />
+                        </div>
+                      </div>
+                      <Switch
+                        id="axis-performing-only"
+                        checked={axisPerformingOnly}
+                        onCheckedChange={(checked) => handleSettingChange("axisPerformingOnly", checked)}
                       />
                     </div>
                     <div className="flex items-center justify-between p-4 border rounded-lg">

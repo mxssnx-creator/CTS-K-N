@@ -6,7 +6,7 @@ import type { StrategySetEntry } from "./strategy-coordinator.ts"
 const parent = "BTCUSDT|pattern|long"
 const laneKey = `${parent}#lastn-main:l0:s4p:m1p:a4`
 
-test("a new stage set starts empty and is filled only with its open positions, whatever their mark", () => {
+test("a new stage set starts empty and is filled only with its open valid positions", () => {
   const set = {
     setKey: laneKey,
     parentSetKey: parent,
@@ -25,30 +25,18 @@ test("a new stage set starts empty and is filled only with its open positions, w
   assert.deepEqual(set.entries.map((entry) => entry.id), [])
   const diff = fillEmptyLaneSet(set, book)
   assert.deepEqual(diff.before.map((entry) => entry.id), [])
-  // No "join" filter: an open position below 1 is still this lane's entry.
-  assert.deepEqual(diff.kept, ["open-valid", "open-on-lane", "open-low-pf"])
-  assert.deepEqual(set.entries.map((entry) => entry.id), ["open-valid", "open-on-lane", "open-low-pf"])
-  assert.equal(set.entryCount, 3)
+  assert.deepEqual(diff.kept, ["open-valid", "open-on-lane"])
+  assert.deepEqual(set.entries.map((entry) => entry.id), ["open-valid", "open-on-lane"])
+  assert.equal(set.entryCount, 2)
   const again = fillEmptyLaneSet(set, [
     ...book,
     { id: "open-later", setKey: parent, profitFactor: 1.3, status: "open" },
     { id: "base-closed", setKey: parent, profitFactor: 2, status: "closed" },
   ])
-  assert.deepEqual(again.kept, ["open-valid", "open-on-lane", "open-low-pf", "open-later"])
+  assert.deepEqual(again.kept, ["open-valid", "open-on-lane", "open-later"])
   assert.equal(set.entries.some((entry) => entry.id === "base-closed"), false)
-  assert.ok(set.entries.every((entry) => entry.positionState === "open"))
-})
-
-test("a lane takes only positions opened while it was valid; its members stay", () => {
-  const set = { setKey: laneKey, parentSetKey: parent, entries: [] as StrategySetEntry[], entryCount: 0 }
-  const book: LaneOpenPosition[] = [
-    { id: "before", setKey: parent, profitFactor: 1.5, status: "open", openedAt: 1_000 },
-    { id: "after", setKey: parent, profitFactor: 0.9, status: "open", openedAt: 3_000 },
-    { id: "member", setKey: parent, profitFactor: 1.1, status: "open", openedAt: 500 },
-  ]
-  const diff = fillEmptyLaneSet(set, book, { validSince: 2_000, isMember: (id) => id === "member" })
-  assert.deepEqual(diff.kept, ["after", "member"])
-  assert.deepEqual(diff.dropped, [{ id: "before", reason: "opened before the lane was valid" }])
+  assert.equal(set.entries[0].positionState, "open")
+  assert.ok(set.entries.every((entry) => entry.profitFactor > 1))
 })
 
 test("the next stage receives opens the parent already accepted, not the base catalog", () => {
@@ -68,6 +56,5 @@ test("the next stage receives opens the parent already accepted, not the base ca
   }, book)
   const lane = { setKey: `${parentKey}#lastn-real:l0:s4p:m1p:a4`, parentSetKey: parentKey, entries: [] as StrategySetEntry[], entryCount: 0 }
   const filled = fillEmptyLaneSet(lane, positions)
-  // Open positions the parent accepted are carried, whatever their mark. Catalog and closed rows are not.
-  assert.deepEqual(filled.kept, ["still-open", "low"])
+  assert.deepEqual(filled.kept, ["still-open"])
 })

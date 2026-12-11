@@ -341,7 +341,7 @@ test("fresh sets: no lookahead, a later close never changes an earlier admission
   }
 })
 
-test("a new stage set is created empty and filled only with positions opened while the lane was valid", () => {
+test("a new stage set is created empty and filled only with active-valid open positions", () => {
   // Four closed wins: the lane is valid from the third entry. Two positions are still open at the
   // end: one entered while the lane was valid, one entered while it was not (before two closes).
   const trades = [0, 1, 2, 3].map((index) => freshTrade(index * 2, 1.2))
@@ -357,26 +357,27 @@ test("a new stage set is created empty and filled only with positions opened whi
   })
   const base = filled.stages[0]
   assert.equal(base.setsCreatedEmpty, 1)
-  // The open positions taken at entry while the lane was valid (20 and 22), whatever their mark. The one
-  // opened at 0.5 saw no closes, so the lane was not valid then. No "join" filter on the mark.
-  assert.equal(base.entriesFilledOpen, 2)
-  assert.equal(base.opensDroppedLowPf, 0)
+  // Only the open position taken while valid with a mark above 1. The one opened at 0.5 saw no
+  // closes; the one at 22 was taken while valid but its mark is under 1, so it is left out.
+  assert.equal(base.entriesFilledOpen, 1)
+  assert.equal(base.opensDroppedLowPf, 1)
+  assert.ok((base.openMinRatio ?? 0) > 1)
   const diff = filled.laneDiffs?.find((row) => row.stage === "base")
   assert.equal(diff?.createdEntries, 0)
-  assert.equal(diff?.filled, 2)
-  assert.equal(diff?.droppedLowPf, 0)
-  assert.equal(base.openOrders, 2)
+  assert.equal(diff?.filled, 1)
+  assert.equal(diff?.droppedLowPf, 1)
+  assert.equal(base.openOrders, 1)
   assert.equal(base.setsStillEmpty, 0)
   // Nothing is copied now; the old model would have copied its Short 2 window.
   assert.equal(base.entriesCopiedBefore, 2)
-  // Closed entries taken while valid (4, 6) plus the open ones (20, 22).
-  assert.equal(base.laneEntries, 4)
+  // Active-valid closed entries (4, 6) plus the active-valid open one (20).
+  assert.equal(base.laneEntries, 3)
   // An open position is not a close: it is not booked and is never part of a window.
   assert.deepEqual(filled.admitted.filter((item) => item.stage === "base").map((item) => item.entryTime), [4, 6])
-  // Main's Set is 4, 6 closed and 20, 22 open. Main's own closes (4, 6) are valid then, so Main takes
-  // both open positions; nothing is booked there yet.
+  // Main's Set is 4, 6 closed and 20 open. At 20 Main's own closes (4, 6) are valid, so Main takes
+  // the open position; nothing is booked there yet.
   assert.equal(filled.stages[1].laneSets, 1)
-  assert.equal(filled.stages[1].entriesFilledOpen, 2)
+  assert.equal(filled.stages[1].entriesFilledOpen, 1)
   assert.equal(filled.admitted.filter((item) => item.stage === "main").length, 0)
 })
 

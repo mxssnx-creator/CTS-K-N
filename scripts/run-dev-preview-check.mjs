@@ -578,7 +578,10 @@ async function main() {
       // actual Node process. NODE_OPTIONS alone is not visible to guards that
       // intentionally read the explicit CTS limit, which otherwise makes a
       // 12 GiB dev worker behave as if it had the 5.5 GiB production default.
-      NODE_OPTIONS: `--max-old-space-size=${devNodeHeapMb} --max-semi-space-size=${devNodeSemiSpaceMb} --expose-gc`,
+      // DEV_PREVIEW_CPU_PROF_DIR=<dir> writes a V8 CPU profile of each server process on exit (opt-in hotspot audit).
+      NODE_OPTIONS: `--max-old-space-size=${devNodeHeapMb} --max-semi-space-size=${devNodeSemiSpaceMb} --expose-gc${
+        process.env.DEV_PREVIEW_CPU_PROF_DIR ? ` --cpu-prof --cpu-prof-dir=${process.env.DEV_PREVIEW_CPU_PROF_DIR}` : ""
+      }`,
       PORT: String(port),
     },
     stdio: ["ignore", "pipe", "pipe"],
