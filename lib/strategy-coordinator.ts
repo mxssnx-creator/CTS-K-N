@@ -96,7 +96,6 @@ import {
   getStrategySetLedgerBatch,
   readMeasuredStrategySetOutcomes,
   strategyOutcomeRecord,
-  getStrategyLaneClosedCounts,
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
   baseMeasuredHistoryRejection,
@@ -106,7 +105,7 @@ import {
 } from "@/lib/pos-history"
 import { findDeactivatedLiveSetKeys } from "@/lib/live-config-performance"
 import { liveConfigLossPolicy } from "@/lib/live-config-loss-policy"
-import { getLiveLaneClosedCounts, getLiveSetClosedCounts, getLiveSetWindowBatch, liveSetCloseIdsKey, readMeasuredLiveSetOutcomes } from "@/lib/live-set-outcomes"
+import { getLiveSetClosedCounts, getLiveSetWindowBatch, liveSetCloseIdsKey, readMeasuredLiveSetOutcomes } from "@/lib/live-set-outcomes"
 import { DEFAULT_LIVE_OUTCOME_MIN_CLOSES, normalizeLiveOutcomeMinCloses } from "@/lib/live-outcome-settings"
 import { normalizeStrategyAxes } from "@/lib/strategy-axis-settings"
 import { buildProgressionScope } from "@/lib/progression-scope"
@@ -3670,54 +3669,25 @@ export class StrategyCoordinator {
       }
       return lanes
     }
-    // Parents are planned in groups and the own closes of a whole group are read together, not one transaction per
-    // parent (about 1.3 ms each, in series, the larger part of a strategy pass at 60 symbols). With scripting the
-    // server builds the lane fields itself and answers only the lanes that hold closes, so a group is large; without it
-    // the built keys are read in one packed lookup of about 2000 keys.
-    const scripted = typeof getRedisClient()?.eval === "function"
-    const OWN_CLOSE_GROUP_LANES = scripted ? 40_000 : 2_000
-    type ParentPlan = {
-      source: StrategySet
-      parentSetKey: string
-      predecessorHistory: string[]
-      available: number
-      lanes: LaneList
-      needsOwnCloses: boolean
-    }
-    for (let next = 0; next < parents.length;) {
-      const group: ParentPlan[] = []
-      let wanted = 0
-      while (next < parents.length && (group.length === 0 || wanted < OWN_CLOSE_GROUP_LANES)) {
-        const { source, parentSetKey, predecessorHistory } = parents[next++]
+    // A lane is judged on its stage's Set (the parent) only. Its own closes are the next stage's tape: judging it
+    // on them would freeze a lane for good once they fail, since a failed lane takes no entry and they never change.
+    // So no lane ring is read here, and a lane needing more closes than the parent holds is skipped before its key
+    // is built.
+    for (const { source, parentSetKey, predecessorHistory } of parents) {
         const available = predecessorHistory.reduce((most, key) => Math.max(
           most, paperAll.get(key)?.length ?? 0, exchangeAll.get(key)?.length ?? 0, countsAll.get(key) ?? 0,
         ), 0)
         const lanes = lanesFor(stageLastNBaseLong(source.setKey))
-        // A parent whose predecessors already hold every close any of its lanes needs is not asked.
-        const needsOwnCloses = lanes.mostRequired > available
-        if (needsOwnCloses) wanted += lanes.policies.length
-        group.push({ source, parentSetKey, predecessorHistory, available, lanes, needsOwnCloses })
-      }
-      // A lane's own closes can exceed its parent's (they are booked under the lane's own keys), so its own closed
-      // count (paper ledger and venue) also decides.
-      const own = await this.readOwnLaneCloses(group.filter(plan => plan.needsOwnCloses), venue)
-      assertStrategyGenerationCurrent(shouldContinue)
-      for (const plan of group) {
-        const { source, parentSetKey, predecessorHistory, available, lanes } = plan
-        const ownLanes = own.get(plan)
         evaluated += lanes.policies.length
         if (source.variant === "block") blockEvaluated += lanes.policies.length
         for (let index = 0; index < lanes.policies.length; index++) {
-          // Exact: a window needing more closes than the parent's history and the lane's own closes hold is
-          // "insufficient" on every tape, so the lane cannot qualify. Skip it before its key is built or any ring is read.
           const required = lanes.required[index]
-          if (required > available && (ownLanes?.get(index) ?? 0) < required) continue
+          if (required > available) continue
           const setKey = source.setKey + lanes.suffixes[index]
-          candidates.push({ source, setKey, parentSetKey, policy: lanes.policies[index], historyKeys: [setKey, ...predecessorHistory] })
+          candidates.push({ source, setKey, parentSetKey, policy: lanes.policies[index], historyKeys: predecessorHistory })
         }
         // Flush only between parents, so one parent's lanes are never split across batches.
         if (candidates.length >= 250) await evaluateBatch()
-      }
     }
     if (candidates.length > 0) await evaluateBatch()
     for (const plan of parents) {
@@ -3774,68 +3744,6 @@ export class StrategyCoordinator {
     if (this._laneMembers.size > 200_000) this._laneMembers.clear()
   }
 
-  /**
-   * Own closes of every lane of the given parents: for each parent plan, lane index -> the larger of the paper-ledger
-   * count and, on an exchange-judged connection, the settled real count. Only lanes with a close appear.
-   *
-   * Plans that share a lane list share one scripted lookup (the parent keys go out once, the server builds the lane
-   * fields). A lookup the server cannot answer exactly (no scripting, an error) is read from the built keys instead,
-   * packed into one ledger read for the whole group, which is also how adapters without scripting always work.
-   */
-  private async readOwnLaneCloses<P extends { source: StrategySet; lanes: { suffixes: string[] } }>(
-    plans: P[],
-    venue: boolean,
-  ): Promise<Map<P, Map<number, number>>> {
-    const result = new Map<P, Map<number, number>>()
-    if (plans.length === 0) return result
-    const merge = (plan: P, lane: number, closes: number) => {
-      let lanes = result.get(plan)
-      if (!lanes) { lanes = new Map(); result.set(plan, lanes) }
-      if (closes > (lanes.get(lane) ?? 0)) lanes.set(lane, closes)
-    }
-    const classes = new Map<object, P[]>()
-    for (const plan of plans) {
-      const members = classes.get(plan.lanes)
-      if (members) members.push(plan)
-      else classes.set(plan.lanes, [plan])
-    }
-    const byKeyPaper: P[] = []
-    const byKeyVenue: P[] = []
-    for (const members of classes.values()) {
-      const parents = members.map(plan => plan.source.setKey)
-      const { suffixes } = members[0].lanes
-      const paper = await getStrategyLaneClosedCounts(this.connectionId, parents, suffixes)
-      if (paper) for (const [parent, hits] of paper) for (const hit of hits) merge(members[parent], hit.lane, hit.closes)
-      else byKeyPaper.push(...members)
-      if (!venue) continue
-      const live = await getLiveLaneClosedCounts(this.connectionId, parents, suffixes)
-      if (live) for (const [parent, hits] of live) for (const hit of hits) merge(members[parent], hit.lane, hit.closes)
-      else byKeyVenue.push(...members)
-    }
-    const read = async (members: P[], source: "paper" | "venue") => {
-      if (members.length === 0) return
-      const keys: string[] = []
-      for (const plan of members) for (const suffix of plan.lanes.suffixes) keys.push(plan.source.setKey + suffix)
-      let closesOf: (key: string) => number
-      if (source === "paper") {
-        const closed = (await getStrategySetLedgerBatch(this.connectionId, keys, ["closed"])).closed
-        closesOf = key => Number(closed[key]) || 0
-      } else {
-        const closed = await getLiveSetClosedCounts(this.connectionId, keys, true)
-        closesOf = key => closed.get(key) ?? 0
-      }
-      let offset = 0
-      for (const plan of members) {
-        for (let lane = 0; lane < plan.lanes.suffixes.length; lane++, offset++) {
-          const closes = closesOf(keys[offset])
-          if (closes > 0) merge(plan, lane, closes)
-        }
-      }
-    }
-    await read(byKeyPaper, "paper")
-    await read(byKeyVenue, "venue")
-    return result
-  }
 
   /**
    * Read exact rolling result rings only for Set keys that the close ledger

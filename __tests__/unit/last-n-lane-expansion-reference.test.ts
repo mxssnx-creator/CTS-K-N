@@ -168,10 +168,12 @@ function reference(
       evaluated++
       const key = stageLastNLaneKey(source.setKey, stage, policy)
       const required = blockRequired(policy)
-      if (required > available && length(key) < required) skippable++
-      // The wrong rule ignores the lane's own closes and the parent's shared history.
-      if (options.wrongSkip && required > length(key)) continue
-      const historyKeys = [key, ...predecessorHistory]
+      // A lane is judged on its stage's Set (the parent's history), never on its own closes: a lane judged on its
+      // own closes would freeze for good once they fail. A window longer than that history cannot qualify.
+      if (required > available) { skippable++; continue }
+      // The wrong rule ignores the parent's shared history (its parent Set and root).
+      if (options.wrongSkip && required > length(source.setKey)) continue
+      const historyKeys = predecessorHistory
       const tapes = new Map<string, StageLastNTape>()
       for (const historyKey of historyKeys) {
         const found = tape(historyKey)
@@ -181,7 +183,7 @@ function reference(
         ...metrics, minProfitFactor: Math.max(metrics.minProfitFactor, 0),
       })
       if (!selected) continue
-      if (selected.historySetKey !== key) bootstrapped++
+      if (selected.historySetKey !== source.setKey) bootstrapped++
       qualifiedHere.push({ setKey: key, source: source.setKey, history: selected.historySetKey, pf: selected.stats.positionCostRatio })
     }
     const limit = 0
@@ -240,7 +242,7 @@ describe("the production lane expansion equals the exhaustive reference", () => 
     }
   }
 
-  test("the scenarios are non-trivial: lanes qualify, many are skippable, some bootstrap from a parent, a wrong skip is noticed", () => {
+  test("the scenarios are non-trivial: lanes qualify, many are skippable, some read an ancestor Set, a wrong skip is noticed", () => {
     expect(totals.scenarios).toBe(CASES.length * 3 * 2)
     expect(totals.qualified).toBeGreaterThan(50)
     expect(totals.skippable).toBeGreaterThan(200)

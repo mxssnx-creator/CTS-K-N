@@ -38,6 +38,11 @@ export interface LastNScoreTrade {
   exitTime: number
   netPct: number
   booked: boolean
+  /**
+   * The Base Set this trade belongs to. Live keeps one Set per configuration (symbol, indication config,
+   * strategy, timeframe, direction). Absent: symbol|type|direction.
+   */
+  coordinate?: string
   /** Market-price take-profit in percent. One step is 0.1%. The stage ladder is calculated from this distance. */
   takeProfit?: number
   /**
@@ -157,7 +162,7 @@ function round4(value: number): number {
 function groupKey(trade: LastNScoreTrade): string {
   const takeProfit = Number(trade.takeProfit)
   const suffix = Number.isFinite(takeProfit) && takeProfit > 0 ? `|tp${round4(takeProfit)}` : ""
-  return `${trade.symbol}|${trade.type}|${trade.direction}${suffix}`
+  return `${trade.coordinate || `${trade.symbol}|${trade.type}|${trade.direction}`}${suffix}`
 }
 
 function windowStageRatio(newestFirst: readonly number[], required: number, positionCostPct: number): number {
@@ -756,6 +761,8 @@ export function progressLastNLanes(input: {
       const byEntry = [...parent.closes, ...parent.open]
         .filter((position) => position.validAt !== null)
         .sort((a, b) => (a.validAt as number) - (b.validAt as number) || a.exitTime - b.exitTime)
+      // A lane is judged on its stage's Set (this parent) at every entry. Its own closes are the next stage's tape.
+      // Judging it on its own closes would freeze it: once they fail it takes no entry, so they never change.
       const lanes: Array<{ entries: ProgressClose[]; open: ProgressClose[]; firstRatio: number; lastWindow: number[] } | undefined> =
         new Array(policies.length)
       const laneDropped = new Int32Array(policies.length)

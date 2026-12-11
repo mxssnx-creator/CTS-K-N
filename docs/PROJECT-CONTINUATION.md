@@ -1,3 +1,11 @@
+## 2026-12-11 — A lane is judged on its stage's Set, and the sim runs every configuration
+
+A lane is evaluated on its stage's Set (the parent's closed orders), within that lane's own policy. It is no longer judged on its own closes first: a lane judged on its own closes froze for good once they failed, because a failed lane takes no entry, so its closes never change. Its own closes are the tape of the next stage, where it is the Set. The expansion reads no lane key at all now.
+
+The Last-N trade sim keeps one Base Set per configuration (symbol, timeframe, indication config, strategy, direction), as live does, over every timeframe in `SIM_INTERVALS` (paged bars with OHLC) and every strategy (normal, trailing-fixed, trailing-dynamic, block, dca). `SIM_COORD=family` restores the earlier per-family grouping; `SIM_JOIN=entry` makes a lane take positions at entry instead of once their mark is above 1.
+
+10 days, 25 symbols, 5m+15m+1h, 5 strategies (1,048,735 raw trades, PF 0.888, 30,685 Base Sets), PF from entry: Base 1.686, Main 1.535, Real 1.662, Live 1.645 (14,925 Live orders). PF from the join point (where a new stage's order would open) is below 1 at every stage (0.927, 0.845, 0.895, 0.910). As the CTS-H stage reference states, PF holds through the stages only when Base has a persistent edge; these indications do not show one out of sample.
+
 ## 2026-12-11 — Independent stage listings, sequential Last-N ranges, change-only evaluation
 
 Each new stage Set starts empty and is filled only with the related parent's active open positions above 1, on its own lane. A filled position joins the lane Set's ledger, so its close is booked to that Set's own listing. A lane Set never borrows a closed window: too few own closes is insufficient, so it is not valid. Ranges are decided in sequence (Last, then Short, then Long). A negative range validates when its positions are negative on average. The whole window must also hold a profit factor of at least 1 on top of the stage or take-profit floor. An empty Short is Short 12, positive. A parent's lanes are evaluated again only when its closed counts change, with a full evaluation at least every 5 minutes. No child cap is applied.

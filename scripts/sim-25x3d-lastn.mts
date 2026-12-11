@@ -25,11 +25,62 @@ const SYMBOLS = [
 const COST = 0.08
 // SIM_DAYS up to 10: one 1000-bar page of 15m bars per symbol.
 const DAYS = Math.min(10, Math.max(1, Number(process.env.SIM_DAYS) || 3))
-const INTERVAL = "15m"
-const BAR_MS = 15 * 60_000
+// SIM_INTERVALS: every timeframe the engine runs, e.g. "5m,15m,1h". Default 15m.
+const INTERVALS = (process.env.SIM_INTERVALS || "15m").split(",").map((value) => value.trim()).filter(Boolean)
+const INTERVAL_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000 }
+const INTERVAL = INTERVALS.join("+")
 const STAKE = 10
+// Every strategy overlay. A strategy is its own configuration, so its own Base Set.
+const STRATEGIES = (process.env.SIM_STRATEGIES || "normal,trailing-fixed,trailing-dynamic,block,dca").split(",").map((value) => value.trim()).filter(Boolean) as Strategy[]
+type Strategy = "normal" | "trailing-fixed" | "trailing-dynamic" | "block" | "dca"
 
-interface Bar { t: number; c: number }
+interface Bar { t: number; c: number; o: number; h: number; l: number }
+
+/** PnL of one entry under a strategy overlay, net of cost. Null when the hold does not end inside the bars. */
+function strategyPnl(bars: Bar[], index: number, direction: "long" | "short", hold: number, strategy: Strategy): number | null {
+  const entry = bars[index]?.c
+  if (!(entry > 0)) return null
+  const last = index + hold
+  if (last >= bars.length || last <= index) return null
+  const sign = direction === "long" ? 1 : -1
+  if (strategy === "normal" || strategy === "block") {
+    const pnl = (bars[last].c - entry) / entry * 100 * sign - COST
+    return strategy === "block" ? pnl * 1.2 : pnl
+  }
+  if (strategy === "dca") {
+    let average = entry
+    let added = false
+    for (let step = index + 1; step <= last; step++) {
+      const worst = direction === "long" ? bars[step].l : bars[step].h
+      if ((entry - worst) / entry * 100 * sign >= 0.35) {
+        const fill = direction === "long" ? Math.min(bars[step].o, entry * (1 - 0.0035)) : Math.max(bars[step].o, entry * (1 + 0.0035))
+        average = (entry + fill) / 2
+        added = true
+        break
+      }
+    }
+    return ((bars[last].c - average) / average * 100 * sign - COST) * (added ? 2 : 1)
+  }
+  let peak = 0
+  let stopPrice = direction === "long" ? entry * (1 - 0.008) : entry * (1 + 0.008)
+  for (let step = index + 1; step <= last; step++) {
+    const bar = bars[step]
+    const worst = direction === "long" ? bar.l : bar.h
+    const best = direction === "long" ? bar.h : bar.l
+    if (direction === "long" ? worst <= stopPrice : worst >= stopPrice) {
+      const fill = direction === "long" ? Math.min(stopPrice, bar.o) : Math.max(stopPrice, bar.o)
+      return (fill - entry) / entry * 100 * sign - COST
+    }
+    const favorable = Math.max(0, (best - entry) / entry * 100 * sign)
+    if (favorable > peak) peak = favorable
+    if (peak >= 0.3) {
+      const gap = strategy === "trailing-fixed" ? 0.8 : Math.max(0.15, peak * 0.2)
+      const next = direction === "long" ? entry * (1 + (peak - gap) / 100) : entry * (1 - (peak - gap) / 100)
+      stopPrice = direction === "long" ? Math.max(stopPrice, next) : Math.min(stopPrice, next)
+    }
+  }
+  return (bars[last].c - entry) / entry * 100 * sign - COST
+}
 interface RawTrade {
   symbol: string
   type: string
@@ -87,8 +138,8 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : 0
 }
 
-async function fetchBars(symbol: string, start: number, end: number): Promise<Bar[]> {
-  const url = `https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${encodeURIComponent(symbol)}&interval=${INTERVAL}&startTime=${start}&endTime=${end}&limit=1000`
+async function fetchPage(symbol: string, interval: string, start: number, end: number): Promise<Bar[]> {
+  const url = `https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&startTime=${start}&endTime=${end}&limit=1000`
   let last = "failed"
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 700 * attempt))
@@ -101,16 +152,28 @@ async function fetchBars(symbol: string, start: number, end: number): Promise<Ba
       const bars: Bar[] = []
       for (const row of rows) {
         const item = row as Record<string, unknown>
-        const bar = { t: num(item.time ?? item.t), c: num(item.close ?? item.c) }
+        const c = num(item.close ?? item.c)
+        const bar = { t: num(item.time ?? item.t), c, o: num(item.open ?? item.o) || c, h: num(item.high ?? item.h) || c, l: num(item.low ?? item.l) || c }
         if (bar.t >= start && bar.t < end && bar.c > 0) bars.push(bar)
       }
-      bars.sort((a, b) => a.t - b.t)
       return bars
     } catch (error) {
       last = error instanceof Error ? error.message : String(error)
     }
   }
   throw new Error(last)
+}
+
+/** Every bar of the window, in pages of 1000. */
+async function fetchBars(symbol: string, interval: string, start: number, end: number): Promise<Bar[]> {
+  const step = INTERVAL_MS[interval]
+  if (!step) throw new Error(`unknown interval ${interval}`)
+  const byTime = new Map<number, Bar>()
+  for (let from = start; from < end; from += step * 1000) {
+    const to = Math.min(end, from + step * 1000)
+    for (const bar of await fetchPage(symbol, interval, from, to)) byTime.set(bar.t, bar)
+  }
+  return [...byTime.values()].sort((a, b) => a.t - b.t)
 }
 
 function bookStats(trades: { netPct: number }[]) {
@@ -206,12 +269,12 @@ function equityOf(trades: LastNAdmittedTrade[]): number[] {
 }
 
 /** SIM_BARS=<dir> keeps fetched bars there and reuses them, so two runs compare on the same data. */
-async function cachedBars(symbol: string, start: number, end: number): Promise<Bar[]> {
+async function cachedBars(symbol: string, interval: string, start: number, end: number): Promise<Bar[]> {
   const dir = process.env.SIM_BARS
-  if (!dir) return fetchBars(symbol, start, end)
-  const file = `${dir}/${symbol}-${INTERVAL}-${start}-${end}.json`
+  if (!dir) return fetchBars(symbol, interval, start, end)
+  const file = `${dir}/${symbol}-${interval}-${start}-${end}-ohlc.json`
   if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as Bar[]
-  const bars = await fetchBars(symbol, start, end)
+  const bars = await fetchBars(symbol, interval, start, end)
   mkdirSync(dir, { recursive: true })
   if (bars.length > 0) writeFileSync(file, JSON.stringify(bars))
   return bars
@@ -230,115 +293,105 @@ async function main() {
   const missed: string[] = []
   const loaded: { symbol: string; bars: number }[] = []
 
-  for (let index = 0; index < SYMBOLS.length; index += 5) {
+  for (const interval of INTERVALS) for (let index = 0; index < SYMBOLS.length; index += 5) {
     const batch = SYMBOLS.slice(index, index + 5)
     const pages = await Promise.all(batch.map(async (symbol) => {
       try {
-        return { symbol, bars: await cachedBars(symbol, start, end), error: "" }
+        return { symbol, bars: await cachedBars(symbol, interval, start, end), error: "" }
       } catch (error) {
         return { symbol, bars: [] as Bar[], error: error instanceof Error ? error.message : String(error) }
       }
     }))
     for (const page of pages) {
       if (page.bars.length < 80) {
-        missed.push(`${page.symbol}: ${page.error || `${page.bars.length} bars`}`)
+        missed.push(`${page.symbol} ${interval}: ${page.error || `${page.bars.length} bars`}`)
         continue
       }
-      loaded.push({ symbol: page.symbol, bars: page.bars.length })
-      const closes = page.bars.map((bar) => bar.c)
+      loaded.push({ symbol: `${page.symbol} ${interval}`, bars: page.bars.length })
+      const bars = page.bars
+      const closes = bars.map((bar) => bar.c)
       const busy = new Map<string, number>()
-      for (let bar = 40; bar < page.bars.length - 8; bar++) {
+      for (let bar = 40; bar < bars.length - 8; bar++) {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
-        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; pnl: number; open?: boolean }[] = []
-        for (const signal of evaluateIndicationFamilies(closes.slice(0, bar + 1), settings)) {
+        // One entry per indication config. Its PnL under each strategy is computed from the same bars.
+        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null }[] = []
+        const history = closes.slice(0, bar + 1)
+        for (const signal of evaluateIndicationFamilies(history, settings)) {
           const hold = signalHoldBars(signal)
-          const pnl = holdReturnPct(closes, bar, signal.direction, hold, COST)
-          if (pnl === null || !Number.isFinite(pnl)) {
-            if (bar + hold >= closes.length) {
-              const mark = unrealizedPct(closes, bar, signal.direction)
-              if (mark !== null) entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, pnl: mark, open: true })
-            }
-            continue
-          }
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, pnl })
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: holdReturnPct(closes, bar, signal.direction, hold, COST) })
         }
         for (const profile of RANGE_INDICATION_PROFILES) {
-          const signal = rangeContinuationSignal(closes.slice(0, bar + 1), profile)
+          const signal = rangeContinuationSignal(history, profile)
           if (!signal) continue
-          const pnl = rangeTradePnl(closes, bar, signal.direction, profile, signal.size)
-          if (pnl === null || !Number.isFinite(pnl)) {
-            if (bar + profile.holdBars >= closes.length) {
-              const mark = unrealizedPct(closes, bar, signal.direction)
-              if (mark !== null) entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, pnl: mark, open: true })
-            }
-            continue
-          }
-          entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, pnl })
+          entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, normal: rangeTradePnl(closes, bar, signal.direction, profile, signal.size) })
         }
         for (const config of signalConfigs) {
-          const direction = dominatedDirection(closes.slice(0, bar + 1), bar, config.sourcesRequired)
+          const direction = dominatedDirection(history, bar, config.sourcesRequired)
           if (!direction) continue
-          const hold = Math.min(config.holdBars, 48)
-          const entry = page.bars[bar].c
-          if (!(entry > 0)) continue
-          if (bar + hold >= page.bars.length) {
-            const mark = unrealizedPct(closes, bar, direction)
-            if (mark !== null) entries.push({ family: "signal", name: config.id, direction, hold, pnl: mark, open: true })
-            continue
-          }
-          const last = bar + hold
-          const sign = direction === "long" ? 1 : -1
-          const pnl = ((page.bars[last].c - entry) / entry * 100 * sign) - COST
-          entries.push({ family: "signal", name: config.id, direction, hold, pnl })
+          entries.push({ family: "signal", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: null })
         }
         for (const entry of entries) {
           const key = `${entry.family}|${entry.name}|${entry.direction}`
           if (busy.has(key)) continue
           busy.set(key, bar + entry.hold)
-          if (entry.open) {
-            opens.push({
-              symbol: page.symbol,
-              type: entry.family,
-              direction: entry.direction,
-              rule: entry.name,
-              entryTime: page.bars[bar].t,
-              exitTime: page.bars[page.bars.length - 1].t,
-              netPct: entry.pnl,
-              booked: false,
-              validAt: firstValidAt(page.bars, bar, page.bars.length - 1, entry.direction),
+          const exitBar = bar + entry.hold
+          const stillOpen = exitBar >= bars.length
+          for (const strategy of STRATEGIES) {
+            const rule = `${interval}|${entry.name}|${strategy}`
+            if (stillOpen) {
+              const mark = unrealizedPct(closes, bar, entry.direction)
+              if (mark === null) continue
+              opens.push({
+                symbol: page.symbol, type: entry.family, direction: entry.direction, rule,
+                entryTime: bars[bar].t, exitTime: bars[bars.length - 1].t, netPct: mark, booked: false,
+                validAt: firstValidAt(bars, bar, bars.length - 1, entry.direction),
+              })
+              continue
+            }
+            const pnl = strategy === "normal" && entry.normal !== null && Number.isFinite(entry.normal)
+              ? entry.normal
+              : strategyPnl(bars, bar, entry.direction, entry.hold, strategy)
+            if (pnl === null || !Number.isFinite(pnl)) continue
+            trades.push({
+              symbol: page.symbol, type: entry.family, direction: entry.direction, rule,
+              entryTime: bars[bar].t, exitTime: bars[exitBar].t, netPct: pnl, booked: true,
+              // Before the exit bar: a position is filled while it is still open.
+              validAt: firstValidAt(bars, bar, exitBar - 1, entry.direction,
+                tradeId({ symbol: page.symbol, type: entry.family, direction: entry.direction, rule, entryTime: bars[bar].t })),
             })
-            continue
           }
-          trades.push({
-            symbol: page.symbol,
-            type: entry.family,
-            direction: entry.direction,
-            rule: entry.name,
-            entryTime: page.bars[bar].t,
-            exitTime: page.bars[Math.min(page.bars.length - 1, bar + entry.hold)].t,
-            netPct: entry.pnl,
-            booked: true,
-            // Before the exit bar: a position is filled while it is still open.
-            validAt: firstValidAt(page.bars, bar, Math.min(page.bars.length - 1, bar + entry.hold) - 1, entry.direction,
-              tradeId({ symbol: page.symbol, type: entry.family, direction: entry.direction, rule: entry.name, entryTime: page.bars[bar].t })),
-          })
         }
       }
     }
-    process.stdout.write(`loaded ${Math.min(index + 5, SYMBOLS.length)}/${SYMBOLS.length} trades ${trades.length}\n`)
+    process.stdout.write(`loaded ${interval} ${Math.min(index + 5, SYMBOLS.length)}/${SYMBOLS.length} trades ${trades.length}\n`)
   }
 
   const seen = new Set<string>()
   const book = trades.filter((trade) => {
-    const key = `${trade.symbol}|${trade.type}|${trade.direction}|${trade.entryTime}|${trade.netPct.toFixed(4)}`
+    // Per configuration: two configs are two Sets. Per family (SIM_COORD=family): identical fills count once.
+    const key = process.env.SIM_COORD === "family"
+      ? `${trade.symbol}|${trade.type}|${trade.direction}|${trade.entryTime}|${trade.netPct.toFixed(4)}`
+      : `${trade.symbol}|${trade.type}|${trade.rule}|${trade.direction}|${trade.entryTime}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
 
+  // One Base Set per configuration (symbol, timeframe, indication config, strategy, direction), as live keeps them.
+  // SIM_COORD=family groups a family's configs into one Set, the earlier sim.
+  const perConfig = process.env.SIM_COORD !== "family"
+  // SIM_JOIN=entry: a lane takes a position at its entry, while the lane is valid, instead of once its mark is above 1.
+  const joinAtEntry = process.env.SIM_JOIN === "entry"
+  if (joinAtEntry) validMarks.clear()
+  const withCoordinate = <T extends { symbol: string; type: string; rule: string; direction: string; entryTime: number; validAt: number | null }>(rows: T[]) =>
+    rows.map((row) => ({
+      ...row,
+      ...(perConfig ? { coordinate: `${row.symbol}|${row.type}|${row.rule}|${row.direction}` } : {}),
+      ...(joinAtEntry ? { validAt: row.entryTime } : {}),
+    }))
   const progress = progressLastNLanes({
-    trades: book,
-    openPositions: opens,
+    trades: withCoordinate(book),
+    openPositions: withCoordinate(opens),
     policiesByStage,
     stages: LAST_N_STAGES,
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,

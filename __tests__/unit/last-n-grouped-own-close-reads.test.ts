@@ -1,22 +1,14 @@
 /**
- * Own-close reads of the Last-N lane expansion are grouped, not one transaction per parent.
+ * The Last-N lane expansion reads no lane's own closes.
  *
- * `expandLastNLanes` must know, for each lane, how many closes the lane itself already holds (they are booked
- * under the lane's own key). It used to read that count with one `MULTI/HMGET/EXEC` per parent, in series, sending
- * every `${parent}${suffix}` lane key (about 300 characters each): at 60 symbols and a few thousand parents that
- * was the larger part of a strategy pass. Parents are now planned in groups and one lookup answers a whole group:
+ * A lane is judged on its stage's Set (the parent's history), never on its own closes: a lane judged on its own
+ * closes would freeze for good once they fail, since a failed lane takes no entry and they never change. Its own
+ * closes are the next stage's tape. So `expandLastNLanes` reads the parents' rings once and builds no lane key for
+ * any ledger or venue lookup.
  *
- * - with scripting (a real Redis) the parent keys go out once and the server builds the lane fields, so the read
- *   is one `getStrategyLaneClosedCounts` per group and lane-list class, and no lane key is sent at all;
- * - without scripting (the in-memory adapter) the built keys are read in one packed ledger lookup of about 2000
- *   keys per group.
- *
- * What this pins, in either mode: grouping changes the NUMBER of reads, never the answer. The same parents are
- * expanded (a) in one call and (b) one parent per call (one read per parent, the previous shape); the qualified
- * lanes, their ratios and the evaluated counts must be identical, while the read count of (a) is a small fraction
- * of (b). A parent whose history already covers every window of every lane is not asked at all (the sparse rule
- * is unchanged). Run it against a real Redis too (`REDIS_URL=redis://127.0.0.1:<port>`) to exercise the scripted
- * path; both are part of the lane-expansion verification.
+ * What this pins: (a) the same parents expanded in one call and (b) one parent per call give identical qualified
+ * lanes, ratios and evaluated counts; neither asks for a lane key. Run it against a real Redis too
+ * (`REDIS_URL=redis://127.0.0.1:<port>`) for the scripted path.
  */
 import { getRedisClient, initRedis } from "@/lib/redis-db"
 import { lanePoliciesForParent, stageLastNBaseLong, stageLastNChoices, stageLongMode } from "@/lib/disjoint-last-n"
@@ -106,9 +98,9 @@ async function build(label: string, venue: boolean) {
   for (const index of BOOKED_PARENTS) {
     const lanes = mainLanes(sources[index].setKey)
     expect(lanes.length).toBe(LANES_PER_PARENT)
-    for (const lane of [lanes[0], lanes[Math.floor(lanes.length / 2)], lanes[lanes.length - 1]]) {
-      await book(stageLastNLaneKey(sources[index].setKey, "main", lane), 70)
-    }
+    // The stage's Set holds the closes. A lane's own closes would not be read.
+    await book(sources[index].setKey, 70)
+    await book(stageLastNLaneKey(sources[index].setKey, "main", lanes[0]), 70)
   }
   return { coordinator, sources }
 }
@@ -166,20 +158,10 @@ describe("grouped own-close reads", () => {
     expect(run.perParent.evaluated).toBe(run.grouped.evaluated)
     expect(summary(run.grouped.sets)).toEqual(summary(run.perParent.rows))
 
-    // One read per fresh parent before. Now the 54 fresh parents are read together.
-    expect(run.perParent.paper.length).toBe(FRESH_PARENTS)
-    if (scripted()) {
-      // One scripted lookup per lane-list class (a class is a Base Long count), each parent key sent once.
-      expect(run.groupedPaper.length).toBeLessThanOrEqual(6)
-      expect(run.groupedPaper.reduce((sum, parents) => sum + parents, 0)).toBe(FRESH_PARENTS)
-      // No lane key was built for the ledger lookup at all.
-      expect(ledgerReads).not.toHaveBeenCalled()
-    } else {
-      // ceil(2700 / 2000) = 2 packed reads covering every lane key once.
-      expect(run.groupedPaper.length).toBe(Math.ceil((FRESH_PARENTS * LANES_PER_PARENT) / 2000))
-      expect(run.groupedPaper.reduce((sum, size) => sum + size, 0)).toBe(FRESH_PARENTS * LANES_PER_PARENT)
-    }
-    // No venue lookups in paper mode.
+    // No lane key was asked for, in one call or per parent.
+    expect(run.groupedPaper).toEqual([])
+    expect(run.perParent.paper).toEqual([])
+    expect(paperLaneReads).not.toHaveBeenCalled()
     expect(run.groupedVenue).toEqual([])
   }, 120_000)
 
@@ -189,23 +171,17 @@ describe("grouped own-close reads", () => {
 
     expect(run.grouped.evaluated).toBe(PARENTS * LANES_PER_PARENT)
     expect(summary(run.grouped.sets)).toEqual(summary(run.perParent.rows))
-    if (scripted()) {
-      expect(run.groupedPaper.length).toBeLessThanOrEqual(6)
-      expect(run.groupedVenue.length).toBeLessThanOrEqual(6)
-      expect(run.groupedVenue.reduce((sum, parents) => sum + parents, 0)).toBe(FRESH_PARENTS)
-    } else {
-      expect(run.groupedPaper.length).toBe(Math.ceil((FRESH_PARENTS * LANES_PER_PARENT) / 2000))
-    }
-    // Per-parent runs ask the venue index once per parent for the lane keys; grouped asks per group.
-    expect(run.groupedVenue.length).toBeLessThan(run.perParent.venue.length / 4)
+    expect(run.groupedPaper).toEqual([])
+    expect(run.groupedVenue).toEqual([])
+    expect(run.perParent.venue).toEqual([])
   }, 120_000)
 
-  test("a single parent is one read (the group never needs more than the parents it holds)", async () => {
+  test("a single parent asks for no lane key either", async () => {
     const { coordinator, sources } = await build("single", false)
     ledgerReads.mockClear()
     paperLaneReads.mockClear()
     const one = await coordinator.expandLastNLanes("main", [sources[1]], false)
     expect(one.evaluated).toBe(LANES_PER_PARENT)
-    expect(asked(paperLaneReads, ledgerReads)).toEqual(scripted() ? [1] : [LANES_PER_PARENT])
+    expect(asked(paperLaneReads, ledgerReads)).toEqual([])
   }, 60_000)
 })
