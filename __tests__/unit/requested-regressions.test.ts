@@ -979,7 +979,8 @@ describe("requested regression guardrails", () => {
     expect(strategy).toContain("Always dispatch qualifying Sets through executeLivePosition")
     expect(strategy).toContain("handles the null connector gracefully (status=\"error\", blockCode set)")
     expect(strategy).toContain("fpCacheKey,\n            nextFpCache,\n            shouldContinue,")
-    expect(strategy).toContain("targetKey,\n            netTargetWrites,\n            shouldContinue,")
+    // Long/Short netting is removed, so there are no net-target writes to batch.
+    expect(strategy).not.toContain("netTargetWrites")
   })
 
   test("routine engine memory collection cannot stop the UI event loop", () => {
@@ -1287,11 +1288,11 @@ describe("requested regression guardrails", () => {
 
     expect(pkg.scripts.prebuild).toContain("node scripts/clean-next-dist.mjs")
     expect(pkg.scripts.prebuild).not.toContain("rm -rf .next")
-    expect(pkg.scripts["prevercel-build"]).toBe(pkg.scripts.prebuild)
+    expect(pkg.scripts["prevercel-build"]).toBeUndefined()
     expect(read("eslint.config.mjs")).toContain('".next-*/**"')
     expect(pkg.scripts.postbuild).toContain("node scripts/normalize-next-env.mjs")
     expect(pkg.scripts.postbuild).toContain("node scripts/prepare-standalone-assets.mjs")
-    expect(pkg.scripts["postvercel-build"]).toBe(pkg.scripts.postbuild)
+    expect(pkg.scripts["postvercel-build"]).toBeUndefined()
     expect(read("scripts/normalize-next-env.mjs")).toContain('./.next/types/routes.d.ts')
     expect(read("scripts/normalize-next-env.mjs")).toContain(
       'next/navigation-types/compat/navigation',
@@ -1430,9 +1431,12 @@ describe("requested regression guardrails", () => {
     const strategy = read("lib/strategy-coordinator.ts")
 
     expect(strategy).toContain("axisPassthrough.push(s)")
-    expect(strategy).toContain("never subject to")
-    expect(strategy).toContain("opposite-direction netting")
-    expect(strategy).toContain("`${parentSetKey}#poscounts:combined:${direction}`")
+    expect(strategy).toContain("No Long/Short netting")
+    expect(strategy).toContain("never cancel each other")
+    // Every Axis Set stays its own Set: no per-parent combining, no net target.
+    expect(strategy).not.toContain("#poscounts:combined:")
+    expect(strategy).not.toContain("combinePosCountAxisSets")
+    expect(strategy).not.toContain("netTargetWrites")
     expect(strategy).not.toContain("hedgeStrategyVolumeParts(axisSets.map")
   })
 

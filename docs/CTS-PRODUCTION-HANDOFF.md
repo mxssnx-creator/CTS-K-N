@@ -241,6 +241,12 @@ project-deletion operation. Its removal therefore remains an explicit external
 access blocker and must not be represented as complete until a write-capable
 Vercel session confirms deletion.
 
+As of 2026-12-11 the `vercel-build`, `prevercel-build` and `postvercel-build`
+package script aliases are removed as well, so the repository has no Vercel build
+path. The Vercel GitHub App still posts `Vercel – cts-k-n` / `cts-v` checks on pull
+requests until the project is disconnected or deleted in Vercel, or the app is
+uninstalled from the repository in GitHub settings.
+
 ## Release gates
 
 Run against the exact candidate tree:
