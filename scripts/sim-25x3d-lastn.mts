@@ -380,8 +380,9 @@ async function main() {
   // One Base Set per configuration (symbol, timeframe, indication config, strategy, direction), as live keeps them.
   // SIM_COORD=family groups a family's configs into one Set, the earlier sim.
   const perConfig = process.env.SIM_COORD !== "family"
-  // SIM_JOIN=entry: a lane takes a position at its entry, while the lane is valid, instead of once its mark is above 1.
-  const joinAtEntry = process.env.SIM_JOIN === "entry"
+  // A lane takes a position at its entry, while the lane is valid. SIM_JOIN=mark restores the earlier study model,
+  // where a position joined only once its mark was above 1 (it overstates PF: only winners join).
+  const joinAtEntry = process.env.SIM_JOIN !== "mark"
   if (joinAtEntry) validMarks.clear()
   const withCoordinate = <T extends { symbol: string; type: string; rule: string; direction: string; entryTime: number; validAt: number | null }>(rows: T[]) =>
     rows.map((row) => ({

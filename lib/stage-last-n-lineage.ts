@@ -99,8 +99,6 @@ export function prepareStageLastNTape(
     // window is under that minimum does not continue.
     if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.positionCostRatio)) return { state: "unknown" }
     if (aggregate.positionCostRatio + 1e-9 < minPf) return { state: "failed" }
-    // Overall minimum PF of 1 on the whole window's closed orders, whatever its negative windows did.
-    if (!(aggregate.profitFactor >= 1)) return { state: "failed" }
     return {
       state: "qualified",
       stats: {

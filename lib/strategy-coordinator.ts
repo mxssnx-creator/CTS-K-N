@@ -29,6 +29,7 @@ import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
 import { DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples, setAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
+import { DEFAULT_OVERALL_PF_MIN_SAMPLES, normalizeOverallPfMinSamples, setOverallPfMinSamples } from "@/shared/cts-lastn/blocks"
 import {
   BLOCK_SHARED_RELATIONS_DEFAULT,
   BLOCK_SHARED_VOLUME_RATIO_DEFAULT,
@@ -3249,6 +3250,8 @@ export class StrategyCoordinator {
     liveOutcomeMinCloses: number
     /** New closes a Set must add before its auto PF floor is recalculated (lib/auto-pf-cache). */
     autoPfRecalcSamples: number
+    /** Positive-range samples the overall PF-of-1 check needs before it runs (only with Long or Short set). */
+    lastNOverallMinSamples: number
     lastNBlocks?: StageBlockPolicies
     lastNLaneChoices?: Record<LastNStage, BlockPolicy[]>
     /** Most qualified Last-N children a parent passes to the next stage (0 = all). */
@@ -3305,6 +3308,7 @@ export class StrategyCoordinator {
     liveEvalPosCount: 20,
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
+    lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
   }
   private _coordinationLoadedAt = 0
   private readonly _coordinationTtlMs = 5_000
@@ -3380,6 +3384,7 @@ export class StrategyCoordinator {
           symbol: String(position.symbol || "").trim() || undefined,
           direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
           indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
+          openedAt: Date.parse(String(position.opened_at ?? position.entry_time ?? position.created_at ?? "")) || undefined,
           profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
@@ -3499,9 +3504,6 @@ export class StrategyCoordinator {
         const ratio = stats.positionCostRatio
         // The stage floor is above 1. A window that is not still above 1 does not become a Set.
         if (!(ratio > 1) || ratio + 1e-9 < stageMin) continue
-        // Overall minimum: the window's closed orders as a whole hold a profit factor of at least 1,
-        // whatever its negative windows did.
-        if (!(Number(stats.profitFactor) >= 1)) continue
         const decision: LaneDecision = { setKey, parentSetKey, policyKey: blockPolicyKey(policy), stats, historySetKey, stageMin: Math.max(stageMin, Number(source.blockMinimumProfitFactor) || 0) }
         decisionsByParent.get(source.setKey)?.push(decision)
         qualified.push({ row: buildLaneRow(source, decision), source })
@@ -3537,7 +3539,17 @@ export class StrategyCoordinator {
           _hasLivePositions: false,
           status: stage === "base" ? "valid_base" : stage === "main" ? "valid_main" : "valid_real",
         }
-        const filled = fillEmptyLaneSet(row, lanePositions(source, setKey))
+        // The lane takes positions at entry while it is valid: a parent position opened before the lane first
+        // validated is not its entry. Positions already in the lane's Set stay.
+        let validSince = this._laneValidSince.get(setKey)
+        if (validSince === undefined) {
+          validSince = Date.now()
+          this._laneValidSince.set(setKey, validSince)
+        }
+        const filled = fillEmptyLaneSet(row, lanePositions(source, setKey), {
+          validSince,
+          isMember: (id) => this._laneMembers.has(`${id}\u0000${setKey}`),
+        })
         for (const positionId of filled.kept) memberships.push({ positionId, setKey, parentSetKey: source.setKey })
         if (filled.after.length > 0) {
           row._hasLivePositions = true
@@ -3596,6 +3608,7 @@ export class StrategyCoordinator {
     const memoConfig = [
       stage, venue ? "venue" : "paper", venueMinimum, this._pfBaseFactor, this._pfIncreaseFactor,
       metrics.minProfitFactor, metrics.maxDrawdownTime, metrics.maxDrawdownRatio ?? 0,
+      this._coordinationSettings.lastNOverallMinSamples,
       choices.map(policy => blockPolicyKey(policy)).join(";"), JSON.stringify(this._coordinationSettings.lastNBlocks ?? {}),
     ].join("|")
     const now = Date.now()
@@ -3690,6 +3703,16 @@ export class StrategyCoordinator {
         if (candidates.length >= 250) await evaluateBatch()
     }
     if (candidates.length > 0) await evaluateBatch()
+    // A lane of a parent evaluated this pass that did not qualify is no longer valid: it starts over when it does.
+    for (const plan of parents) {
+      const qualifiedKeys = new Set((decisionsByParent.get(plan.source.setKey) ?? []).map(decision => decision.setKey))
+      const lanes = lanesFor(stageLastNBaseLong(plan.source.setKey))
+      for (const suffix of lanes.suffixes) {
+        const key = plan.source.setKey + suffix
+        if (!qualifiedKeys.has(key)) this._laneValidSince.delete(key)
+      }
+    }
+    if (this._laneValidSince.size > 400_000) this._laneValidSince.clear()
     for (const plan of parents) {
       const signature = signatures.get(plan.source.setKey)
       if (signature == null) continue
@@ -3704,6 +3727,9 @@ export class StrategyCoordinator {
   /** Last lane evaluation per parent Set, keyed by stage settings and parent. Reused only while its closes are unchanged. */
   private readonly _laneMemo = new Map<string, { signature: string; decisions: LaneDecision[]; at: number }>()
   private _laneMemoStats: { stage: LastNStage; reused: number; evaluatedParents: number } | null = null
+
+  /** When each lane last became valid. Dropped when the lane is evaluated and does not qualify. */
+  private readonly _laneValidSince = new Map<string, number>()
 
   /** Lane membership already written this process. The ledger is idempotent; this only saves the round trips. */
   private readonly _laneMembers = new Set<string>()
@@ -4336,6 +4362,10 @@ export class StrategyCoordinator {
         (s as any).autoPfRecalcSamples ?? (s as any).auto_pf_recalc_samples,
       )
       setAutoPfRecalcSamples(this._coordinationSettings.autoPfRecalcSamples)
+      this._coordinationSettings.lastNOverallMinSamples = normalizeOverallPfMinSamples(
+        (s as any).lastNOverallMinSamples ?? (s as any).last_n_overall_min_samples,
+      )
+      setOverallPfMinSamples(this._coordinationSettings.lastNOverallMinSamples)
       // Stop-loss / trailing floors are process-wide. The engine process only
       // refreshed them when a live entry executed, so paper and prehistoric
       // evaluation used the built-in default instead of the saved floors.

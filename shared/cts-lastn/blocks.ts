@@ -67,20 +67,49 @@ export function blockWindow(pre:BlockPrefix,offset:number,n:number,minPf:number,
     : net>0&&(signOnly||pf!==null&&pf>=minPf))&&wins>=minWins;
   return {offset,requested:n,count,gp,gl,net,wins,pf,state:unknown?'unknown':count<n?'insufficient':passed?'qualified':'failed'};
 }
+/** Samples the overall PF-of-1 check needs before it runs. Configurable (`lastNOverallMinSamples`). */
+export const DEFAULT_OVERALL_PF_MIN_SAMPLES = 4;
+export const OVERALL_PF_MIN_SAMPLES_MIN = 1;
+export const OVERALL_PF_MIN_SAMPLES_MAX = 200;
+let overallMinSamples = DEFAULT_OVERALL_PF_MIN_SAMPLES;
+export function normalizeOverallPfMinSamples(value:unknown):number {
+  const n=Math.floor(Number(value));
+  return Number.isFinite(n)?Math.min(OVERALL_PF_MIN_SAMPLES_MAX,Math.max(OVERALL_PF_MIN_SAMPLES_MIN,n)):DEFAULT_OVERALL_PF_MIN_SAMPLES;
+}
+/** Applied from the coordination settings, for every lane. */
+export function setOverallPfMinSamples(value:unknown):void { overallMinSamples=normalizeOverallPfMinSamples(value); }
+export function overallPfMinSamples():number { return overallMinSamples; }
+
+/**
+ * Overall minimum PF of 1, independent of the stage floor. Taken over the samples of the positive ranges only
+ * (Long, and Short / Last when positive), pooled. It runs only when Long or Short is set, and only with at least
+ * `minSamples` positive-range samples; otherwise it does not apply.
+ */
+export function overallPositivePf(long:BlockResult,short:BlockResult,minimal:BlockResult,p:BlockPolicy,minSamples=overallMinSamples):{applies:boolean;count:number;pf:number|null;passed:boolean} {
+  if(!(p.long>0||p.short>0))return {applies:false,count:0,pf:null,passed:true};
+  const ranges=[long,...(p.shortPolarity==='positive'?[short]:[]),...(p.minimalPolarity==='positive'?[minimal]:[])].filter(w=>w.requested>0);
+  let count=0,gp=0,gl=0;for(const w of ranges){count+=w.count;gp+=w.gp;gl+=w.gl;}
+  if(count<minSamples)return {applies:false,count,pf:null,passed:true};
+  const pf=gl>0?gp/gl:gp>0?Infinity:0;
+  return {applies:true,count,pf,passed:pf>=1};
+}
+
 /** One prefix per exact configuration can evaluate all 1,040 policies without copying position arrays. */
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
   // Windows are disjoint and ordered oldest to newest: Long, then Short, then Last. A zero window bypasses its check.
-  // Every window uses this stage's own minimum, so a later stage is stricter than the one before it.
-  // A positive window clears that floor. A negative window validates when its positions are negative on average
-  // (net below zero); the stage floor is then held by the whole window's profit factor, not by that window.
-  // Ranges are decided sequentially, newest first: Last, then Short, then Long. The first range that does not
-  // qualify decides. Too few closes for the whole policy is insufficient, so it is never evaluated as a pass.
+  // Ranges are decided sequentially, newest first: Last, then Short, then Long; the first that does not qualify decides.
+  // A positive range clears the stage minimum. A negative range validates when its positions are negative on average.
+  // Separately from those PF evaluations, the positive ranges together must hold a PF of at least 1
+  // (overallPositivePf): only when Long or Short is set and with at least the minimal samples.
+  // Too few closes for the whole policy is insufficient, so it is never evaluated as a pass.
   const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,p.minimalPolarity==='negative');
   const short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity,p.shortPolarity==='negative',p.shortMinWins??0);
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
   const ranges=[minimal,short,long];
   const first=ranges.find(w=>w.state!=='qualified');
-  const state:BlockResult["state"]=ranges.some(w=>w.state==='unknown')?'unknown':pre.n<blockRequired(p)?'insufficient':first?first.state:'qualified';
-  return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal};
+  let state:BlockResult["state"]=ranges.some(w=>w.state==='unknown')?'unknown':pre.n<blockRequired(p)?'insufficient':first?first.state:'qualified';
+  const overall=overallPositivePf(long,short,minimal,p);
+  if(state==='qualified'&&!overall.passed)state='failed';
+  return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal,overall};
 }

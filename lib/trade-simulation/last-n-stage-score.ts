@@ -201,10 +201,8 @@ function scanPolicies(
     // own ratio still has to clear this stage or the set does not continue.
     const ratio = windowStageRatio(newestFirst, required, positionCostPct)
     if (ratios) ratios[i] = ratio
-    // Overall minimum: the whole window's closed orders hold a profit factor of at least 1.
-    const end = Math.min(prefix.n, required)
-    const overallPf = prefix.gl[end] > 0 ? prefix.gp[end] / prefix.gl[end] : prefix.gp[end] > 0 ? Infinity : 0
-    states[i] = ratio + 1e-9 >= stagePf && overallPf >= 1 ? "qualified" : "rejected"
+    // The overall PF of 1 on the positive ranges is part of evaluateBlocks, for every lane.
+    states[i] = ratio + 1e-9 >= stagePf ? "qualified" : "rejected"
   }
   return states
 }
@@ -788,13 +786,8 @@ export function progressLastNLanes(input: {
           evalSum += ratio
           evalCount++
           if (ratio < evalMin) evalMin = ratio
+          // Taken at entry while the lane is valid, open or closed. No wait for the mark to rise above 1.
           const isOpen = openIds.has(trade.id)
-          // An open position is active-valid only if its mark is already above 1, like the live fill.
-          if (isOpen && !(Number(trade.profitFactor) > 1)) {
-            droppedLowPf.add(trade.id)
-            laneDropped[index]++
-            continue
-          }
           let lane = lanes[index]
           if (!lane) {
             lane = { entries: [], open: [], firstRatio: ratio, lastWindow: [] }

@@ -16,6 +16,7 @@ import {
   type StageCountOption,
 } from "@/lib/disjoint-last-n"
 import { AUTO_PF_RECALC_SAMPLES_MAX, AUTO_PF_RECALC_SAMPLES_MIN, DEFAULT_AUTO_PF_RECALC_SAMPLES, normalizeAutoPfRecalcSamples } from "@/lib/auto-pf-cache"
+import { DEFAULT_OVERALL_PF_MIN_SAMPLES, OVERALL_PF_MIN_SAMPLES_MAX, OVERALL_PF_MIN_SAMPLES_MIN, normalizeOverallPfMinSamples } from "@/shared/cts-lastn/blocks"
 import { DEFAULT_LIVE_EXPOSURE_CAPS, LIVE_EXPOSURE_CAP_RANGE, normalizeLiveExposureCaps } from "@/lib/live-exposure-caps"
 import { type Polarity } from "@/shared/cts-lastn/blocks"
 import {VolumeRatioSliders} from "@/shared/cts-volume/sliders.tsx"
@@ -402,6 +403,15 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
             value={[normalizeAutoPfRecalcSamples(settings.autoPfRecalcSamples)]}
             onValueChange={([count]) => handleSettingChange("autoPfRecalcSamples", count)} />
           <p className="text-xs text-muted-foreground">Each Set calibrates its own auto PF floor once it has the minimal closes, then holds it until this many further closes have settled. Block decisions still use the live ring every close.</p>
+          <Separator />
+          <Label htmlFor="last-n-overall-min-samples">
+            Overall PF of at least 1 from {normalizeOverallPfMinSamples(settings.lastNOverallMinSamples)} positive-range samples (default {DEFAULT_OVERALL_PF_MIN_SAMPLES})
+          </Label>
+          <Slider id="last-n-overall-min-samples" aria-label="Positive-range samples before the overall PF of 1 is checked"
+            min={OVERALL_PF_MIN_SAMPLES_MIN} max={OVERALL_PF_MIN_SAMPLES_MAX} step={1}
+            value={[normalizeOverallPfMinSamples(settings.lastNOverallMinSamples)]}
+            onValueChange={([count]) => handleSettingChange("lastNOverallMinSamples", count)} />
+          <p className="text-xs text-muted-foreground">Independent of the stage minimum PF, every lane's positive Last-N ranges (Long, and Short or Last when positive) together must hold a PF of at least 1. It applies only when Long or Short is set and the positive ranges hold at least this many closes.</p>
         </CardContent>
       </Card>
       <Card>

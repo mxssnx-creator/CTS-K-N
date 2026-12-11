@@ -35,3 +35,18 @@ test("an empty Short is Short 12, positive", () => {
   assert.deepEqual(grid.base?.grid?.short, [12])
   assert.deepEqual(grid.base?.grid?.shortPolarity, ["positive"])
 })
+
+test("overall PF of 1 pools the positive ranges, and needs Long or Short and the minimal samples", async () => {
+  const { overallPositivePf, blockWindow } = await import("../shared/cts-lastn/blocks.ts")
+  const pre = blockPrefix([0.6, -0.5, 0.4, -0.6, 0.3, -0.5])
+  const p = policy({})
+  const w = (offset: number, n: number) => blockWindow(pre, offset, n, 1.2)
+  // Last 2 + Short 4 positive, pooled: gains 1.3, losses 1.6, PF < 1.
+  assert.deepEqual(overallPositivePf(w(6, 0), w(2, 4), w(0, 2), p).passed, false)
+  // Fewer than the minimal samples: the check does not apply.
+  assert.equal(overallPositivePf(w(6, 0), w(2, 4), w(0, 2), p, 7).applies, false)
+  // Only Last set: no PF check.
+  assert.equal(overallPositivePf(w(2, 0), w(2, 0), w(0, 2), policy({ short: 0 })).applies, false)
+  // Short negative: only the positive Last counts, 2 samples under 4, so it does not apply.
+  assert.equal(overallPositivePf(w(6, 0), w(2, 4), w(0, 2), policy({ shortPolarity: "negative" })).applies, false)
+})
