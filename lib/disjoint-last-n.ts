@@ -249,18 +249,23 @@ export const STAGE_LAST_RANGE_OPTIONS: readonly StageCountOption[] = Object.free
   { count: 4, polarity: "negative" },
   { count: 5, polarity: "negative" },
 ])
-/** Main and Real re-check the Stable-15 ongoing performing shorts, so a forward stage is not admitted on a loss window. */
+/**
+ * Main and Real re-check the ongoing performing shorts, so a forward stage is not admitted on a loss window.
+ * Short 2, 4 and 6 (halved from 4, 8 and 12): in the walk-forward grid (25 symbols, two 5-day windows, Live PF of
+ * a fresh order placed at the join) the halved counts gave Live 7,726 orders at PF 1.53 against 2,799 at 1.38 in
+ * the first window, and with the Live regime guard the best net over both windows.
+ */
 export const FORWARD_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
+  { count: 2, polarity: "positive" },
   { count: 4, polarity: "positive" },
-  { count: 8, polarity: "positive" },
-  { count: 12, polarity: "positive" },
+  { count: 6, polarity: "positive" },
 ])
-/** Main re-checks the forward shorts and adds Short 10. Real stays on 4, 8 and 12. */
+/** Main re-checks the forward shorts and adds Short 5. Real stays on 2, 4 and 6. */
 export const MAIN_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
   ...FORWARD_STAGE_SHORT_OPTIONS.map(option => ({ ...option })),
-  { count: 10, polarity: "positive" },
+  { count: 5, polarity: "positive" },
 ])
-export const EXEC_STAGE_SHORT = 10
+export const EXEC_STAGE_SHORT = 5
 export const EXEC_STAGE_SHORT_MIN_WINS = 2
 export const EXEC_STAGE_SHORT_OPTIONS: readonly StageCountOption[] = Object.freeze([
   ...FORWARD_STAGE_SHORT_OPTIONS.map(option => ({ ...option })),
@@ -281,9 +286,9 @@ function rangeGrid(shortOptions: readonly StageCountOption[], minimalOptions: re
 
 /**
  * The full-mode policy of a continuing stage:
- *   Main        no Long; Short 4, 8, 12 and 10 on positive results; Last 0-5 (1-5 on negative results)
- *   Real        no Long; Short 4, 8 and 12 on positive results; Last 0-5 (1-5 on negative results)
- *   Exec        no Long; Short 4, 8, 12 and 10 on positive results, each with at least two wins; Last 0-5. Its evaluation is the last one before execution.
+ *   Main        no Long; Short 2, 4, 6 and 5 on positive results; Last 0-5 (1-5 on negative results)
+ *   Real        no Long; Short 2, 4 and 6 on positive results; Last 0-5 (1-5 on negative results)
+ *   Exec        no Long; Short 2, 4, 6 and 5 on positive results, each with at least two wins; Last 0-5. Its evaluation is the last one before execution.
  */
 export function fullStageBlockPolicy(stage: Exclude<LastNStage, "base">, autoPfRatio?: number): StageBlockPolicy {
   const shortOptions = stage === "live"

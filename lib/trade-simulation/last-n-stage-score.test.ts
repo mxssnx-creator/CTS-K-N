@@ -476,3 +476,44 @@ test("variant Sets appear where the engine creates them: Axis from Main, Block c
   const directions = new Set(result.admitted.filter((trade) => trade.stage === "live").map((trade) => trade.direction))
   assert.deepEqual([...directions].sort(), ["long", "short"])
 })
+
+test("records from join: a stage Set keeps what its own order earned, not the move before the join", () => {
+  // Two wins validate Base. x joins at 5 with +1.2 from entry, but an order opened at the join earns only -0.3.
+  const trades = [
+    freshTrade(0, 1.5), freshTrade(1, 1.5, 3),
+    { ...freshTrade(2, 1.2, 9), validAt: 5, joinNetPct: -0.3 },
+    { ...freshTrade(6, 0.9, 12), validAt: 7 },
+  ]
+  const run = (recordFrom: "entry" | "join") => progressLastNLanes({
+    policiesByStage: { base: [short2], main: [], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades, recordFrom,
+  })
+  const entry = run("entry")
+  assert.deepEqual(entry.admitted.filter((item) => item.stage === "base").map((item) => item.netPct), [1.2, 0.9])
+  assert.equal(entry.admitted[0].joinNetPct, -0.3)
+  // From join: x is recorded at -0.3, and the entry without a replay inside the tape is not recorded at all.
+  const join = run("join")
+  assert.deepEqual(join.admitted.filter((item) => item.stage === "base").map((item) => item.netPct), [-0.3])
+})
+
+test("edge gate: a position joins only while its Set's lifetime PF holds with enough samples", () => {
+  // Base Set: two wins, then three losses, then an entry at 20. Its lifetime PF known at 20 is under 1.
+  const trades = [
+    freshTrade(0, 1.5), freshTrade(1, 1.5, 3),
+    freshTrade(4, -1, 5), freshTrade(6, -1, 7), freshTrade(8, -1.5, 9),
+    freshTrade(10, 1, 11), freshTrade(12, 1, 13),
+    freshTrade(20, 0.5, 21),
+  ]
+  const run = (edgeGate?: { minSamples: number; minPf: number }) => progressLastNLanes({
+    policiesByStage: { base: [short2], main: [], real: [], live: [] },
+    stages: LAST_N_STAGES, stagePf: freshPf, positionCostPct: 0.1, stakeUsd: 10, trades, ...(edgeGate ? { edgeGate } : {}),
+  })
+  const open = run()
+  assert.ok(open.admitted.some((item) => item.entryTime === 20), "the window alone admits the entry at 20")
+  const gated = run({ minSamples: 4, minPf: 1.5 })
+  assert.ok(!gated.admitted.some((item) => item.entryTime === 20), "lifetime PF 5/3.5 = 1.43 < 1.5 keeps it out")
+  assert.ok((gated.stages[0].edgeGated ?? 0) > 0)
+  // Too few lifetime samples: gated as well, never a pass.
+  const thin = run({ minSamples: 50, minPf: 0.1 })
+  assert.equal(thin.admitted.length, 0)
+})

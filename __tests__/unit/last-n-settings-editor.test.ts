@@ -52,18 +52,16 @@ test("Short and Last are edited as explicit window choices, and an omitted block
     expect(main).toContain(`aria-label="${label}"`)
   }
   // Main re-checks the performing Shorts. Last is judged on negative results only.
-  expect(main).toMatch(/aria-label="main Short 4 positive" checked=""/)
-  expect(main).toMatch(/aria-label="main Short 8 positive" checked=""/)
-  expect(main).toMatch(/aria-label="main Short 12 positive" checked=""/)
-  expect(main).toMatch(/aria-label="main Short 10 positive" checked=""/)
+  for (const count of [2, 4, 6, 5]) expect(main).toMatch(new RegExp(`aria-label="main Short ${count} positive" checked=""`))
+  for (const count of [8, 10, 12]) expect(main).not.toMatch(new RegExp(`aria-label="main Short ${count} positive" checked=""`))
   expect(main).not.toMatch(/aria-label="main Short omitted" checked=""/)
   expect(main).not.toMatch(/aria-label="main Last 1 positive" checked=""/)
   expect(main).toMatch(/aria-label="main Last 1 negative" checked=""/)
   expect(main).toMatch(/aria-label="main Last omitted" checked=""/)
   expect(main).not.toContain("\\u2212")
-  // Exec: performing Shorts plus Short 10, two wins.
+  // Exec: performing Shorts plus Short 5, two wins.
   const exec = empty.slice(empty.indexOf("Exec / Live Last-N blocks"))
-  for (const count of [4, 8, 12, 10]) {
+  for (const count of [2, 4, 6, 5]) {
     expect(exec).toMatch(new RegExp(`aria-label="Exec / Live Short ${count} positive" checked=""`))
   }
   expect(exec).toMatch(/aria-label="Exec \/ Live Short minimum wins"[^>]*value="2"/)

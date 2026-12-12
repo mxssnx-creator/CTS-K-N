@@ -65,7 +65,8 @@ describe("the settings route bounds the Last-N child limit and the Live caps", (
       liveMaxPositionsPerConfig: "2",
     })
     expect(saved.lastNMaxChildrenPerParent).toBe(500)
-    expect(saved.liveMaxPositionsPerSymbol).toBe(2)
+    // No cap is forced: an in-range count is kept as given.
+    expect(saved.liveMaxPositionsPerSymbol).toBe(9)
     // Not a number: the default of that cap (no limit per direction).
     expect(saved.liveMaxPositionsPerDirection).toBe(0)
     // 0 is "no limit", kept as 0.

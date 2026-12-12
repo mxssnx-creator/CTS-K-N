@@ -24,6 +24,8 @@ import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolve
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard"
+import { LANE_JOIN_CONFIRM_SECONDS_MAX, normalizeLaneJoinConfirmSeconds } from "@/lib/stage-lane-open-entries"
 import { AXIS_MIN_PROFIT_FACTOR_MAX, AXIS_MIN_PROFIT_FACTOR_MIN, AXIS_MIN_PROFIT_FACTOR_STEP, normalizeAxisMinProfitFactor, normalizeAxisPerformingOnly } from "@/lib/axis-performing"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
@@ -263,6 +265,8 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
   const axisEnabled = parseStoredBoolean(settings.axisEnabled, true)
   const axisPerformingOnly = normalizeAxisPerformingOnly(settings.axisPerformingOnly)
   const axisMinProfitFactor = normalizeAxisMinProfitFactor(settings.axisMinProfitFactor)
+  const laneJoinConfirmSeconds = normalizeLaneJoinConfirmSeconds(settings.laneJoinConfirmSeconds)
+  const liveRegimeGuard = normalizeLiveRegimeGuardSettings(settings)
   const processingByRange = normalizeStrategyProcessingByRange(settings.strategyProcessingByRange)
   // DCA is off unless enabled, exactly as the engine defaults it.
   const dcaAdjustmentEnabled = parseStoredBoolean(settings.variantDcaEnabled ?? settings.dcaAdjustment, false)
@@ -764,6 +768,51 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                         id="global-axis-enabled"
                         checked={axisEnabled}
                         onCheckedChange={(checked) => handleSettingChange("axisEnabled", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
+                        <Label htmlFor="live-regime-guard">Live regime guard</Label>
+                        <p className="text-xs text-muted-foreground">
+                          While the last Live closes (exchange and simulated) hold PF under the minimum, or are fewer
+                          than the minimum samples, new Live entries are simulated instead of sent to the exchange.
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <Label htmlFor="live-regime-guard-window" className="text-xs">Window</Label>
+                          <Input id="live-regime-guard-window" type="number" className="h-8 w-20" min={10} max={1000} step={10}
+                            value={liveRegimeGuard.window}
+                            onChange={(e) => handleSettingChange("liveRegimeGuardWindow", normalizeLiveRegimeGuardSettings({ liveRegimeGuardWindow: e.target.value }).window)}
+                          />
+                          <Label htmlFor="live-regime-guard-min-pf" className="text-xs">Min PF</Label>
+                          <Input id="live-regime-guard-min-pf" type="number" className="h-8 w-20" min={0} max={10} step={0.05}
+                            value={liveRegimeGuard.minPf}
+                            onChange={(e) => handleSettingChange("liveRegimeGuardMinPf", normalizeLiveRegimeGuardSettings({ liveRegimeGuardMinPf: e.target.value }).minPf)}
+                          />
+                          <Label htmlFor="live-regime-guard-min-samples" className="text-xs">Min samples</Label>
+                          <Input id="live-regime-guard-min-samples" type="number" className="h-8 w-20" min={0} max={1000} step={1}
+                            value={liveRegimeGuard.minSamples}
+                            onChange={(e) => handleSettingChange("liveRegimeGuardMinSamples", normalizeLiveRegimeGuardSettings({ liveRegimeGuardMinSamples: e.target.value }).minSamples)}
+                          />
+                        </div>
+                      </div>
+                      <Switch
+                        id="live-regime-guard"
+                        checked={liveRegimeGuard.enabled}
+                        onCheckedChange={(checked) => handleSettingChange("liveRegimeGuardEnabled", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
+                        <Label htmlFor="lane-join-confirm-seconds">Confirmed join (seconds)</Label>
+                        <p className="text-xs text-muted-foreground">
+                          An open position joins a new stage Set only after its mark stayed above 1 this long without a
+                          break. 0 joins at the first valid mark.
+                        </p>
+                      </div>
+                      <Input id="lane-join-confirm-seconds" type="number" className="h-8 w-28"
+                        min={0} max={LANE_JOIN_CONFIRM_SECONDS_MAX} step={30}
+                        value={laneJoinConfirmSeconds}
+                        onChange={(e) => handleSettingChange("laneJoinConfirmSeconds", normalizeLaneJoinConfirmSeconds(e.target.value))}
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
