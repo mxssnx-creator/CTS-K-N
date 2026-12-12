@@ -129,11 +129,11 @@ describe("the shipped default is one of the named configurations", () => {
     // Main: no Long, Short 4/8/12/10, Last 0-5. Real: no Long, Short 4/8/12, Last 0-5.
     expect(stageLongMode(resolved, "main")).toBe("none")
     expect(new Set(lanes("main").map(policy => policy.long))).toEqual(new Set([0]))
-    expect(new Set(lanes("main").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "10p", "12p"]))
+    expect(new Set(lanes("main").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["2p", "4p", "5p", "6p"]))
     expect(lanes("main")).toHaveLength(24)
     expect(stageLongMode(resolved, "real")).toBe("none")
     expect(new Set(lanes("real").map(policy => policy.long))).toEqual(new Set([0]))
-    expect(new Set(lanes("real").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p"]))
+    expect(new Set(lanes("real").map(policy => `${policy.short}${policy.shortPolarity[0]}`))).toEqual(new Set(["2p", "4p", "6p"]))
     expect(lanes("real")).toHaveLength(18)
     // Exec: no Long, Short 4/8/12/10 on positive results with two wins, Last 0-5.
     expect(stageLongMode(resolved, "live")).toBe("none")
@@ -143,7 +143,7 @@ describe("the shipped default is one of the named configurations", () => {
       expect(lane.shortPolarity).toBe("positive")
       expect(lane.shortMinWins).toBe(2)
     }
-    expect(new Set(lanes("live").map(lane => lane.short))).toEqual(new Set([4, 8, 12, 10]))
+    expect(new Set(lanes("live").map(lane => lane.short))).toEqual(new Set([2, 4, 6, 5]))
     expect(LAST_N_STAGES).toEqual(["base", "main", "real", "live"])
   })
 

@@ -555,7 +555,10 @@ SIM_SIGNAL_GRID	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_STRATEGIES	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_STUDY	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_SYMBOLS	test-or-operator-tool	no	no	2	scripts/sim-25x3d-lastn.mts,scripts/simulate-trade-window.ts
+SIM_TACTICS_OUT	test-or-operator-tool	no	no	1	scripts/sim-tactics.mts
 SIM_TP_RR	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
+SIM_TRADES_ONLY	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_TRADES_OUT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_VARIANTS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_WARMUP_DAYS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_WORKER_HEAP_MB	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts

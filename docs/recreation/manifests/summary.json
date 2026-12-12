@@ -1,8 +1,8 @@
 {
   "project": "CTS-K-N",
-  "sourceRevisionBeforeHandoffCommit": "da40fb44cdaa51ecb12f157110d4e220be0d7257",
-  "sourceTreeBeforeHandoffCommit": "b6b8cb7d9b45e6df0460ef785123960fbe9d17a9",
-  "sourceRevisionTimestamp": "2026-12-11T12:21:48+00:00",
+  "sourceRevisionBeforeHandoffCommit": "525f38854f0a8f6f8e59cfcaff2ee16ed71c5203",
+  "sourceTreeBeforeHandoffCommit": "fbb179f8dea7f0186b7d336e348092593b04fee6",
+  "sourceRevisionTimestamp": "2026-12-12T13:53:09+00:00",
   "workingTreeChangesIncluded": true,
   "workingTreeStatusEntryCount": 4,
   "nodeRequirement": ">=20.16",
@@ -13,11 +13,11 @@
     "typescript": "^5.8.3"
   },
   "counts": {
-    "projectFilesExcludingGeneratedManifests": 2385,
+    "projectFilesExcludingGeneratedManifests": 2389,
     "apiRoutes": 309,
     "apiMethods": 398,
     "uiPages": 42,
-    "environmentVariables": 621,
+    "environmentVariables": 624,
     "redisMigrations": 111,
     "testsAndVerifiers": 650
   },

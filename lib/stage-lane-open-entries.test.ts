@@ -58,3 +58,27 @@ test("the next stage receives opens the parent already accepted, not the base ca
   const filled = fillEmptyLaneSet(lane, positions)
   assert.deepEqual(filled.kept, ["still-open"])
 })
+
+test("confirmed join: a position joins only after its mark stayed above 1 for the confirm time", async () => {
+  const { stampConfirmedJoins, openPositionsForLane } = await import("./stage-lane-open-entries.ts")
+  const since = new Map<string, number>()
+  const book = () => [
+    { id: "a", setKey: "P", status: "open", profitFactor: 1.2 },
+    { id: "b", setKey: "P", status: "open", profitFactor: 0.9 },
+  ]
+  const lane = { setKey: "P#lane", parentSetKey: "P" }
+  // First pass: a is valid but not confirmed yet, b is not valid.
+  assert.deepEqual(openPositionsForLane(lane, stampConfirmedJoins(book(), since, 0, 300)).map((p) => p.id), [])
+  // 299 s later: still not confirmed.
+  assert.deepEqual(openPositionsForLane(lane, stampConfirmedJoins(book(), since, 299_000, 300)).map((p) => p.id), [])
+  // 300 s later: a joins.
+  assert.deepEqual(openPositionsForLane(lane, stampConfirmedJoins(book(), since, 300_000, 300)).map((p) => p.id), ["a"])
+  // a drops to 1 or below: it starts over, and must stay valid the full time again.
+  stampConfirmedJoins([{ id: "a", setKey: "P", status: "open", profitFactor: 1 }], since, 301_000, 300)
+  assert.deepEqual(openPositionsForLane(lane, stampConfirmedJoins(book(), since, 302_000, 300)).map((p) => p.id), [])
+  // A closed position leaves the map.
+  stampConfirmedJoins([], since, 400_000, 300)
+  assert.equal(since.size, 0)
+  // 0 seconds (the default): the first valid mark joins.
+  assert.deepEqual(openPositionsForLane(lane, stampConfirmedJoins(book(), new Map(), 0, 0)).map((p) => p.id), ["a"])
+})
