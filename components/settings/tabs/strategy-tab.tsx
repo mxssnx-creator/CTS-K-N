@@ -24,7 +24,7 @@ import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolve
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard"
+import { normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
 import { LANE_JOIN_CONFIRM_SECONDS_MAX, normalizeLaneJoinConfirmSeconds } from "@/lib/stage-lane-open-entries"
 import { AXIS_MIN_PROFIT_FACTOR_MAX, AXIS_MIN_PROFIT_FACTOR_MIN, AXIS_MIN_PROFIT_FACTOR_STEP, normalizeAxisMinProfitFactor, normalizeAxisPerformingOnly } from "@/lib/axis-performing"
 import { Label } from "@/components/ui/label"

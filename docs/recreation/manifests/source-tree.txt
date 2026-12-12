@@ -1782,6 +1782,7 @@ lib/live-position-read-model.ts
 lib/live-position-source.ts
 lib/live-position-statistics.ts
 lib/live-position-status.ts
+lib/live-regime-guard-settings.ts
 lib/live-regime-guard.test.ts
 lib/live-regime-guard.ts
 lib/live-set-outcomes.ts
