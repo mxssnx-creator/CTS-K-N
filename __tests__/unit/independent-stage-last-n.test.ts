@@ -37,7 +37,7 @@ test("empty and scalar settings process every stage, while an explicit grid stay
     expect(choices).toHaveLength(24)
     expect(stageLongMode(filled, "main")).toBe("none")
     expect(new Set(choices.map(choice => choice.long))).toEqual(new Set([0]))
-    expect(new Set(choices.map(choice => `${choice.short}${choice.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p", "10p"]))
+    expect(new Set(choices.map(choice => `${choice.short}${choice.shortPolarity[0]}`))).toEqual(new Set(["2p", "4p", "6p", "5p"]))
     expect(choices.every(choice => choice.shortMinWins === undefined)).toBe(true)
   }
   {
@@ -45,11 +45,11 @@ test("empty and scalar settings process every stage, while an explicit grid stay
     expect(choices).toHaveLength(18)
     expect(stageLongMode(filled, "real")).toBe("none")
     expect(new Set(choices.map(choice => choice.long))).toEqual(new Set([0]))
-    expect(new Set(choices.map(choice => `${choice.short}${choice.shortPolarity[0]}`))).toEqual(new Set(["4p", "8p", "12p"]))
+    expect(new Set(choices.map(choice => `${choice.short}${choice.shortPolarity[0]}`))).toEqual(new Set(["2p", "4p", "6p"]))
   }
   const exec = stageLastNChoices(filled, "live")
   expect(exec).toHaveLength(24)
-  expect(new Set(exec.map(choice => choice.short))).toEqual(new Set([4, 8, 12, 10]))
+  expect(new Set(exec.map(choice => choice.short))).toEqual(new Set([2, 4, 6, 5]))
   expect(exec.every(choice => choice.long === 0 && choice.shortPolarity === "positive" && choice.shortMinWins === 2)).toBe(true)
   const scalar = ensureProcessingStageLastN(stageBlockPolicies({ base: positive }), 4, "full")
   expect(stageLastNChoices(scalar, "base")).toHaveLength(360)
@@ -78,16 +78,17 @@ test("ongoing-stage options round-trip through settings storage and reject inval
   expect(stageBlockPolicies(JSON.parse(JSON.stringify(filled)))).toEqual(filled)
   expect(stageBlockPolicies(JSON.stringify(filled))).toEqual(filled)
   const main = filled.main!
-  expect(main.grid?.shortOptions).toHaveLength(3)
+  expect(main.grid?.shortOptions).toHaveLength(4)
   expect(main.grid?.minimalOptions).toHaveLength(6)
-  expect(main.grid?.short).toEqual([4, 8, 12])
+  expect(main.grid?.short).toEqual([2, 4, 6, 5])
   expect(main.grid?.minimal).toEqual([0, 1, 2, 3, 4, 5])
   expect(main.grid?.shortPolarity).toEqual(["positive"])
   expect(main.grid?.minimalPolarity).toEqual(["negative"])
   // A settings blob saved while End existed still loads: the stage is dropped.
   expect(stageBlockPolicies({ ...JSON.parse(JSON.stringify(filled)), end: filled.live })).toEqual(filled)
   const withMain = (grid: Record<string, unknown>) => ({ base: filled.base, main: { ...main, grid: { ...main.grid, ...grid } } })
-  expect(() => stageBlockPolicies(withMain({ shortOptions: [] }))).toThrow("Invalid Last-N Short options")
+  // An empty Short is a choice (Short 10 when nothing else is set), not an error.
+  expect(() => stageBlockPolicies(withMain({ shortOptions: [] }))).not.toThrow()
   expect(() => stageBlockPolicies(withMain({ shortOptions: [{ count: 4, polarity: "up" }] }))).toThrow("Invalid Last-N Short options")
   expect(() => stageBlockPolicies(withMain({ shortOptions: [{ count: 201, polarity: "positive" }] }))).toThrow("Invalid Last-N Short options")
   expect(() => stageBlockPolicies(withMain({ minimalOptions: [{ count: 6, polarity: "negative" }] }))).toThrow("Invalid Last-N Last options")
@@ -141,10 +142,10 @@ test("lane keys record the exact window sizes and conditions of the forward grid
   expect(new Set(keys).size).toBe(24)
   for (const key of keys) {
     expect(key).not.toMatch(/:m[1-5]p:/)
-    expect(key).toMatch(/#lastn-main:l0:s(4|8|10|12)p:m[0-5][pn]:a4$/)
+    expect(key).toMatch(/#lastn-main:l0:s(2|4|5|6)p:m[0-5][pn]:a4$/)
   }
   expect(keys.some(key => key.endsWith("#lastn-main:l0:s4p:m1n:a4"))).toBe(true)
-  expect(keys.some(key => key.endsWith("#lastn-main:l0:s12p:m5n:a4"))).toBe(true)
+  expect(keys.some(key => key.endsWith("#lastn-main:l0:s6p:m5n:a4"))).toBe(true)
   expect(keys.every(key => key.split("#lastn-main:")[1].startsWith("l0:"))).toBe(true)
 })
 
@@ -241,14 +242,25 @@ test("native progression creates a new child for every eligible policy at each s
     await recordStrategySetCloseOutcome(id, `prehistory-${i}`, [root], outcome(0.6 + i * 0.01))
   }
 
-  const results = await coordinator.executeStrategyFlow(symbol, indication, false, coordinator.neutralPositionContext(), true)
+  const flow = () => coordinator.executeStrategyFlow(symbol, indication, false, coordinator.neutralPositionContext(), true)
+  const results = await flow()
   expect(results.map(row => row.type)).toEqual(["base", "main", "real", "live"])
   expect(results[0].passedEvaluation).toBe(2)
   expect(results[0].rawEvaluated).toBe(3)
   const main = await mainSpy.mock.results[0].value as { sets: import("@/lib/strategy-coordinator").StrategySet[] }
-  const real = await realSpy.mock.results[0].value as typeof main
-  const live = await liveSpy.mock.results[0].value as typeof main
   expect(main.sets.length).toBeGreaterThanOrEqual(4)
+  // A new Main Set starts empty: with no closed orders of its own it cannot qualify, so no Real child exists yet.
+  expect(((await realSpy.mock.results[0].value) as typeof main).sets).toHaveLength(0)
+  // Each stage Set is judged on its own closes: book them, and the next stage opens one child per eligible policy.
+  const book = async (sets: typeof main.sets, tag: string) => {
+    for (const row of sets) for (let i = 0; i < 14; i++) {
+      await recordStrategySetCloseOutcome(id, `${tag}-${row.setKey}-${i}`, [row.setKey], outcome(0.6 + i * 0.01))
+    }
+  }
+  await book(main.sets, "main")
+  const real = await coordinator.evaluateRealSets(symbol, main.sets, undefined, undefined, true) as typeof main
+  await book(real.sets, "real")
+  const live = await coordinator.createLiveSets(symbol, real.sets, undefined, true) as typeof main
   expect(real.sets).toHaveLength(2 * main.sets.length)
   expect(live.sets).toHaveLength(2 * real.sets.length)
   for (const [parents, children] of [[main, real], [real, live]]) {
@@ -268,10 +280,12 @@ test("native progression creates a new child for every eligible policy at each s
   const heldOnly = await coordinator.createLiveSets(symbol, [held], undefined, true)
   expect(heldOnly.sets).toHaveLength(0)
 
+  // A Live lane is judged on its Real Set's own closed orders: when they turn unprofitable, its Live lanes go.
   const rejectedPath = live.sets[0]
-  for (let i = 0; i < 8; i++) await recordStrategySetCloseOutcome(id, `unprofitable-${i}`, [rejectedPath.setKey], outcome(-1))
+  const failingReal = rejectedPath.lastNLane!.parentSetKey
+  for (let i = 0; i < 8; i++) await recordStrategySetCloseOutcome(id, `unprofitable-${i}`, [failingReal], outcome(-1))
   const reevaluated = await coordinator.createLiveSets(symbol, real.sets, undefined, true) as typeof main
-  expect(reevaluated.sets.some(row => row.setKey === rejectedPath.setKey)).toBe(false)
+  expect(reevaluated.sets.some(row => row.lastNLane?.parentSetKey === failingReal)).toBe(false)
   const sibling = live.sets.find(row => row.lastNLane?.parentSetKey !== rejectedPath.lastNLane?.parentSetKey)!
   expect(reevaluated.sets.some(row => row.setKey === sibling.setKey)).toBe(true)
 })

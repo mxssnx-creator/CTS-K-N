@@ -33,7 +33,7 @@ describe("default Last-N grid modes", () => {
     for (const stage of LAST_N_STAGES) expect(stageLastNChoices(legacy, stage)).toHaveLength(400)
     expect(stageLastNChoices(full, "main")).toHaveLength(24)
     expect(stageLongMode(full, "main")).toBe("none")
-    expect(new Set(stageLastNChoices(full, "main").map(choice => choice.short))).toEqual(new Set([4, 8, 12, 10]))
+    expect(new Set(stageLastNChoices(full, "main").map(choice => choice.short))).toEqual(new Set([2, 4, 6, 5]))
     expect(stageLastNChoices(full, "real")).toHaveLength(18)
     expect(stageLongMode(full, "real")).toBe("none")
     expect(stageLastNChoices(full, "live")).toHaveLength(24)
@@ -58,9 +58,9 @@ describe("default Last-N grid modes", () => {
     const base = stageLastNChoices(lean, "base")
     expect(base).toHaveLength(40)
     expect(base.every(policy => policy.minimal === 0)).toBe(true)
-    // Long 10-50 x Short 12-24 step 4 x both conditions.
+    // Long 10-50 x Short 6-15 step 3 x both conditions.
     expect(new Set(base.map(policy => policy.long))).toEqual(new Set([10, 20, 30, 40, 50]))
-    expect(new Set(base.map(policy => policy.short))).toEqual(new Set([12, 16, 20, 24]))
+    expect(new Set(base.map(policy => policy.short))).toEqual(new Set([6, 9, 12, 15]))
     expect(new Set(base.map(policy => policy.shortPolarity))).toEqual(new Set(["positive", "negative"]))
     for (const stage of ["main", "real", "live"] as const) {
       // Lean keeps the previous ongoing grid downstream (the operator ranges apply to the full default only).

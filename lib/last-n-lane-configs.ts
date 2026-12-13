@@ -26,7 +26,7 @@ import {
   type StageBlockPolicy,
   type StageCountOption,
 } from "@/lib/disjoint-last-n"
-import { MINIMAL_COUNTS } from "@/shared/cts-lastn/blocks"
+import { MINIMAL_COUNTS, SHORT_COUNTS } from "@/shared/cts-lastn/blocks"
 
 export const LANE_CONFIG_NAMES = [
   "scalar",
@@ -41,7 +41,7 @@ export const LANE_CONFIG_NAMES = [
 export type LaneConfigName = (typeof LANE_CONFIG_NAMES)[number]
 
 const BOTH = ["positive", "negative"] as const
-const BASE_SHORT_COUNTS = [6, 9, 12, 15] as const
+const BASE_SHORT_COUNTS = SHORT_COUNTS
 
 const pairs = (counts: readonly number[]): StageCountOption[] =>
   counts.flatMap(count => BOTH.map(polarity => ({ count, polarity })))

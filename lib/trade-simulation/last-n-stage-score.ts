@@ -53,6 +53,11 @@ export interface LastNScoreTrade {
    * entry time is used.
    */
   validAt?: number | null
+  /**
+   * A fresh order opened when the position joined (validAt), with the same exits from that price and the cost once.
+   * What a Real/Live order opened at the join earns. Absent: no replay inside the tape.
+   */
+  joinNetPct?: number
 }
 
 export interface LastNCellScore {
@@ -568,6 +573,8 @@ export interface LastNStageProgress {
    */
   /** Lane Sets of this stage whose entries are identical to another lane of the same parent (duplicates). */
   duplicateLaneSets?: number
+  /** Positions the edge gate kept out of every lane. */
+  edgeGated?: number
   byPolicy?: Record<string, { first: { n: number; gp: number; gl: number }; second: { n: number; gp: number; gl: number } }>
   /** Every lane Set's own position (no de-duplication across lanes), volume-weighted. */
   setBook?: { positions: number; netUsd: number; profitFactor: ProfitFactorValue }
@@ -584,6 +591,10 @@ export interface LastNAdmittedTrade {
   entryTime: number
   exitTime: number
   netPct: number
+  /** Fresh order from the join (see LastNScoreTrade.joinNetPct). */
+  joinNetPct?: number
+  /** When it joined this stage's Set (first valid mark). */
+  validAt?: number | null
   lanes: number
 }
 
@@ -623,6 +634,7 @@ interface ProgressClose {
   profitFactor?: number
   /** When the position became active and valid (mark above 1). Null: never. */
   validAt: number | null
+  joinNetPct?: number
   /** Volume multiplier of this Set's position (Block 1 + C x ratio x step, Axis the Pos-Count ratio). Booked PnL scales by it; Last-N evaluates the unscaled percent, like the engine's result rings. */
   volume?: number
 }
@@ -682,6 +694,17 @@ export function progressLastNLanes(input: {
   openPositions?: readonly LastNScoreTrade[]
   /** Entry time that splits the per-policy books into a selection and a validation half. */
   splitAt?: number
+  /**
+   * What a stage Set records for a joined position. "entry": the position's whole move from its Base entry (the
+   * engine's ledger). "join": what an order opened at the join earns (joinNetPct); a position without a replay
+   * inside the tape is not recorded.
+   */
+  recordFrom?: "entry" | "join"
+  /**
+   * Edge gate: a position joins a lane only if its stage Set's lifetime closes known then (every close, not only the
+   * Last-N window) hold PF >= minPf with at least minSamples. The config keeps its edge or takes nothing.
+   */
+  edgeGate?: { minSamples: number; minPf: number; stages?: readonly LastNStage[] }
   /** Each stage's Long mode (`stageLongMode`): with "inherit"/"both" a parent evaluates only its Base lane's Long. */
   longModeByStage?: Readonly<Partial<Record<LastNStage, StageBlockPolicy["longMode"]>>>
   /**
@@ -713,6 +736,7 @@ export function progressLastNLanes(input: {
       netPct: trade.netPct,
       booked: trade.booked,
       validAt: trade.validAt === undefined ? trade.entryTime : trade.validAt,
+      ...(Number.isFinite(trade.joinNetPct) ? { joinNetPct: trade.joinNetPct } : {}),
     }
     const group = groups.get(key)
     if (group) group.closes.push(close)
@@ -797,6 +821,7 @@ export function progressLastNLanes(input: {
     const samples: LastNLaneSample[] = []
     const splitAt = input.splitAt ?? Number.POSITIVE_INFINITY
     let duplicateLaneSets = 0
+    let edgeGated = 0
     const policyNames = policies.map((policy) => `${policy.long}/${policy.short}${policy.shortPolarity === "negative" ? "n" : "p"}/${policy.minimal}${policy.minimalPolarity === "negative" ? "n" : "p"}`)
     const byPolicy: NonNullable<LastNStageProgress["byPolicy"]> = {}
     for (const name of policyNames) byPolicy[name] ??= { first: { n: 0, gp: 0, gl: 0 }, second: { n: 0, gp: 0, gl: 0 } }
@@ -826,8 +851,24 @@ export function progressLastNLanes(input: {
       let liveRatios: number[] = []
       // The lanes this parent evaluates, as the coordinator's lanePoliciesForParent picks them.
       const parentPolicies = new Set(lanePoliciesForParent(policies, input.longModeByStage?.[stage], stageLastNBaseLong(parent.setKey)))
+      const gate = input.edgeGate && (!input.edgeGate.stages || input.edgeGate.stages.includes(stage)) ? input.edgeGate : null
+      let gains: Float64Array | null = null
+      let pains: Float64Array | null = null
+      if (gate) {
+        gains = new Float64Array(parent.closes.length + 1)
+        pains = new Float64Array(parent.closes.length + 1)
+        for (let i = 0; i < parent.closes.length; i++) {
+          const net = parent.closes[i].netPct
+          gains[i + 1] = gains[i] + (net > 0 ? net : 0)
+          pains[i + 1] = pains[i] + (net < 0 ? -net : 0)
+        }
+      }
       for (const trade of byEntry) {
         const end = visibleEnd(parent.closes, trade.validAt as number)
+        if (gate && gains && pains) {
+          const lifetimePf = pains[end] > 0 ? gains[end] / pains[end] : gains[end] > 0 ? Infinity : 0
+          if (end < gate.minSamples || lifetimePf < gate.minPf) { edgeGated++; continue }
+        }
         if (end !== cachedEnd) {
           cachedEnd = end
           nets = newestNets(parent.closes, end)
@@ -862,7 +903,8 @@ export function progressLastNLanes(input: {
           // Axis reads the tape this Main Set was judged on, as known at the entry (its prevPos history).
           if (stage === "main" && input.variants?.axis) (lane.snaps ??= new Map()).set(trade.id, nets.slice(0, 12))
           if (isOpen) lane.open.push({ ...trade })
-          else lane.entries.push({ ...trade })
+          else if (input.recordFrom !== "join") lane.entries.push({ ...trade })
+          else if (Number.isFinite(trade.joinNetPct)) lane.entries.push({ ...trade, netPct: trade.joinNetPct as number })
         }
       }
       const signatures = new Set<string>()
@@ -929,6 +971,8 @@ export function progressLastNLanes(input: {
             entryTime: trade.entryTime,
             exitTime: trade.exitTime,
             netPct: trade.netPct,
+            ...(Number.isFinite(trade.joinNetPct) ? { joinNetPct: trade.joinNetPct } : {}),
+            validAt: trade.validAt,
             lanes: 1,
           })
         }
@@ -1042,6 +1086,7 @@ export function progressLastNLanes(input: {
       },
       byPolicy,
       duplicateLaneSets,
+      edgeGated,
       stage,
       policies: policies.length,
       parents: parents.length,

@@ -1,4 +1,6 @@
 import {normalizeLastNMaxChildren,normalizeStageAutoPfRatio,stageBlockPolicies} from "@/lib/disjoint-last-n";
+import { LIVE_REGIME_GUARD_ENABLED_DEFAULT, LIVE_REGIME_GUARD_MIN_PF_DEFAULT, LIVE_REGIME_GUARD_MIN_SAMPLES_DEFAULT, LIVE_REGIME_GUARD_WINDOW_DEFAULT, normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
+import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, normalizeLaneJoinConfirmSeconds } from "@/lib/stage-lane-open-entries"
 import {DEFAULT_LIVE_EXPOSURE_CAPS,LIVE_EXPOSURE_CAP_SETTING_KEYS,clampLiveExposureCap} from "@/lib/live-exposure-caps";
 import { normalizeOverallControlOrders } from "@/lib/overall-control-orders"
 import {
@@ -201,6 +203,17 @@ function normalizePositionCostSettings<T extends Record<string, any>>(settings: 
   if (normalized.lastNOverallMinSamples !== undefined) {
     normalized.lastNOverallMinSamples = normalizeOverallPfMinSamples(normalized.lastNOverallMinSamples)
   }
+  if (normalized.liveRegimeGuardEnabled !== undefined || normalized.liveRegimeGuardWindow !== undefined ||
+      normalized.liveRegimeGuardMinPf !== undefined || normalized.liveRegimeGuardMinSamples !== undefined) {
+    const guard = normalizeLiveRegimeGuardSettings(normalized)
+    if (normalized.liveRegimeGuardEnabled !== undefined) normalized.liveRegimeGuardEnabled = guard.enabled
+    if (normalized.liveRegimeGuardWindow !== undefined) normalized.liveRegimeGuardWindow = guard.window
+    if (normalized.liveRegimeGuardMinPf !== undefined) normalized.liveRegimeGuardMinPf = guard.minPf
+    if (normalized.liveRegimeGuardMinSamples !== undefined) normalized.liveRegimeGuardMinSamples = guard.minSamples
+  }
+  if (normalized.laneJoinConfirmSeconds !== undefined) {
+    normalized.laneJoinConfirmSeconds = normalizeLaneJoinConfirmSeconds(normalized.laneJoinConfirmSeconds)
+  }
   if (normalized.axisPerformingOnly !== undefined) {
     normalized.axisPerformingOnly = normalizeAxisPerformingOnly(normalized.axisPerformingOnly)
   }
@@ -293,6 +306,11 @@ function getDefaultSettings(): Record<string, any> {
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
     lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
+    laneJoinConfirmSeconds: LANE_JOIN_CONFIRM_SECONDS_DEFAULT,
+    liveRegimeGuardEnabled: LIVE_REGIME_GUARD_ENABLED_DEFAULT,
+    liveRegimeGuardWindow: LIVE_REGIME_GUARD_WINDOW_DEFAULT,
+    liveRegimeGuardMinPf: LIVE_REGIME_GUARD_MIN_PF_DEFAULT,
+    liveRegimeGuardMinSamples: LIVE_REGIME_GUARD_MIN_SAMPLES_DEFAULT,
     axisPerformingOnly: AXIS_PERFORMING_ONLY_DEFAULT,
     axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT,
     ...flattenSpecialSettings(DEFAULT_SPECIAL_STRATEGY_SETTINGS),

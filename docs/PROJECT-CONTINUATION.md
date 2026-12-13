@@ -1,3 +1,48 @@
+## 2026-12-12 — Live PF measured as a fresh order, halved stage Shorts, Live regime guard, Live lanes form again
+
+**Why stage PF looked high and Live earned less.** A position joins a Main/Real/Live lane Set once its mark is above 1
+(`isActiveValidOpen`). On close the engine books the position's whole PnL, counted from its Base entry, into every Set it
+belongs to, so each Set is judged on trades that were already winning when they joined. A Live order is a fresh exchange
+order placed at that moment, with TP/SL from the fill price. The earlier "PF ~1.5 rising to Live" was this from-entry
+number (or the old window copy). The sim now also replays every trade as a fresh order at its first valid bar
+(`joinNetPct`: same strategy exit from the join price, cost once), and `scripts/sim-tactics.mts` reports that "join PF"
+per stage next to the from-entry PF. The join PF is what Live earns.
+
+**Engine fix: Live lanes never formed.** Since the empty-Set change, a Live template (`<Real Set>#row_live`) read its
+own unsigned key for history. That key never receives outcomes (only signed `#lastn-*` ancestors do), so no Live lane
+could qualify. `expandLastNLanes` now reads the parent's signed lane key (`stageLastNAncestors(...).at(-1)`), so a Live
+lane is judged on its Real Set's own closed orders, like Real on Main.
+
+**Walk-forward grid.** 25 symbols, 5m/15m/1h, normal / trailing-fixed / trailing-dynamic, 2 warm-up days.
+A = Nov 30 - Dec 5 (604,083 trades), B = Dec 5 - 10 (609,308). Live stage, join PF:
+
+| Tactic | A orders | A PF | A net % | B orders | B PF | B net % |
+|---|---:|---:|---:|---:|---:|---:|
+| T0 current | 2,799 | 1.377 | +249 | 888 | 0.548 | -93 |
+| T1 records from join | 376 | 1.213 | | 92 | 0.992 | |
+| T3 confirmed join (2 valid bars) | 1,189 | 1.977 | +461 | 463 | 0.477 | -88 |
+| Last-N x0.5 (Short 2/4/6, +5) | 7,726 | 1.526 | +916 | 4,669 | 0.609 | -485 |
+| Last-N x0.5 + regime guard 200 | 2,250 | 1.787 | +779 | 552 | 0.353 | -128 |
+| Last-N x2 | 375 | 1.828 | | 28 | | |
+
+Edge persistence, P(second-half PF > 1 | first-half PF > 1) per config: 0.55-0.77 in A, 0.28-0.38 in B (the regime
+flipped). No tactic is profitable in window B. Over both windows, Last-N x0.5 with the regime guard has the best net
+(Main +2,177, Real +637, Live +651 against +156 for T0) and in A Live PF (1.787) is above Real (1.496).
+Overall-min samples 8 or 2 and an extra Live floor changed nothing measurable. The edge gate (T4) helped A and hurt B.
+
+**Adopted defaults.**
+- Main/Real/Live Short options halved: Real 2/4/6, Main 2/4/6 and 5, Exec/Live 2/4/6 and 5 with two wins
+  (`lib/disjoint-last-n.ts`). Empty ranges still get Short 10.
+- Live regime guard (`lib/live-regime-guard.ts`, on by default): while the last 200 closed Live orders (exchange and
+  simulated) have PF below 1, or there are fewer than 20, new Live entries are simulated instead of sent to the
+  exchange. Simulated orders keep the ring current, so trading resumes when the shadow book recovers. Settings
+  `liveRegimeGuardEnabled`, `liveRegimeGuardWindow`, `liveRegimeGuardMinPf`, `liveRegimeGuardMinSamples` (Strategy tab).
+- Confirmed join (`laneJoinConfirmSeconds`, default 0 = off): a position joins a lane Set only after it has stayed valid
+  that long. Available, not default (it won A and lost B).
+- Base lean/legacy grids use Short 6/9/12/15 (the #610 range); stale tests for stage floors and exposure caps updated.
+
+x02 (BingX VST, 50 symbols) still needs the exchange keys and the server; it cannot be started from the sandbox.
+
 ## 2026-12-11 — Mark join restored, performing Axis, Signal trailing pruned
 
 The join-at-entry change (f8ed7e1) is reverted. A parent position joins a lane's Set once it is open and its mark is above 1, as before, in the engine (`fillEmptyLaneSet`, `isActiveValidOpen`) and the sim (`SIM_JOIN=entry` keeps the other model as an opt-in). Sim, 25 symbols, 5m/15m/1h, 10 days to Dec 10 17:00, PF from entry: Base 1.714 (164,845 orders), Main 1.61 (80,199), Real 1.667 (31,316), Live 1.639 (11,224). With entry joins the same window was 0.878 / 0.785 / 0.807 / 0.685. Counted from the moment a position joins (mark above 1), the same orders are 0.892 / 0.839 / 0.859 / 0.859: most of the profit is made before the join.

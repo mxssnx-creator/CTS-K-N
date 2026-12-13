@@ -107,6 +107,13 @@ interface RawTrade {
   netPct: number
   booked: true
   validAt: number | null
+  /** A fresh order opened at the join bar (validAt), with the same exits from that price, cost once. What Live earns. */
+  joinNetPct?: number
+  /** Bars from entry to the join. */
+  joinBars?: number
+  /** Confirmed join: the second bar in a row with a valid mark. Its time and fresh-order replay. */
+  confirmAt?: number | null
+  confirmNetPct?: number
   /** Market-price take-profit in percent of a config with a fixed target: its own stage floor ladder. */
   takeProfit?: number
 }
@@ -140,6 +147,17 @@ function firstValidAt(bars: Bar[], bar: number, last: number, direction: "long" 
     }
   }
   return null
+}
+
+/** Bar index of the first valid mark after entry, up to `last`. -1: never. */
+function firstValidIndex(bars: Bar[], bar: number, last: number, direction: "long" | "short"): number {
+  const entry = bars[bar]?.c
+  if (!(entry > 0)) return -1
+  const sign = direction === "long" ? 1 : -1
+  for (let index = bar + 1; index <= last && index < bars.length; index++) {
+    if (movePctToMainTradePfRatio((bars[index].c - entry) / entry * 100 * sign - COST, COST) > 1) return index
+  }
+  return -1
 }
 
 function unrealizedPct(closes: number[], bar: number, direction: "long" | "short"): number | null {
@@ -425,22 +443,22 @@ async function main() {
       for (let bar = 40; bar < bars.length - 8; bar++) {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
         // One entry per indication config. Its PnL under each strategy is computed from the same bars.
-        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null; takeProfit?: number }[] = []
+        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null; normalAt: (start: number) => number | null; takeProfit?: number }[] = []
         const history = closes.slice(0, bar + 1)
         for (const signal of evaluateIndicationFamilies(history, settings)) {
           const hold = signalHoldBars(signal)
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: holdReturnPct(closes, bar, signal.direction, hold, COST) })
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: holdReturnPct(closes, bar, signal.direction, hold, COST), normalAt: (start) => holdReturnPct(closes, start, signal.direction, hold, COST) })
         }
         for (const profile of RANGE_INDICATION_PROFILES) {
           const signal = rangeContinuationSignal(history, profile)
           if (!signal) continue
-          entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, normal: rangeTradePnl(closes, bar, signal.direction, profile, signal.size) })
+          entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, normal: rangeTradePnl(closes, bar, signal.direction, profile, signal.size), normalAt: (start) => rangeTradePnl(closes, start, signal.direction, profile, signal.size) })
         }
         // The dominated-direction range configs, each with its own exit (stop, target, trailing).
         for (const config of signalConfigs) {
           const direction = dominatedDirection(history, bar, config.sourcesRequired)
           if (!direction) continue
-          entries.push({ family: "signal_range", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: signalRangeExitPnl(closes, bar, direction, config), takeProfit: config.takeProfitPct })
+          entries.push({ family: "signal_range", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: signalRangeExitPnl(closes, bar, direction, config), normalAt: (start) => signalRangeExitPnl(closes, start, direction, config), takeProfit: config.takeProfitPct })
         }
         for (const entry of entries) {
           const key = `${entry.family}|${entry.name}|${entry.direction}`
@@ -464,7 +482,28 @@ async function main() {
               ? entry.normal
               : strategyPnl(bars, bar, entry.direction, entry.hold, strategy)
             if (pnl === null || !Number.isFinite(pnl)) continue
+            // Join replay: Live opens a new order when the position joins (first valid mark), exits from that price.
+            const replayAt = (start: number): number | undefined => {
+              const replay = strategy === "normal" && entry.normal !== null
+                ? entry.normalAt(start)
+                : strategyPnl(bars, start, entry.direction, entry.hold, strategy)
+              return replay !== null && Number.isFinite(replay) ? replay : undefined
+            }
+            const joinBar = firstValidIndex(bars, bar, exitBar - 1, entry.direction)
+            const joinNetPct = joinBar > 0 ? replayAt(joinBar) : undefined
+            // Confirmed join: the next bar is still valid.
+            let confirmBar = -1
+            if (joinBar > 0) {
+              const sign = entry.direction === "long" ? 1 : -1
+              const valid = (index: number) => movePctToMainTradePfRatio((bars[index].c - bars[bar].c) / bars[bar].c * 100 * sign - COST, COST) > 1
+              for (let at = joinBar; at + 1 < exitBar; at++) if (valid(at) && valid(at + 1)) { confirmBar = at + 1; break }
+            }
+            const confirmNetPct = confirmBar > 0 ? replayAt(confirmBar) : undefined
             trades.push({
+              ...(joinNetPct !== undefined ? { joinNetPct } : {}),
+              ...(joinBar > 0 ? { joinBars: joinBar - bar } : {}),
+              confirmAt: confirmBar > 0 ? bars[confirmBar].t : null,
+              ...(confirmNetPct !== undefined ? { confirmNetPct } : {}),
               symbol: page.symbol, type: entry.family, direction: entry.direction, rule,
               ...(entry.takeProfit ? { takeProfit: entry.takeProfit } : {}),
               entryTime: bars[bar].t, exitTime: bars[exitBar].t, netPct: pnl, booked: true,
@@ -566,6 +605,13 @@ async function main() {
   if (STUDY === "signal-matrix") {
     writeSignalMatrixStudy(matrixStudy, start, end)
     return
+  }
+
+  // SIM_TRADES_OUT: the generated book for scripts/sim-tactics.mts, which replays tactics without the bars.
+  if (process.env.SIM_TRADES_OUT) {
+    writeFileSync(process.env.SIM_TRADES_OUT, JSON.stringify({ tradeStart, start, end, cost: COST, stake: STAKE, trades, opens }))
+    process.stdout.write(`wrote ${trades.length} trades, ${opens.length} opens to ${process.env.SIM_TRADES_OUT}\n`)
+    if (process.env.SIM_TRADES_ONLY === "1") process.exit(0)
   }
 
   // Prehistoric warm-up: evaluated history, never booked.

@@ -16,6 +16,55 @@ export interface LaneOpenPosition {
   leverage?: number
   drawdownTime?: number
   confidence?: number
+  /**
+   * Confirmed join: false while the mark has been above 1 for less than the confirm time
+   * (`laneJoinConfirmSeconds`). Such a position does not join a lane Set yet. Absent: no confirmation in use.
+   */
+  confirmed?: boolean
+}
+
+/**
+ * Default confirm time: 0, a position joins at its first valid mark.
+ * Measured (scripts/sim-tactics.mts, T3 "confirm", 25 symbols, 5m/15m/1h): joining on the second valid bar raised
+ * the fresh-order PF at Live from 1.377 to 1.977 in Nov 30-Dec 5, but lowered it from 0.548 to 0.477 with half the
+ * orders in Dec 5-10. It is kept as a setting, not a default, until it holds on a held-out window.
+ */
+export const LANE_JOIN_CONFIRM_SECONDS_DEFAULT = 0
+export const LANE_JOIN_CONFIRM_SECONDS_MAX = 86_400
+
+export function normalizeLaneJoinConfirmSeconds(value: unknown): number {
+  if (value === undefined || value === null || value === "") return LANE_JOIN_CONFIRM_SECONDS_DEFAULT
+  const n = Number(value)
+  if (!Number.isFinite(n) || n < 0) return LANE_JOIN_CONFIRM_SECONDS_DEFAULT
+  return Math.min(LANE_JOIN_CONFIRM_SECONDS_MAX, Math.round(n))
+}
+
+/**
+ * Track how long each open position has been valid (mark above 1) without a break, and stamp `confirmed`.
+ * `validSince` is the caller's map, kept across passes; a position that drops to 1 or below, or closes, starts over.
+ * 0 seconds: every valid position is confirmed at once (the first-valid join).
+ */
+export function stampConfirmedJoins(
+  positions: LaneOpenPosition[],
+  validSince: Map<string, number>,
+  now: number,
+  confirmSeconds: number,
+): LaneOpenPosition[] {
+  const seen = new Set<string>()
+  for (const position of positions) {
+    seen.add(position.id)
+    const state = stateOf(position)
+    const valid = (state === "open" || state === "active" || state === "running") && Number(position.profitFactor) > 1
+    if (!valid) {
+      validSince.delete(position.id)
+      continue
+    }
+    const since = validSince.get(position.id) ?? now
+    validSince.set(position.id, since)
+    position.confirmed = confirmSeconds <= 0 || now - since >= confirmSeconds * 1000
+  }
+  for (const id of validSince.keys()) if (!seen.has(id)) validSince.delete(id)
+  return positions
 }
 
 function stateOf(position: LaneOpenPosition): string {
@@ -26,6 +75,7 @@ function stateOf(position: LaneOpenPosition): string {
 export function isActiveValidOpen(position: LaneOpenPosition): boolean {
   const state = stateOf(position)
   if (state !== "open" && state !== "active" && state !== "running") return false
+  if (position.confirmed === false) return false
   return Number(position.profitFactor) > 1
 }
 
@@ -138,6 +188,10 @@ export function fillEmptyLaneSet<T extends { setKey: string; parentSetKey?: stri
     }
     if (!(Number(position.profitFactor) > 1)) {
       dropped.push({ id: position.id, reason: "profit factor is not above 1" })
+      continue
+    }
+    if (position.confirmed === false) {
+      dropped.push({ id: position.id, reason: "valid, not yet confirmed" })
       continue
     }
     const key = String(position.setKey || "").trim()

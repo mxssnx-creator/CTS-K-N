@@ -32,7 +32,7 @@ import {
   type StageLastNLane,
   type StageLastNTape,
 } from "@/lib/stage-last-n-lineage"
-import { fillEmptyLaneSet, opensForNextStage, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
+import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, fillEmptyLaneSet, normalizeLaneJoinConfirmSeconds, opensForNextStage, stampConfirmedJoins, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
@@ -3259,6 +3259,8 @@ export class StrategyCoordinator {
     autoPfRecalcSamples: number
     /** Positive-range samples the overall PF-of-1 check needs before it runs (only with Long or Short set). */
     lastNOverallMinSamples: number
+    /** Seconds a position's mark must stay above 1 before it joins a lane Set (confirmed join). */
+    laneJoinConfirmSeconds: number
     /** Expand only the performing Axis lanes (lib/axis-performing). */
     axisPerformingOnly: boolean
     /** PositionCost ratio the Axis prev window must clear. */
@@ -3320,6 +3322,7 @@ export class StrategyCoordinator {
     liveOutcomeMinCloses: DEFAULT_LIVE_OUTCOME_MIN_CLOSES,
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
     lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
+    laneJoinConfirmSeconds: LANE_JOIN_CONFIRM_SECONDS_DEFAULT,
     axisPerformingOnly: AXIS_PERFORMING_ONLY_DEFAULT,
     axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT,
   }
@@ -3380,6 +3383,9 @@ export class StrategyCoordinator {
     return totals
   }
 
+  /** When each open position last became valid (mark above 1) without a break. */
+  private readonly _laneValidSince = new Map<string, number>()
+
   /** Open positions for this connection, read once per lane expansion. Prehistoric has none. */
   private async laneOpenPositions(isPrehistoric: boolean): Promise<LaneOpenPosition[]> {
     if (isPrehistoric) return []
@@ -3406,7 +3412,8 @@ export class StrategyCoordinator {
           confidence: Number(position.confidence),
         })
       }
-      return book
+      // Confirmed join: a position joins a lane Set only after its mark stayed above 1 for the confirm time.
+      return stampConfirmedJoins(book, this._laneValidSince, Date.now(), this._coordinationSettings.laneJoinConfirmSeconds ?? LANE_JOIN_CONFIRM_SECONDS_DEFAULT)
     } catch {
       return []
     }
@@ -3601,8 +3608,10 @@ export class StrategyCoordinator {
       const parentSetKey = ancestors.at(-1) ?? source.rowSourceSetKey ?? source.parentSetKey ?? source.setKey
       const root = source.setKey.split("#", 1)[0]
       // A new stage starts from the new Set. It does not read the Base ring behind that Set.
+      // A Live template (`<Real Set>#row_live`) is not a signed key and never receives outcomes:
+      // the parent Set's own closed orders are booked on its signed lane key, so read that key.
       const predecessorHistory = (source.lastNLane
-        ? [source.setKey]
+        ? [ancestors.at(-1) ?? source.setKey]
         : [source.setKey, parentSetKey, root]
       ).filter((key, index, list): key is string => Boolean(key) && list.indexOf(key) === index)
       parents.push({ source, parentSetKey, predecessorHistory })
@@ -4359,6 +4368,9 @@ export class StrategyCoordinator {
         (s as any).lastNOverallMinSamples ?? (s as any).last_n_overall_min_samples,
       )
       setOverallPfMinSamples(this._coordinationSettings.lastNOverallMinSamples)
+      this._coordinationSettings.laneJoinConfirmSeconds = normalizeLaneJoinConfirmSeconds(
+        (s as any).laneJoinConfirmSeconds ?? (s as any).lane_join_confirm_seconds,
+      )
       this._coordinationSettings.axisPerformingOnly = normalizeAxisPerformingOnly(
         (s as any).axisPerformingOnly ?? (s as any).axis_performing_only,
       )

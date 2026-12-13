@@ -433,6 +433,14 @@ jest.mock("@/lib/engine-progression-logs", () => ({
 }))
 
 jest.mock("@/lib/events/emitter", () => ({ emitCanonicalEvent: jest.fn() }))
+// The Live regime guard is on by default and pauses exchange orders until enough Live closes are known.
+// These dispatch tests start from an empty book, so the guard allows by default; one test pauses it.
+const regimeGuardDecision = jest.fn(async () => ({ paused: false, profitFactor: null, samples: 0, reason: "test: allowed" }))
+jest.mock("@/lib/live-regime-guard", () => ({
+  ...jest.requireActual("@/lib/live-regime-guard"),
+  getLiveRegimeGuardDecision: (...args: unknown[]) => regimeGuardDecision(...(args as [])),
+  recordLiveRegimeOutcome: jest.fn(async () => true),
+}))
 
 jest.mock("@/lib/volume-calculator", () => ({
   VolumeCalculator: {
@@ -583,6 +591,26 @@ describe("Main Trade Engine Real → Live dispatch", () => {
     else process.env.REDIS_URL = originalRedisUrl
     if (originalInline === undefined) delete process.env.ALLOW_INLINE_REDIS_LIVE_TRADING
     else process.env.ALLOW_INLINE_REDIS_LIVE_TRADING = originalInline
+  })
+
+  test("the Live regime guard sends a fresh Main entry to simulation while it is paused", async () => {
+    const { executeLivePosition } = await import("@/lib/trade-engine/stages/live-stage")
+    regimeGuardDecision.mockResolvedValueOnce({ paused: true, profitFactor: 0.8, samples: 200, reason: "last 200 Live closes PF 0.800 < 1" })
+    const result = await executeLivePosition(connection.id, {
+      id: "real-main-guarded",
+      connectionId: connection.id,
+      symbol: "BTCUSDT",
+      direction: "long",
+      quantity: 0,
+      entryPrice: 100,
+      leverage: 2,
+      stopLoss: 1,
+      takeProfit: 2,
+      status: "pending",
+      timestamp: Date.now(),
+    } as any, recordingConnector)
+    expect(placeOrder).not.toHaveBeenCalled()
+    expect(result.status).toBe("simulated")
   })
 
   test("routes a qualifying Main real position to the exchange connector, not simulation", async () => {

@@ -1782,6 +1782,9 @@ lib/live-position-read-model.ts
 lib/live-position-source.ts
 lib/live-position-statistics.ts
 lib/live-position-status.ts
+lib/live-regime-guard-settings.ts
+lib/live-regime-guard.test.ts
+lib/live-regime-guard.ts
 lib/live-set-outcomes.ts
 lib/live-slot-lookup-cache.ts
 lib/live-trading-analytics.ts
@@ -2251,6 +2254,7 @@ scripts/short-range-capture.ts
 scripts/short-range-research.ts
 scripts/sim-25x3d-lastn.mts
 scripts/sim-all-50x3d.mts
+scripts/sim-tactics.mts
 scripts/simulate-last-6h.ts
 scripts/simulate-signal-source-ranking.ts
 scripts/simulate-trade-window.ts

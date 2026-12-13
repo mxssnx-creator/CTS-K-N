@@ -1,4 +1,5 @@
 import {relationalVolumeFactor,type VolumeContext} from "../../../shared/cts-volume/ratios.ts";
+import { getLiveRegimeGuardDecision, normalizeLiveRegimeGuardSettings, recordLiveRegimeOutcome } from "@/lib/live-regime-guard"
 import { isStrategySetExecutionEnabled, normalizeStrategyExecutionPolicy, strategyProcessingRange } from "@/lib/strategy-execution-policy"
 import { maxNewNotionalForRiskBudget, openStopRiskUsd, riskBudgetPercentSetting, rowStopPercent } from "@/lib/portfolio-risk-budget"
 import { allowedStopLossPrice } from "@/lib/protection-allowed-range"
@@ -4182,6 +4183,16 @@ async function savePosition(position: LivePosition, retries: number = 0): Promis
       // Only settled exchange outcomes feed the permanent per-Set loss gate.
       // Accounting corrections/replayed closes are idempotent in the ledger.
       await recordLiveConfigOutcome(position)
+      // Live regime guard book: every settled fresh Main Live order, exchange or simulated, once.
+      if (String(position.status).toLowerCase() === "closed" && verifiedOutcome &&
+          (position.executionIntent ?? "main") === "main" &&
+          position.setVariant !== "block" && position.setVariant !== "dca" && !position.combinedPosCounts) {
+        await recordLiveRegimeOutcome(
+          position.connectionId,
+          position.id,
+          simulatedOutcome ? netMovePctAfterPositionCost(grossPnlPct, simulatedCloseCostPercent(positionCostPct)) : grossPnlPct,
+        ).catch(() => undefined)
+      }
       if (position.relateRelationKeys?.length && position.status === "closed" && simulatedOutcome && verifiedOutcome &&
           notional > 0 && !position.combinedPosCounts && new Set(position.accumulatedSetKeys).size <= 1) {
         await recordRelateOutcome(position.connectionId, position.id, position.relateRelationKeys, closedAt,
@@ -14493,7 +14504,8 @@ export async function executeLivePosition(
       await savePosition(livePosition)
       return livePosition
     }
-    const isLiveTradeEnabled = liveReadiness.canPlaceRealOrders
+    let isLiveTradeEnabled = liveReadiness.canPlaceRealOrders
+    let simulationReason = "live_trade disabled by operator — no exchange execution"
     livePosition.executionMode = liveReadiness.executionMode
     livePosition.executionBlockCode = liveReadiness.blockCode || undefined
     livePosition.executionBlockReason = liveReadiness.blockReason || undefined
@@ -14558,6 +14570,22 @@ export async function executeLivePosition(
         pushStep(livePosition, "live_config_performance", false, livePosition.statusReason)
         await incrementExecutionMetric( "live_orders_blocked_count")
         return livePosition
+      }
+      // Live regime guard: while the recent Live closes do not hold PF >= 1 (or are too few), a fresh Main entry is
+      // simulated with the same protection instead of sent to the exchange. Its close keeps the guard current.
+      if ((executionIntent ?? "main") === "main" && realPosition.setVariant !== "block" &&
+          realPosition.setVariant !== "dca" && !realPosition.combinedPosCounts) {
+        const guard = await getLiveRegimeGuardDecision(
+          connectionId,
+          normalizeLiveRegimeGuardSettings({ ...(initialAppSettings as Record<string, unknown> || {}), ...(connSettings as Record<string, unknown> || {}) }),
+        ).catch(() => null)
+        if (guard?.paused) {
+          isLiveTradeEnabled = false
+          livePosition.executionMode = "simulation"
+          simulationReason = `live regime guard: ${guard.reason} — simulated, no exchange execution`
+          pushStep(livePosition, "live_regime_guard", true, guard.reason)
+          await incrementExecutionMetric("live_orders_regime_guarded_count")
+        }
       }
     }
 
@@ -15201,7 +15229,7 @@ export async function executeLivePosition(
         },
       ]
       livePosition.status = "simulated"
-      livePosition.statusReason = "live_trade disabled by operator — no exchange execution"
+      livePosition.statusReason = simulationReason
       livePosition.executionMode = "simulation"
       pushStep(livePosition, "simulate", true, `qty=${simQty} @ ${simEntryPrice}`)
       if (await abortSuperseded()) return livePosition

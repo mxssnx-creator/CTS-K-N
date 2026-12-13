@@ -1,6 +1,6 @@
 /** Completed-position blocks, newest first. Inputs already contain costs exactly once. */
 export const LONG_COUNTS = Object.freeze(Array.from({length:13},(_,i)=>10+i*5));
-export const SHORT_COUNTS = Object.freeze([12, 16, 20, 24]);
+export const SHORT_COUNTS = Object.freeze([6, 9, 12, 15]);
 export const MINIMAL_COUNTS = Object.freeze([1,2,3,4,5]);
 export type Polarity = 'positive' | 'negative';
 export interface BlockPolicy { long:number; short:number; minimal:number; shortPolarity:Polarity; minimalPolarity:Polarity; autoPfRatio?:number; /** Wins the Short window must hold (Exec Short 10 needs two). */ shortMinWins?:number }
