@@ -466,6 +466,7 @@ __tests__/unit/quickstart-live-readiness.test.ts
 __tests__/unit/quickstart-ordering.test.ts
 __tests__/unit/quickstart-overview-snapshot.test.ts
 __tests__/unit/quickstart-timeouts.test.ts
+__tests__/unit/range-set-protection.test.ts
 __tests__/unit/rate-limiter-queue.test.ts
 __tests__/unit/real-position-durability.test.ts
 __tests__/unit/real-results-view.test.ts

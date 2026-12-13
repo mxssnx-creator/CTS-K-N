@@ -1163,6 +1163,9 @@ export interface StrategySetEntry {
   specialTakeProfitPct?: number
   specialLogicalPositionCount?: number
   specialTotalVolumeRatio?: number
+  /** Micro / Minimum / Short (range family): the profile's own stop and target, market-price percents. */
+  rangeStopLossPct?: number
+  rangeTakeProfitPct?: number
 }
 
 /**
@@ -5649,6 +5652,9 @@ export class StrategyCoordinator {
               )
             : null
           if (group.indicationType === "special" && !specialPositionPlan) continue
+          // A Micro / Minimum / Short Set trades with its profile's stop and target (lib/range-indication-grids.ts).
+          const rangeStopLossPct = group.indicationType === "range" ? Number(ind.config?.stopLossPct ?? ind.metadata?.stopLossPct) : Number.NaN
+          const rangeTakeProfitPct = group.indicationType === "range" ? Number(ind.config?.takeProfitPct ?? ind.metadata?.takeProfitPct) : Number.NaN
 
           entries.push({
             ...entryVolumeIdentity(ind),
@@ -5674,6 +5680,11 @@ export class StrategyCoordinator {
                 ...(activeOrderExitType === "TAKE_PROFIT_MARKET" && {
                   activeOrderExitType: "TAKE_PROFIT_MARKET" as const,
                 }),
+              }),
+            ...(Number.isFinite(rangeStopLossPct) && rangeStopLossPct > 0 &&
+              Number.isFinite(rangeTakeProfitPct) && rangeTakeProfitPct > 0 && {
+                rangeStopLossPct,
+                rangeTakeProfitPct,
               }),
             ...(specialPositionPlan && {
               specialPositionPlan,
@@ -10865,8 +10876,14 @@ export class StrategyCoordinator {
                       takeProfitPct: bestEntry.specialTakeProfitPct,
                     })
                   : null
+                const rangeProtection = bestEntry.rangeStopLossPct && bestEntry.rangeTakeProfitPct
+                  ? deriveProtectionFromActiveOutbreak({
+                      stopLossPct: bestEntry.rangeStopLossPct,
+                      takeProfitPct: bestEntry.rangeTakeProfitPct,
+                    })
+                  : null
                 const protection = (
-                  specialProtection ?? activeOutbreakProtection ?? (set.indicationType === "signal"
+                  specialProtection ?? activeOutbreakProtection ?? rangeProtection ?? (set.indicationType === "signal"
                     ? deriveProtectionFromSignalRisk(resolvedSignalRisk)
                     : null) ?? (set.indicationType === "trend"
                     // Same adaptive Trend target as the pseudo row that qualified the Set.
@@ -11468,8 +11485,15 @@ export class StrategyCoordinator {
                   livePositionCostPct,
                   1, undefined, set.strategyRange,
                 )
+                const rangeProtection = bestEntry.rangeStopLossPct && bestEntry.rangeTakeProfitPct
+                  ? deriveProtectionFromActiveOutbreak({
+                      stopLossPct: bestEntry.rangeStopLossPct,
+                      takeProfitPct: bestEntry.rangeTakeProfitPct,
+                    })
+                  : null
                 const tp = specialProtection?.takeProfitPct ??
                   activeProtection?.takeProfitPct ??
+                  rangeProtection?.takeProfitPct ??
                   signalProtection?.takeProfitPct ??
                   adaptiveTrendTp ??
                   positionCostProtection.takeProfitPct
@@ -11483,6 +11507,7 @@ export class StrategyCoordinator {
                   : profile?.initialStopLossPct ??
                     specialProtection?.stopLossPct ??
                     activeProtection?.stopLossPct ??
+                    rangeProtection?.stopLossPct ??
                     signalProtection?.stopLossPct ??
                     positionCostProtection.stopLossPct
 

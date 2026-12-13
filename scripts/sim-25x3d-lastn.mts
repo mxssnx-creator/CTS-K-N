@@ -13,7 +13,7 @@ import {
   signalHoldBars,
 } from "../lib/indication-families.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
-import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, rangeTradePnl } from "../lib/range-indication-grids.ts"
+import { RANGE_INDICATION_PROFILES, rangeTradePnl } from "../lib/range-indication-grids.ts"
 import { buildSignalRangeConfigs, dominatedDirection, signalRangeExitPnl } from "../lib/signal-range-sets.ts"
 import { defaultSignalReplayConfig, distinctSignalSources, replaySignalConfigs, replaySignalMatrix, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
 import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
@@ -447,12 +447,15 @@ async function main() {
         const history = closes.slice(0, bar + 1)
         for (const signal of evaluateIndicationFamilies(history, settings)) {
           const hold = signalHoldBars(signal)
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: holdReturnPct(closes, bar, signal.direction, hold, COST), normalAt: (start) => holdReturnPct(closes, start, signal.direction, hold, COST) })
-        }
-        for (const profile of RANGE_INDICATION_PROFILES) {
-          const signal = rangeContinuationSignal(history, profile)
-          if (!signal) continue
-          entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, normal: rangeTradePnl(closes, bar, signal.direction, profile, signal.size), normalAt: (start) => rangeTradePnl(closes, start, signal.direction, profile, signal.size) })
+          // A Micro/Minimum/Short Set trades with its own stop and target (the engine sends them in the config),
+          // at the real position cost. Every other family holds for its bars.
+          const profile = signal.family === "range"
+            ? RANGE_INDICATION_PROFILES.find((row) => signal.name === `${row.band}_${row.density}`)
+            : undefined
+          const exitAt = profile
+            ? (start: number) => rangeTradePnl(closes, start, signal.direction, profile, 1, COST)
+            : (start: number) => holdReturnPct(closes, start, signal.direction, hold, COST)
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: exitAt(bar), normalAt: exitAt })
         }
         // The dominated-direction range configs, each with its own exit (stop, target, trailing).
         for (const config of signalConfigs) {

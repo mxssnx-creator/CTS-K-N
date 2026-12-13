@@ -69,6 +69,10 @@ describe("historic realised profit-factor source isolation", () => {
     expect(logistics).toContain("measuredStageProfitFactor(")
     expect(engineStatsRoute).toContain("avgProfitFactorCount")
     expect(engineStatsRoute).toContain("Object.prototype.hasOwnProperty.call(baseDetail")
-    expect(coordinator.match(/avg_profit_factor_source: "realtime_coordination"/g)).toHaveLength(3)
+    // The Base snapshot is the realtime coordination PF; each stage's stats carry their own validated source.
+    expect(coordinator.match(/avg_profit_factor_source: "realtime_coordination"/g)).toHaveLength(1)
+    for (const stage of ["base", "main", "real", "live"]) {
+      expect(coordinator).toContain(`avg_profit_factor_source: "validated_${stage}"`)
+    }
   })
 })

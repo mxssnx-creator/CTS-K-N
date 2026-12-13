@@ -1049,7 +1049,7 @@ export function progressLastNLanes(input: {
             if (trade.booked) {
               const volumeNet = trade.netPct * (trade.volume ?? 1)
               if (trade.netPct !== 0) { addPass(acc, volumeNet, input.stakeUsd); addPass(setAcc, volumeNet, input.stakeUsd); addPass(variantAcc[variant.kind], volumeNet, input.stakeUsd) }
-              unique.set(trade.id, { stage, symbol: trade.symbol, type: trade.type, direction: trade.direction, rule: `${trade.rule}#${variant.key}`, entryTime: trade.entryTime, exitTime: trade.exitTime, netPct: volumeNet, lanes: 1 })
+              unique.set(trade.id, { stage, symbol: trade.symbol, type: trade.type, direction: trade.direction, rule: `${trade.rule}#${variant.key}`, entryTime: trade.entryTime, exitTime: trade.exitTime, netPct: volumeNet, ...(Number.isFinite(trade.joinNetPct) ? { joinNetPct: (trade.joinNetPct as number) * (trade.volume ?? 1) } : {}), validAt: trade.validAt, lanes: 1 })
             }
             if (variantOpenIds.has(trade.id)) variantOpen.push(trade)
             else variantClosed.push(trade)

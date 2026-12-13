@@ -9,6 +9,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices, stageLongMode, type LastNStage } from "../lib/disjoint-last-n.ts"
+import { AXIS_MIN_PROFIT_FACTOR_DEFAULT } from "../lib/axis-performing.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "../lib/main-trade-profit-factor.ts"
 import { setOverallPfMinSamples, overallPfMinSamples, blockPolicyKey } from "../shared/cts-lastn/blocks.ts"
 import { progressLastNLanes, type LastNScoreTrade } from "../lib/trade-simulation/last-n-stage-score.ts"
@@ -32,6 +33,8 @@ export interface Tactic {
   lastNScale?: number
   /** Added to each stage floor after Base, e.g. { live: 0.05 }. */
   floorAdd?: Partial<Record<LastNStage, number>>
+  /** Axis from every Main Set and Block counts from every Real Set, as the engine creates them. */
+  variants?: { axis?: boolean; block?: boolean }
 }
 
 export const TACTICS: Tactic[] = [
@@ -55,6 +58,9 @@ export const TACTICS: Tactic[] = [
   { name: "C3 confirm + lastN x0.5", join: "confirm", lastNScale: 0.5 },
   { name: "C4 confirm + lastN x2", join: "confirm", lastNScale: 2 },
   { name: "C5 confirm + live +0.05", join: "confirm", floorAdd: { live: 0.05 } },
+  { name: "V1 axis+block", variants: { axis: true, block: true } },
+  { name: "V2 axis", variants: { axis: true } },
+  { name: "V3 block", variants: { block: true } },
 ]
 
 function pf(nets: number[]): number {
@@ -126,6 +132,10 @@ export function runTactic(book: Book, tactic: Tactic) {
     longModeByStage: Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLongMode(blocks, stage)])),
     recordFrom: tactic.recordFrom ?? "entry",
     ...(tactic.edgeGate ? { edgeGate: tactic.edgeGate } : {}),
+    variants: {
+      ...(tactic.variants?.axis ? { axis: { performingOnly: true, axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT } } : {}),
+      ...(tactic.variants?.block ? { block: { maxStack: 6, volumeRatio: 0.2, incrementSteps: 3, pauseRatio: 1 } } : {}),
+    },
   })
   setOverallPfMinSamples(previousMinSamples)
   const rows = LAST_N_STAGES.map((stage) => {
@@ -181,6 +191,10 @@ export function runTactic(book: Book, tactic: Tactic) {
       edgePersist: firstGood ? +(firstGoodSecondGood / firstGood).toFixed(3) : null,
       edgeConfigs: both,
       edgeGated: row?.edgeGated ?? 0,
+      variants: Object.fromEntries(["axis", "block"].map((kind) => {
+        const of = admitted.filter((trade) => trade.rule.includes(`#${kind}:`))
+        return [kind, { orders: of.length, pfEntry: pf(of.map((t) => t.netPct)), pfJoin: pf(of.filter((t) => Number.isFinite(t.joinNetPct)).map((t) => t.joinNetPct as number)) }]
+      })),
       guard50: guard(50),
       guard200: guard(200),
     }
@@ -199,7 +213,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     results.push(result)
     process.stdout.write(`\n${result.tactic}  (raw ${result.raw.trades} trades, PF entry ${result.raw.pfEntry}, PF join ${result.raw.pfJoin}; ${((Date.now() - started) / 1000).toFixed(0)}s)\n`)
     for (const row of result.rows) {
-      process.stdout.write(`  ${row.stage.padEnd(5)} orders ${String(row.orders).padStart(7)}  PF entry ${String(row.pfEntry).padStart(6)}  PF join ${String(row.pfJoin).padStart(6)}  net join ${String(row.netJoin).padStart(9)}  validated ${row.validated ?? "-"}  configs ${row.configs}  edge ${row.edgePersist ?? "-"} (${row.edgeConfigs})  gated ${row.edgeGated}  | guard50 ${row.guard50.orders}@${row.guard50.pf} net ${row.guard50.net}  guard200 ${row.guard200.orders}@${row.guard200.pf} net ${row.guard200.net}\n`)
+      process.stdout.write(`  ${row.stage.padEnd(5)} orders ${String(row.orders).padStart(7)}  PF entry ${String(row.pfEntry).padStart(6)}  PF join ${String(row.pfJoin).padStart(6)}  net join ${String(row.netJoin).padStart(9)}  validated ${row.validated ?? "-"}  configs ${row.configs}  edge ${row.edgePersist ?? "-"} (${row.edgeConfigs})  gated ${row.edgeGated}  | guard50 ${row.guard50.orders}@${row.guard50.pf} net ${row.guard50.net}  guard200 ${row.guard200.orders}@${row.guard200.pf} net ${row.guard200.net}${tactic.variants ? `  | axis ${row.variants.axis.orders}@${row.variants.axis.pfJoin} block ${row.variants.block.orders}@${row.variants.block.pfJoin}` : ""}\n`)
     }
   }
   if (process.env.SIM_TACTICS_OUT) writeFileSync(process.env.SIM_TACTICS_OUT, JSON.stringify(results, null, 1))
