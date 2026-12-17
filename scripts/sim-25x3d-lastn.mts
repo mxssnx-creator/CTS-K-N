@@ -13,7 +13,7 @@ import {
   signalHoldBars,
 } from "../lib/indication-families.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
-import { RANGE_INDICATION_PROFILES, rangeContinuationSignal, rangeTradePnl } from "../lib/range-indication-grids.ts"
+import { RANGE_INDICATION_PROFILES, rangeTradePnl } from "../lib/range-indication-grids.ts"
 import { buildSignalRangeConfigs, dominatedDirection, signalRangeExitPnl } from "../lib/signal-range-sets.ts"
 import { defaultSignalReplayConfig, distinctSignalSources, replaySignalConfigs, replaySignalMatrix, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
 import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
@@ -21,7 +21,7 @@ import { buildSignalTradeConfigurations } from "../lib/signal-config-matrix.ts"
 import { replayDirectIndicationTypes, typeReplayWarmupMinutes } from "../lib/trade-engine/prehistoric-type-replay.ts"
 import { loadDirectIndicationSettings } from "../lib/trade-engine/indication-processor-fixed.ts"
 import { StepBasedIndicators } from "../lib/step-based-indicators.ts"
-import { deriveAdaptiveTrendProtection, deriveProtectionFromProfitFactor } from "../lib/strategy-coordinator.ts"
+import { deriveAdaptiveTrendProtection, deriveDirectTypeProtection, deriveProtectionFromProfitFactor } from "../lib/strategy-coordinator.ts"
 import { progressLastNLanes, type LastNAdmittedTrade, type LastNStage } from "../lib/trade-simulation/last-n-stage-score.ts"
 
 const SYMBOLS = [
@@ -45,10 +45,11 @@ const STAKE = 10
 const STRATEGIES = (process.env.SIM_STRATEGIES || "normal,trailing-fixed,trailing-dynamic,dca").split(",").map((value) => value.trim()).filter(Boolean) as Strategy[]
 type Strategy = "normal" | "trailing-fixed" | "trailing-dynamic" | "block" | "dca"
 // Block and Axis are variant Sets where the engine creates them: Axis from every Main Set, Block counts from every
-// Real Set (lib/trade-simulation/block-axis-variants.ts, engine functions). SIM_VARIANTS=none turns them off.
+// Real Set (lib/trade-simulation/block-axis-variants.ts, engine functions). Default "axis" (Block is off in the engine by
+// default); SIM_VARIANTS=block,axis adds Block, none turns both off.
 // SIM_AXIS_FULL=1 runs the full Axis matrix instead of the performing lanes. The "block" strategy is the old x1.2
 // overlay, kept for comparison only.
-const VARIANTS = new Set((process.env.SIM_VARIANTS ?? "block,axis").split(",").map((value) => value.trim()).filter((value) => value && value !== "none"))
+const VARIANTS = new Set((process.env.SIM_VARIANTS ?? "axis").split(",").map((value) => value.trim()).filter((value) => value && value !== "none"))
 
 interface Bar { t: number; c: number; o: number; h: number; l: number; v?: number }
 
@@ -447,12 +448,15 @@ async function main() {
         const history = closes.slice(0, bar + 1)
         for (const signal of evaluateIndicationFamilies(history, settings)) {
           const hold = signalHoldBars(signal)
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: holdReturnPct(closes, bar, signal.direction, hold, COST), normalAt: (start) => holdReturnPct(closes, start, signal.direction, hold, COST) })
-        }
-        for (const profile of RANGE_INDICATION_PROFILES) {
-          const signal = rangeContinuationSignal(history, profile)
-          if (!signal) continue
-          entries.push({ family: "range", name: `${profile.band}-${profile.density}`, direction: signal.direction, hold: profile.holdBars, normal: rangeTradePnl(closes, bar, signal.direction, profile, signal.size), normalAt: (start) => rangeTradePnl(closes, start, signal.direction, profile, signal.size) })
+          // A Micro/Minimum/Short Set trades with its own stop and target (the engine sends them in the config),
+          // at the real position cost. Every other family holds for its bars.
+          const profile = signal.family === "range"
+            ? RANGE_INDICATION_PROFILES.find((row) => signal.name === `${row.band}_${row.density}`)
+            : undefined
+          const exitAt = profile
+            ? (start: number) => rangeTradePnl(closes, start, signal.direction, profile, 1, COST)
+            : (start: number) => holdReturnPct(closes, start, signal.direction, hold, COST)
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: exitAt(bar), normalAt: exitAt })
         }
         // The dominated-direction range configs, each with its own exit (stop, target, trailing).
         for (const config of signalConfigs) {
@@ -558,7 +562,7 @@ async function main() {
           rangeEndMs: end,
           positionCostPct,
           indicationSettings: directSettings,
-          protectionFor: ({ type, profitFactor, row }) => (type === "trend"
+          protectionFor: ({ type, profitFactor, row }) => deriveDirectTypeProtection(type) ?? (type === "trend"
             ? deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, positionCostPct)
             : null) ?? deriveProtectionFromProfitFactor(profitFactor, positionCostPct),
           stepIndicatorSeries: (history, timeframes) => StepBasedIndicators.createSummarySeries(
@@ -662,6 +666,9 @@ async function main() {
         volumeRatio: Number(process.env.SIM_BLOCK_RATIO ?? 0.2),
         incrementSteps: Number(process.env.SIM_BLOCK_STEPS ?? 3),
         pauseRatio: Number(process.env.SIM_BLOCK_PAUSE ?? 1),
+        // Engine default (blockBestCountOnly): one Block count per Real Set, at the stage floor.
+        bestOnly: process.env.SIM_BLOCK_BEST !== "0",
+        floorGate: process.env.SIM_BLOCK_BEST !== "0",
       } } : {}),
     },
   })

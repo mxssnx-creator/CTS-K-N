@@ -713,7 +713,12 @@ export function progressLastNLanes(input: {
    */
   variants?: {
     axis?: { performingOnly: boolean; axisMinProfitFactor: number }
-    block?: Omit<EngineBlockSetOptions, "stageMinimum" | "normalProfitFactor" | "positionCostPct">
+    block?: Omit<EngineBlockSetOptions, "stageMinimum" | "normalProfitFactor" | "positionCostPct"> & {
+      /** Keep only the best Block count of a Real Set (highest own PF), not every count. */
+      bestOnly?: boolean
+      /** A Block Set validates only with its own PF at the stage floor (true) instead of just above 1. */
+      floorGate?: boolean
+    }
   }
 }): LastNLiveProgress {
   const stages = input.stages ?? LAST_N_STAGES
@@ -1035,9 +1040,13 @@ export function progressLastNLanes(input: {
             normalProfitFactor: lane.firstRatio,
             positionCostPct: input.positionCostPct,
           })
-          // A Block Set validates only with its PF above 1, like every stage Set.
-          for (const set of blockSets) {
-            if (!(set.profitFactor > 1)) continue
+          // A Block Set validates only with its PF above 1 (with floorGate: at the stage floor), like every stage Set.
+          const blockMin = input.variants.block.floorGate ? Math.max(1, floor) : 1
+          const passing = blockSets.filter((set) => set.profitFactor > blockMin)
+          const kept = input.variants.block.bestOnly
+            ? passing.sort((a, b) => b.profitFactor - a.profitFactor || a.count - b.count).slice(0, 1)
+            : passing
+          for (const set of kept) {
             variantParents.push({ kind: "block", key: `block:${set.count}`, trades: set.trades.map(({ trade, volume }) => copyAsVariant(trade, volume)) })
           }
         }
@@ -1049,7 +1058,7 @@ export function progressLastNLanes(input: {
             if (trade.booked) {
               const volumeNet = trade.netPct * (trade.volume ?? 1)
               if (trade.netPct !== 0) { addPass(acc, volumeNet, input.stakeUsd); addPass(setAcc, volumeNet, input.stakeUsd); addPass(variantAcc[variant.kind], volumeNet, input.stakeUsd) }
-              unique.set(trade.id, { stage, symbol: trade.symbol, type: trade.type, direction: trade.direction, rule: `${trade.rule}#${variant.key}`, entryTime: trade.entryTime, exitTime: trade.exitTime, netPct: volumeNet, lanes: 1 })
+              unique.set(trade.id, { stage, symbol: trade.symbol, type: trade.type, direction: trade.direction, rule: `${trade.rule}#${variant.key}`, entryTime: trade.entryTime, exitTime: trade.exitTime, netPct: volumeNet, ...(Number.isFinite(trade.joinNetPct) ? { joinNetPct: (trade.joinNetPct as number) * (trade.volume ?? 1) } : {}), validAt: trade.validAt, lanes: 1 })
             }
             if (variantOpenIds.has(trade.id)) variantOpen.push(trade)
             else variantClosed.push(trade)

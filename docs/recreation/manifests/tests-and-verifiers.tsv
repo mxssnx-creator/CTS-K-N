@@ -205,6 +205,7 @@ unit	__tests__/unit/direct-trade-shadow-warming.test.ts
 unit	__tests__/unit/direct-trade-stats-ui-contract.test.ts
 unit	__tests__/unit/direct-trade-status-accounting.test.ts
 unit	__tests__/unit/direct-trade-volume-factor.test.ts
+unit	__tests__/unit/direct-type-protection.test.ts
 unit	__tests__/unit/direction-fail-closed.test.ts
 unit	__tests__/unit/directional-evaluation.test.ts
 unit	__tests__/unit/dispatch-blocked-reasons-visible.test.ts
@@ -459,6 +460,7 @@ unit	__tests__/unit/quickstart-live-readiness.test.ts
 unit	__tests__/unit/quickstart-ordering.test.ts
 unit	__tests__/unit/quickstart-overview-snapshot.test.ts
 unit	__tests__/unit/quickstart-timeouts.test.ts
+unit	__tests__/unit/range-set-protection.test.ts
 unit	__tests__/unit/rate-limiter-queue.test.ts
 unit	__tests__/unit/real-position-durability.test.ts
 unit	__tests__/unit/real-results-view.test.ts

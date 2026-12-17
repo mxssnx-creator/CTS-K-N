@@ -103,3 +103,31 @@ test("every range config is processed and a range does not collapse into main", 
     assert.equal(thin.blockVolumeRatio, 0.2)
   }
 })
+
+test("intense density fires no more often than thin: it also needs RSI past the band level", () => {
+  for (const band of ["micro", "minimum", "short"] as const) {
+    const thin = rangeProfiles(band, "thin")[0]
+    const intense = rangeProfiles(band, "intense")[0]
+    let thinCount = 0
+    let intenseCount = 0
+    for (let seed = 0; seed < 20; seed++) {
+      const prices = series("drift", 600, 500 + seed * 17, seed % 2 ? 0.05 : -0.05)
+      for (let index = Math.max(thin.span, intense.span) + 6; index < prices.length; index++) {
+        const window = prices.slice(0, index + 1)
+        const a = rangeContinuationSignal(window, thin)
+        const b = rangeContinuationSignal(window, intense)
+        if (a) thinCount += 1
+        if (b) intenseCount += 1
+      }
+    }
+    assert.ok(thinCount > 0, `${band} thin fires`)
+    assert.ok(intenseCount <= thinCount, `${band} intense fires no more than thin`)
+  }
+})
+
+test("range trade pnl pays the position cost once", () => {
+  const profile = rangeProfiles("micro", "thin")[0]
+  const flat = Array.from({ length: profile.holdBars + 5 }, () => 100)
+  assert.equal(rangeTradePnl(flat, 0, "long", profile, 1, 0.08), -0.08)
+  assert.equal(rangeTradePnl(flat, 0, "long", profile, 1, 0), 0)
+})

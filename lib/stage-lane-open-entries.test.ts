@@ -79,6 +79,14 @@ test("confirmed join: a position joins only after its mark stayed above 1 for th
   // A closed position leaves the map.
   stampConfirmedJoins([], since, 400_000, 300)
   assert.equal(since.size, 0)
-  // 0 seconds (the default): the first valid mark joins.
+  // 0 seconds: the first valid mark joins.
   assert.deepEqual(openPositionsForLane(lane, stampConfirmedJoins(book(), new Map(), 0, 0)).map((p) => p.id), ["a"])
+})
+
+test("confirmed join is on by default: one 5m bar, and an empty setting falls back to it", async () => {
+  const { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, normalizeLaneJoinConfirmSeconds } = await import("./stage-lane-open-entries.ts")
+  assert.equal(LANE_JOIN_CONFIRM_SECONDS_DEFAULT, 300)
+  assert.equal(normalizeLaneJoinConfirmSeconds(undefined), 300)
+  assert.equal(normalizeLaneJoinConfirmSeconds(""), 300)
+  assert.equal(normalizeLaneJoinConfirmSeconds(0), 0)
 })

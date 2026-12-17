@@ -10,7 +10,7 @@ jest.mock("@/lib/trade-engine/indication-processor-fixed", () => ({
 import { getRedisClient } from "@/lib/redis-db"
 import { getPosWindowBatch } from "@/lib/pos-history"
 import { replayDirectIndicationTypes } from "@/lib/trade-engine/prehistoric-type-replay"
-import { deriveAdaptiveTrendProtection, deriveProtectionFromProfitFactor } from "@/lib/strategy-coordinator"
+import { deriveAdaptiveTrendProtection, deriveDirectTypeProtection, deriveProtectionFromProfitFactor } from "@/lib/strategy-coordinator"
 import { StepBasedIndicators } from "@/lib/step-based-indicators"
 import {
   advanceTypeMeasurement,
@@ -77,9 +77,9 @@ describe("per-type measurement continues in realtime", () => {
       rangeEndMs: bars[299].timestamp + MINUTE,
       positionCostPct: 0.1,
       indicationSettings: {},
-      // The module's protection: the adaptive Trend ladder, else PF-derived.
+      // The module's protection: the direct-type geometry, else the adaptive Trend ladder, else PF-derived.
       protectionFor: ({ type, profitFactor, row }) => {
-        const protection = (type === "trend"
+        const protection = deriveDirectTypeProtection(type) ?? (type === "trend"
           ? deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, 0.1)
           : null) ?? deriveProtectionFromProfitFactor(profitFactor, 0.1)
         return { takeProfitPct: protection.takeProfitPct, stopLossPct: protection.stopLossPct }

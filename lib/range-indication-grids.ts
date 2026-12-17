@@ -8,6 +8,15 @@
  * These profiles keep the continuation (three closes with a span that clears
  * several round trips) and only let RSI agree. RSI on the wrong side of 50
  * vetoes. Block adds the 0.2 ratio only when the span is even clearer.
+ *
+ * Exits (2026-12-13 band study, 25 symbols, 5m/15m/1h, two 5-day windows, stop and target checked on each bar's
+ * high/low, real cost 0.08%): the earlier targets (0.22/0.32/0.5%) sat too close to the round-trip cost and gave PF
+ * 0.40/0.51/0.67 in both windows. The exit with the best worse-window PF is a far target with a 0.55% stop and an
+ * 18-bar hold (Micro 0.87/0.85, Minimum 0.86/0.86, Short at 1.2% 0.86/0.87). No band exit holds PF above 1 in both
+ * windows on its own: the stage Last-N windows decide which Sets go forward.
+ *
+ * Density: "thin" is the continuation with the RSI-50 veto. "intense" also needs RSI momentum in the signal's
+ * direction (long: RSI >= 100 - rsiLevel, short: RSI <= rsiLevel), so it is a stricter subset, not a duplicate.
  */
 
 export type RangeBand = "micro" | "minimum" | "short"
@@ -30,12 +39,12 @@ export interface RangeIndicationProfile {
 }
 
 export const RANGE_INDICATION_PROFILES: readonly RangeIndicationProfile[] = [
-  { band: "micro", density: "thin", rsiPeriod: 2, rsiLevel: 10, span: 8, impulseMultiple: 2, trendMultiple: 4, takeProfitPct: 0.22, stopLossPct: 0.55, holdBars: 12, costPct: 0.05, blockCount: 2, blockVolumeRatio: 0.2 },
-  { band: "micro", density: "intense", rsiPeriod: 3, rsiLevel: 5, span: 8, impulseMultiple: 2, trendMultiple: 4, takeProfitPct: 0.22, stopLossPct: 0.55, holdBars: 12, costPct: 0.05, blockCount: 2, blockVolumeRatio: 0.2 },
-  { band: "minimum", density: "thin", rsiPeriod: 2, rsiLevel: 10, span: 10, impulseMultiple: 1.2, trendMultiple: 3.5, takeProfitPct: 0.32, stopLossPct: 0.9, holdBars: 18, costPct: 0.08, blockCount: 2, blockVolumeRatio: 0.2 },
-  { band: "minimum", density: "intense", rsiPeriod: 3, rsiLevel: 5, span: 10, impulseMultiple: 1.2, trendMultiple: 3.5, takeProfitPct: 0.32, stopLossPct: 0.9, holdBars: 18, costPct: 0.08, blockCount: 2, blockVolumeRatio: 0.2 },
-  { band: "short", density: "thin", rsiPeriod: 3, rsiLevel: 15, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 0.5, stopLossPct: 1.2, holdBars: 30, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
-  { band: "short", density: "intense", rsiPeriod: 5, rsiLevel: 10, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 0.5, stopLossPct: 1.2, holdBars: 30, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "micro", density: "thin", rsiPeriod: 2, rsiLevel: 15, span: 8, impulseMultiple: 2, trendMultiple: 4, takeProfitPct: 2, stopLossPct: 0.55, holdBars: 18, costPct: 0.05, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "micro", density: "intense", rsiPeriod: 3, rsiLevel: 15, span: 8, impulseMultiple: 2, trendMultiple: 4, takeProfitPct: 2, stopLossPct: 0.55, holdBars: 18, costPct: 0.05, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "minimum", density: "thin", rsiPeriod: 2, rsiLevel: 15, span: 10, impulseMultiple: 1.2, trendMultiple: 3.5, takeProfitPct: 2, stopLossPct: 0.55, holdBars: 18, costPct: 0.08, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "minimum", density: "intense", rsiPeriod: 3, rsiLevel: 15, span: 10, impulseMultiple: 1.2, trendMultiple: 3.5, takeProfitPct: 2, stopLossPct: 0.55, holdBars: 18, costPct: 0.08, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "short", density: "thin", rsiPeriod: 3, rsiLevel: 15, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 1.2, stopLossPct: 0.55, holdBars: 18, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
+  { band: "short", density: "intense", rsiPeriod: 5, rsiLevel: 15, span: 12, impulseMultiple: 0.7, trendMultiple: 3.5, takeProfitPct: 1.2, stopLossPct: 0.55, holdBars: 18, costPct: 0.1, blockCount: 2, blockVolumeRatio: 0.2 },
 ]
 
 /** Every config is processed. Last-N minimum PF and maximum drawdown time decide which ones go forward. */
@@ -111,6 +120,8 @@ export function rangeContinuationSignal(
   if (trend < profile.costPct * profile.trendMultiple) return null
   const rsi = wilderRsi(closes, profile.rsiPeriod)
   if (rsi !== null && ((direction === "long" && rsi < 50) || (direction === "short" && rsi > 50))) return null
+  if (profile.density === "intense" && (rsi === null ||
+    (direction === "long" ? rsi < 100 - profile.rsiLevel : rsi > profile.rsiLevel))) return null
   const size = trend >= profile.costPct * (profile.trendMultiple + 1) ? 1 + profile.blockVolumeRatio : 1
   return { direction, size }
 }
@@ -122,6 +133,8 @@ export function rangeTradePnl(
   direction: "long" | "short",
   profile: RangeIndicationProfile,
   size = 1,
+  /** The position's real round-trip cost. Defaults to the profile's signal cost. */
+  costPct = profile.costPct,
 ): number | null {
   const entry = closes[index]
   const exitAt = index + profile.holdBars
@@ -133,5 +146,5 @@ export function rangeTradePnl(
     if (move <= -profile.stopLossPct) { pnl = -profile.stopLossPct; break }
     if (move >= profile.takeProfitPct) { pnl = profile.takeProfitPct; break }
   }
-  return (pnl - profile.costPct) * size
+  return (pnl - costPct) * size
 }

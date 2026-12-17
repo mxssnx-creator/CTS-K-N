@@ -30,10 +30,10 @@ describe("indication configuration counts", () => {
 
     // Fresh installations start the exhaustive Base window at the configured
     // default of 2 (then evaluate every integer through MAX_INDICATION_WINDOW).
-    expect(defaultCommonTuples).toBe(2_509 + 6 * REVERSAL_TACTICS.length)
-    expect(enabledCommonTuples).toBe(2_325)
-    expect(result.totalPossibleSets).toBe(40_324)
-    expect(result.totalEvaluationConfigurations).toBe(16_249)
+    expect(defaultCommonTuples).toBe(2_558 + 6 * REVERSAL_TACTICS.length)
+    expect(enabledCommonTuples).toBe(2_367)
+    expect(result.totalPossibleSets).toBe(40_660)
+    expect(result.totalEvaluationConfigurations).toBe(16_417)
     expect(result.settings.commonTimeframes).toEqual([1, 5, 15, 30])
     expect(result.settings.enabledCommonIndicators).toBe(129)
     expect(Object.fromEntries(result.types.map((type) => [type.type, type.possibleSets]))).toEqual({

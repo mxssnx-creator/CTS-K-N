@@ -212,6 +212,7 @@ __tests__/unit/direct-trade-shadow-warming.test.ts
 __tests__/unit/direct-trade-stats-ui-contract.test.ts
 __tests__/unit/direct-trade-status-accounting.test.ts
 __tests__/unit/direct-trade-volume-factor.test.ts
+__tests__/unit/direct-type-protection.test.ts
 __tests__/unit/direction-fail-closed.test.ts
 __tests__/unit/directional-evaluation.test.ts
 __tests__/unit/dispatch-blocked-reasons-visible.test.ts
@@ -466,6 +467,7 @@ __tests__/unit/quickstart-live-readiness.test.ts
 __tests__/unit/quickstart-ordering.test.ts
 __tests__/unit/quickstart-overview-snapshot.test.ts
 __tests__/unit/quickstart-timeouts.test.ts
+__tests__/unit/range-set-protection.test.ts
 __tests__/unit/rate-limiter-queue.test.ts
 __tests__/unit/real-position-durability.test.ts
 __tests__/unit/real-results-view.test.ts
@@ -1314,6 +1316,8 @@ docs/DEV-SYSTEMWIDE-LIVE-AUDIT-2026-08-21.json
 docs/DEV-SYSTEMWIDE-LIVE-AUDIT-2026-08-21.md
 docs/LEGACY-INTEGRATION-20260909.md
 docs/PRODUCTION-OPERATIONS.md
+docs/PROJECT-CONTINUATION.md
+docs/PROJECT-CONTINUATION.md
 docs/PROJECT-CONTINUATION.md
 docs/REMOTE-CHISEL-WORKMODE.md
 docs/REMOTE-TAILSCALE-PULL-AGENT.md

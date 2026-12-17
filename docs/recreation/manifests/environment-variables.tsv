@@ -532,6 +532,7 @@ SIGNAL_PROBE_SYMBOL	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.
 SIGNAL_PROBE_TIMEOUT_MS	test-or-operator-tool	no	no	1	scripts/verify-signal-sources.ts
 SIM_AXIS_FULL	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BARS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_BLOCK_BEST	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_PAUSE	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_RATIO	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_STEPS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts

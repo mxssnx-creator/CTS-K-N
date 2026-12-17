@@ -261,7 +261,7 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
   }
   // The engine reads variantBlockEnabled / variantDcaEnabled (strategy-coordinator);
   // blockAdjustment / dcaAdjustment are legacy mirrors kept in step for older readers.
-  const blockAdjustmentEnabled = parseStoredBoolean(settings.variantBlockEnabled ?? settings.blockAdjustment, true)
+  const blockAdjustmentEnabled = parseStoredBoolean(settings.variantBlockEnabled, false)
   const axisEnabled = parseStoredBoolean(settings.axisEnabled, true)
   const axisPerformingOnly = normalizeAxisPerformingOnly(settings.axisPerformingOnly)
   const axisMinProfitFactor = normalizeAxisMinProfitFactor(settings.axisMinProfitFactor)
@@ -803,10 +803,24 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                     </div>
                     <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
                       <div>
+                        <Label htmlFor="block-best-count-only">Best Block count only</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Each Real Set opens one Block Set: the count with the highest own PF that passes its floor.
+                          Off evaluates every count as its own Set.
+                        </p>
+                      </div>
+                      <Switch
+                        id="block-best-count-only"
+                        checked={settings.blockBestCountOnly !== false}
+                        onCheckedChange={(checked) => handleSettingChange("blockBestCountOnly", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
                         <Label htmlFor="lane-join-confirm-seconds">Confirmed join (seconds)</Label>
                         <p className="text-xs text-muted-foreground">
                           An open position joins a new stage Set only after its mark stayed above 1 this long without a
-                          break. 0 joins at the first valid mark.
+                          break. Default 300 (one 5m bar); 0 joins at the first valid mark.
                         </p>
                       </div>
                       <Input id="lane-join-confirm-seconds" type="number" className="h-8 w-28"
