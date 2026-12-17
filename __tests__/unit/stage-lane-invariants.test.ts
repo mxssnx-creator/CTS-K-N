@@ -66,6 +66,12 @@ describe("stage lanes", () => {
       expect(row.avgProfitFactor).toBeGreaterThan(1)
       expect(row.avgProfitFactor + 1e-9).toBeGreaterThanOrEqual(min)
       expect(row.stageMinProfitFactor).toBeGreaterThanOrEqual(min)
+      // The PF shown for a valid lane is the classic PF of its evaluated window, and it is not under the minimum either.
+      expect(row.prevPos.profitFactor + 1e-9).toBeGreaterThanOrEqual(min)
+      expect(row.prevPos.positionCostRatio + 1e-9).toBeGreaterThanOrEqual(min)
+      // Every PF the Set shows is at or above the minimum: the ratio, the window's classic PF and the realized PF.
+      expect(row.prevPos?.positionCostRatio ?? 0).toBeGreaterThanOrEqual(min - 1e-9)
+      expect(row.prevPos?.profitFactor ?? 0).toBeGreaterThanOrEqual(min - 1e-9)
       expect(row.entries).toEqual([])
       expect(row.entryCount).toBe(0)
       expect(row.parentSetKey).toBeTruthy()
