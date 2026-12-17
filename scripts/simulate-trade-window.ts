@@ -13,7 +13,7 @@
  * the shared short-range exit rules. Every indication type the engine emits is
  * replayed. Strategy families over the admitted stream:
  *   normal    one entry per admitted row
- *   axis      deriveAxisTrades (Position-Count admission)
+ *   axis      liveAxisAdmission (the live Axis definition, per parent Set)
  *   block     deriveBlockTrades (volume multiplier per Block count)
  *   trailing  replayTrailing on the price path of each admitted entry
  *   dca       runDcaBacktest for each entry model (momentum, mean reversion,
@@ -59,7 +59,7 @@ import { DEFAULT_AUTO_PF_RATIO, LAST_N_STAGES, ensureProcessingStageLastN, stage
 import { progressLastNLanes, scoreLastNStageWindow } from "@/lib/trade-simulation/last-n-stage-score"
 import { DEFAULT_COMMON_INDICATION_SETTINGS, enabledCommonIndicatorTypes, normalizeCommonIndicationSettings } from "@/lib/common-indicator-config"
 import { normalizePositionCostPercent } from "@/lib/position-cost"
-import { deriveAxisTrades, deriveBlockTrades } from "@/lib/historic-test-family-derivations"
+import { deriveBlockTrades, liveAxisAdmission } from "@/lib/historic-test-family-derivations"
 import { replayTrailing } from "@/lib/historic-test-family-replay"
 import { runDcaBacktest, type DcaBacktestCandle, type DcaBacktestEntry, type DcaBacktestTrade } from "@/lib/dca-backtest"
 import { DEFAULT_DCA_PROFILE } from "@/lib/dca-strategy"
@@ -406,12 +406,21 @@ function buildFamilies(
     return map
   }
 
+  // Axis follows the live definition (`expandAxisSets`) per parent Set: symbol, type and direction. An entry is
+  // admitted when one of the live `prev` windows clears the PositionCost-ratio gate on the Set's closed results.
   const axisPositions: SimPosition[] = []
-  const axisQueue = queueBy(baselineSorted)
-  for (const out of deriveAxisTrades(baseline)) {
-    const source = axisQueue.get(`${out.openedAt}|${out.closedAt}`)?.shift()
-    if (source) axisPositions.push({ ...source, family: "axis" })
+  const axisBuckets = new Map<string, number[]>()
+  baselineSorted.forEach((p, index) => {
+    const key = `${p.symbol}|${p.variant}|${p.direction}`
+    const list = axisBuckets.get(key)
+    if (list) list.push(index)
+    else axisBuckets.set(key, [index])
+  })
+  for (const indices of axisBuckets.values()) {
+    const admit = liveAxisAdmission(indices.map((index) => baseline[index]))
+    indices.forEach((index, position) => { if (admit[position]) axisPositions.push({ ...baselineSorted[index], family: "axis" }) })
   }
+  axisPositions.sort((a, b) => a.openedAt - b.openedAt || a.closedAt - b.closedAt)
 
   const blockPositions: SimPosition[] = []
   const blockFactors: number[] = []

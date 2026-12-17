@@ -53,6 +53,12 @@ Also: 5 stale jest suites updated (stage floor 1.1 defaults, indication counts, 
 outcome-ceiling suites need a running Redis and pass with one. x02 (BingX VST, 50 symbols) still needs the exchange
 keys and the server.
 
+## 2026-12-17 — Simulator Axis family follows the live Axis definition
+
+- `liveAxisAdmission` / `deriveLiveAxisTrades` (lib/historic-test-family-derivations.ts) apply `expandAxisSets` to one parent Set (symbol, type, direction): an entry is admitted when the mean PositionCost ratio of the last `prev` (4, 6, 8, 10, 12) closed results reaches 1.1; optionally only the pos or neg `last` tag. Only trades closed at the entry's open count. `deriveAxisTrades` (pause-based) stays for the historic replay.
+- `scripts/simulate-trade-window.ts` uses it per bucket. 3-day, 30-symbol, RR 2, selection window: Normal PF 0.852 over 4140 trades, Axis PF 0.847 over 2159. Axis admits about half the entries and does not improve PF, which matches the causal study (no positive Axis setting).
+- On clean main five suites already fail (`direct-trade-schema-v100`, `historic-profit-factor`, `indication-configuration-counts`, `redis-migration-080`, `validate-only-measured-sets`) and `last-n-grouped-own-close-reads` fails in this checkout; none touch this change.
+
 ## 2026-12-12 — Live PF measured as a fresh order, halved stage Shorts, Live regime guard, Live lanes form again
 
 **Why stage PF looked high and Live earned less.** A position joins a Main/Real/Live lane Set once its mark is above 1
