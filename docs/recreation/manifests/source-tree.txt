@@ -562,6 +562,7 @@ __tests__/unit/special-vst-validator-contract.test.ts
 __tests__/unit/stable-baseline-2026-09-19.test.ts
 __tests__/unit/stage-audit-fixes.test.ts
 __tests__/unit/stage-funnel-contract.test.ts
+__tests__/unit/stage-lane-invariants.test.ts
 __tests__/unit/stage-pf-default-migration.test.ts
 __tests__/unit/stage-pf-floor-invariants.test.ts
 __tests__/unit/stage-profit-factor-save.test.ts
@@ -1316,8 +1317,6 @@ docs/DEV-SYSTEMWIDE-LIVE-AUDIT-2026-08-21.json
 docs/DEV-SYSTEMWIDE-LIVE-AUDIT-2026-08-21.md
 docs/LEGACY-INTEGRATION-20260909.md
 docs/PRODUCTION-OPERATIONS.md
-docs/PROJECT-CONTINUATION.md
-docs/PROJECT-CONTINUATION.md
 docs/PROJECT-CONTINUATION.md
 docs/REMOTE-CHISEL-WORKMODE.md
 docs/REMOTE-TAILSCALE-PULL-AGENT.md
