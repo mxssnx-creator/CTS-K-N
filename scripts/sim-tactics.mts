@@ -34,7 +34,7 @@ export interface Tactic {
   /** Added to each stage floor after Base, e.g. { live: 0.05 }. */
   floorAdd?: Partial<Record<LastNStage, number>>
   /** Axis from every Main Set and Block counts from every Real Set, as the engine creates them. */
-  variants?: { axis?: boolean; block?: boolean }
+  variants?: { axis?: boolean; block?: boolean; blockBest?: boolean; blockFloor?: boolean; axisMinPf?: number }
 }
 
 export const TACTICS: Tactic[] = [
@@ -61,6 +61,11 @@ export const TACTICS: Tactic[] = [
   { name: "V1 axis+block", variants: { axis: true, block: true } },
   { name: "V2 axis", variants: { axis: true } },
   { name: "V3 block", variants: { block: true } },
+  { name: "V4 block best+floor", join: "confirm", variants: { block: true, blockBest: true, blockFloor: true } },
+  { name: "V5 axis min 1.5", join: "confirm", variants: { axis: true, axisMinPf: 1.5 } },
+  { name: "V6 axis min 2", join: "confirm", variants: { axis: true, axisMinPf: 2 } },
+  { name: "V7 block best+floor + axis 2", join: "confirm", variants: { axis: true, axisMinPf: 2, block: true, blockBest: true, blockFloor: true } },
+  { name: "V0 confirm", join: "confirm" },
 ]
 
 function pf(nets: number[]): number {
@@ -133,8 +138,8 @@ export function runTactic(book: Book, tactic: Tactic) {
     recordFrom: tactic.recordFrom ?? "entry",
     ...(tactic.edgeGate ? { edgeGate: tactic.edgeGate } : {}),
     variants: {
-      ...(tactic.variants?.axis ? { axis: { performingOnly: true, axisMinProfitFactor: AXIS_MIN_PROFIT_FACTOR_DEFAULT } } : {}),
-      ...(tactic.variants?.block ? { block: { maxStack: 6, volumeRatio: 0.2, incrementSteps: 3, pauseRatio: 1 } } : {}),
+      ...(tactic.variants?.axis ? { axis: { performingOnly: true, axisMinProfitFactor: tactic.variants.axisMinPf ?? AXIS_MIN_PROFIT_FACTOR_DEFAULT } } : {}),
+      ...(tactic.variants?.block ? { block: { maxStack: 6, volumeRatio: 0.2, incrementSteps: 3, pauseRatio: 1, bestOnly: tactic.variants.blockBest, floorGate: tactic.variants.blockFloor } } : {}),
     },
   })
   setOverallPfMinSamples(previousMinSamples)

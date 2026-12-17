@@ -2842,6 +2842,20 @@ export function deriveProtectionFromSignalRisk(
  * Convert an exact Active/Outbreak SL + TP-market target into the same
  * exchange-cost-aware contract as Signal and PF-derived protection.
  */
+/**
+ * Fixed TP/SL for the direct 1-minute indication types. On two walk-forward windows (25 symbols, cost 0.08)
+ * the PF-derived geometry (TP 0.40 / SL 0.60) books PF 0.48 in both; TP 3 / SL 1 books 0.89 / 0.77 (worse
+ * window +60 %), and wider geometries plateau there. Active keeps its outbreak protection when it has one.
+ */
+export const DIRECT_TYPE_PROTECTION = { takeProfitPct: 3, stopLossPct: 1 } as const
+export const DIRECT_PROTECTION_TYPES: ReadonlySet<string> = new Set(["direction", "move", "optimal", "active", "auto", "trend"])
+
+export function deriveDirectTypeProtection(indicationType: string | undefined | null) {
+  return indicationType && DIRECT_PROTECTION_TYPES.has(indicationType)
+    ? deriveProtectionFromActiveOutbreak(DIRECT_TYPE_PROTECTION)
+    : null
+}
+
 export function deriveProtectionFromActiveOutbreak(
   value: unknown,
   costModel: ProtectionCostModel = conservativeCostFallbackForExchange("generic"),
@@ -3230,6 +3244,8 @@ export class StrategyCoordinator {
     blockProfitFactorRatio: number
     blockIncrementSteps: number
     blockMaxStack:    number
+    /** Emit only the best passing Block count of each Real Set (default true). */
+    blockBestCountOnly?: boolean
     blockPauseCountRatio: number
     blockActiveRealEnabled: boolean
     blockActiveLiveEnabled: boolean
@@ -3284,7 +3300,7 @@ export class StrategyCoordinator {
       // strategyBaseTrailingEnabled/strategyBaseTrailingVariants, not emitted
       // as a Main-stage Adjust variant.
       trailing: true,
-      block:    true, // ← ENABLED by default (per spec)
+      block:    false, // off by default: lowered Live PF in two of three walk-forward windows (2026-12-17)
       dca:      false, // ← OFF by default (per spec); parser also defaults false
     },
     indicationVariants: defaultStrategyIndicationVariantPolicy(),
@@ -3296,6 +3312,7 @@ export class StrategyCoordinator {
     blockProfitFactorRatio: 1.1,
     blockIncrementSteps: BLOCK_INCREMENT_STEPS_DEFAULT,
     blockMaxStack:    6,
+    blockBestCountOnly: true,
     blockPauseCountRatio: 1.0,
     blockActiveRealEnabled: true,
     blockActiveLiveEnabled: true,
@@ -4498,7 +4515,7 @@ export class StrategyCoordinator {
       // The bool() helper only falls back to the default when the key is genuinely
       // absent — an explicit "false" is honoured.
       this._coordinationSettings.variants.trailing = resolveTrailingSwitch(s, true)
-      this._coordinationSettings.variants.block    = bool(s.variantBlockEnabled,    true)
+      this._coordinationSettings.variants.block    = bool(s.variantBlockEnabled,    false)
       this._coordinationSettings.variants.dca      = bool(s.variantDcaEnabled,      false)
       this._coordinationSettings.indicationVariants =
         normalizeStrategyIndicationVariantPolicy(s)
@@ -4539,6 +4556,10 @@ export class StrategyCoordinator {
       const bms = Number(s.blockMaxStack)
       if (Number.isFinite(bms) && bms >= 1) {
         this._coordinationSettings.blockMaxStack = Math.min(BLOCK_COUNT_MAX, Math.max(1, Math.floor(bms)))
+      }
+      const bestCountRaw = (s as any).blockBestCountOnly ?? (s as any).block_best_count_only
+      if (bestCountRaw !== undefined && bestCountRaw !== null && bestCountRaw !== "") {
+        this._coordinationSettings.blockBestCountOnly = !(bestCountRaw === false || bestCountRaw === "false" || bestCountRaw === 0 || bestCountRaw === "0")
       }
       const bpcr = Number(s.blockPauseCountRatio)
       if (Number.isFinite(bpcr) && bpcr > 0) {
@@ -8012,58 +8033,77 @@ export class StrategyCoordinator {
         { stage: "real", prehistoric: !includeCurrentActive },
       )
 
+      // Evaluates one Block count of a Real Set (its own window, lifecycle step and PF decision).
+      const evaluateBlockCount = (source: StrategySet, blockCount: number) => {
+          const setKey = `${source.setKey}#block:${blockCount}`
+          const ownWindow = exactWindows.get(setKey)
+          const lifecycle = lifecycleStates.get(setKey)
+          const blockEffectiveIncrementStep = lifecycle?.incrementStep || 1
+          const blockVolumeIncrementRatio = calculateBlockVolumeIncrementRatio(
+            blockCount,
+            volumeRatio,
+            incrementSteps,
+            blockEffectiveIncrementStep,
+          )
+          // Count Sets share one physical target per symbol+direction:
+          // total = general volume × (1 + count × ratio).
+          const blockCalculatedVolumeMultiplier = calculateBlockVolumeMultiplier(
+            blockCount,
+            volumeRatio,
+            incrementSteps,
+            blockEffectiveIncrementStep,
+          )
+          const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
+            this.stageFloor(source, "real", metrics.minProfitFactor),
+            profitFactorRatio,
+            blockVolumeIncrementRatio,
+          )
+          const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
+            source,
+            this.stageFloor(source, "real", metrics.minProfitFactor),
+            minimumSampleCount,
+          )
+          const performance = resolveBlockProfitFactorDecision({
+            defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
+            configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
+            normalProfitFactor: blockNormalProfitFactor,
+            observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
+              ? ownWindow.positionCostRatio
+              : undefined,
+            sampleCount: Number(ownWindow?.positionCostRatioCount || 0),
+            minimumSampleCount,
+          })
+          const blockObservedProfitFactor = performance.observedProfitFactor
+          const blockMinimumProfitFactor = performance.effectiveMinimumProfitFactor
+          const blockProfitFactorDifference = performance.profitFactorDifference
+          const blockObservedDrawdown = performance.comparisonAvailable && Number(ownWindow?.avgDDT) > 0
+            ? Number(ownWindow?.avgDDT)
+            : (source.avgDrawdownTime || 0) + blockConfig.ddtBias
+          const passesPerformance =
+            (ownWindow?.blockDecision === undefined || ownWindow.blockDecision.state === "qualified") && performance.passesProfitFactor &&
+            blockObservedDrawdown <= metrics.maxDrawdownTime
+          return { setKey, ownWindow, lifecycle, blockEffectiveIncrementStep, blockVolumeIncrementRatio, blockCalculatedVolumeMultiplier, blockConfiguredMinimumProfitFactor, blockNormalProfitFactor, performance, blockObservedProfitFactor, blockMinimumProfitFactor, blockProfitFactorDifference, blockObservedDrawdown, passesPerformance }
+      }
       for (const source of sourceBatch) {
+        // One Block count per Real Set: the passing count with the highest own PF (walk-forward measured: every
+        // count as its own Set multiplied Real orders ~30x and lowered Live PF). Active counts always stay.
+        let bestCount = 0
+        if (this._coordinationSettings.blockBestCountOnly !== false) {
+          let bestPf = Number.NEGATIVE_INFINITY
+          for (let blockCount = 1; blockCount <= maxStack; blockCount++) {
+            const candidate = evaluateBlockCount(source, blockCount)
+            if (candidate.passesPerformance && candidate.blockObservedProfitFactor > bestPf) {
+              bestPf = candidate.blockObservedProfitFactor
+              bestCount = blockCount
+            }
+          }
+        }
         for (let blockCount = 1; blockCount <= maxStack; blockCount++) {
-        const setKey = `${source.setKey}#block:${blockCount}`
-        const ownWindow = exactWindows.get(setKey)
-        const lifecycle = lifecycleStates.get(setKey)
-        const blockEffectiveIncrementStep = lifecycle?.incrementStep || 1
-        const blockVolumeIncrementRatio = calculateBlockVolumeIncrementRatio(
-          blockCount,
-          volumeRatio,
-          incrementSteps,
-          blockEffectiveIncrementStep,
-        )
-        // Count Sets share one physical target per symbol+direction:
-        // total = general volume × (1 + count × ratio).
-        const blockCalculatedVolumeMultiplier = calculateBlockVolumeMultiplier(
-          blockCount,
-          volumeRatio,
-          incrementSteps,
-          blockEffectiveIncrementStep,
-        )
-        const blockConfiguredMinimumProfitFactor = calculateBlockMinimumProfitFactor(
-          this.stageFloor(source, "real", metrics.minProfitFactor),
-          profitFactorRatio,
-          blockVolumeIncrementRatio,
-        )
-        const blockNormalProfitFactor = resolveBlockNormalProfitFactor(
-          source,
-          this.stageFloor(source, "real", metrics.minProfitFactor),
-          minimumSampleCount,
-        )
-        const performance = resolveBlockProfitFactorDecision({
-          defaultMinimumProfitFactor: this.stageFloor(source, "real", metrics.minProfitFactor),
-          configuredMinimumProfitFactor: blockConfiguredMinimumProfitFactor,
-          normalProfitFactor: blockNormalProfitFactor,
-          observedProfitFactor: ownWindow && ownWindow.positionCostRatioCount > 0
-            ? ownWindow.positionCostRatio
-            : undefined,
-          sampleCount: Number(ownWindow?.positionCostRatioCount || 0),
-          minimumSampleCount,
-        })
-        const blockObservedProfitFactor = performance.observedProfitFactor
-        const blockMinimumProfitFactor = performance.effectiveMinimumProfitFactor
-        const blockProfitFactorDifference = performance.profitFactorDifference
-        const blockObservedDrawdown = performance.comparisonAvailable && Number(ownWindow?.avgDDT) > 0
-          ? Number(ownWindow?.avgDDT)
-          : (source.avgDrawdownTime || 0) + blockConfig.ddtBias
+        const { setKey, ownWindow, lifecycle, blockEffectiveIncrementStep, blockVolumeIncrementRatio, blockCalculatedVolumeMultiplier, blockConfiguredMinimumProfitFactor, blockNormalProfitFactor, performance, blockObservedProfitFactor, blockMinimumProfitFactor, blockProfitFactorDifference, blockObservedDrawdown, passesPerformance } = evaluateBlockCount(source, blockCount)
         const isActive = activeKeys.has(setKey)
         const isPaused = unavailableKeys.has(setKey) && !isActive
-        const passesPerformance =
-          (ownWindow?.blockDecision===undefined||ownWindow.blockDecision.state==="qualified") && performance.passesProfitFactor &&
-          blockObservedDrawdown <= metrics.maxDrawdownTime
-        const emit = isActive || (strategyEnabled && blockObservedDrawdown <= metrics.maxDrawdownTime
+        const isBestCount = this._coordinationSettings.blockBestCountOnly === false || blockCount === bestCount
+        const emit = isActive || (strategyEnabled && isBestCount && blockObservedDrawdown <= metrics.maxDrawdownTime
           && (ownWindow?.blockDecision===undefined||ownWindow.blockDecision.state==="qualified")
           && (passesPerformance || lifecycle?.recovering === true) && !isPaused)
         const stats = countStats[blockCount - 1]
@@ -10883,7 +10923,8 @@ export class StrategyCoordinator {
                     })
                   : null
                 const protection = (
-                  specialProtection ?? activeOutbreakProtection ?? rangeProtection ?? (set.indicationType === "signal"
+                  specialProtection ?? activeOutbreakProtection ?? rangeProtection ??
+                  deriveDirectTypeProtection(set.indicationType) ?? (set.indicationType === "signal"
                     ? deriveProtectionFromSignalRisk(resolvedSignalRisk)
                     : null) ?? (set.indicationType === "trend"
                     // Same adaptive Trend target as the pseudo row that qualified the Set.
@@ -11491,9 +11532,11 @@ export class StrategyCoordinator {
                       takeProfitPct: bestEntry.rangeTakeProfitPct,
                     })
                   : null
+                const directProtection = deriveDirectTypeProtection(set.indicationType)
                 const tp = specialProtection?.takeProfitPct ??
                   activeProtection?.takeProfitPct ??
                   rangeProtection?.takeProfitPct ??
+                  directProtection?.takeProfitPct ??
                   signalProtection?.takeProfitPct ??
                   adaptiveTrendTp ??
                   positionCostProtection.takeProfitPct
@@ -11508,6 +11551,7 @@ export class StrategyCoordinator {
                     specialProtection?.stopLossPct ??
                     activeProtection?.stopLossPct ??
                     rangeProtection?.stopLossPct ??
+                    directProtection?.stopLossPct ??
                     signalProtection?.stopLossPct ??
                     positionCostProtection.stopLossPct
 

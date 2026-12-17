@@ -212,6 +212,7 @@ __tests__/unit/direct-trade-shadow-warming.test.ts
 __tests__/unit/direct-trade-stats-ui-contract.test.ts
 __tests__/unit/direct-trade-status-accounting.test.ts
 __tests__/unit/direct-trade-volume-factor.test.ts
+__tests__/unit/direct-type-protection.test.ts
 __tests__/unit/direction-fail-closed.test.ts
 __tests__/unit/directional-evaluation.test.ts
 __tests__/unit/dispatch-blocked-reasons-visible.test.ts

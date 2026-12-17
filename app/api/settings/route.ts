@@ -397,7 +397,9 @@ function getDefaultSettings(): Record<string, any> {
     normalEnabled: true,
     axisEnabled: true,
     blockAdjustment: true,
-    variantBlockEnabled: true,
+    // Off by default: Block lowered Live PF in two of three walk-forward windows even as one best count per Real Set
+    // (docs/PROJECT-CONTINUATION.md 2026-12-17). blockBestCountOnly applies when it is turned on.
+    variantBlockEnabled: false,
     // Operator specification: 0.1 to 2.0 in steps of 0.1, default 0.2. The
     // previous default of 1.0 was five times that, and the coordinator clamped
     // the field to 0.25-3.0 so the configurable low end was unreachable.
@@ -423,6 +425,9 @@ function getDefaultSettings(): Record<string, any> {
     // with the 15x variant ceiling their nominal multipliers now reach the
     // venue instead of being truncated.
     blockMaxStack: BLOCK_COUNT_MAX,
+    // One Block count per Real Set (the best passing one): every count as its own Set multiplied Real orders
+    // about 30x and lowered Live PF in the walk-forward sim; the best count kept Live positive with the guard.
+    blockBestCountOnly: true,
     blockPauseCountRatio: 1,
     blockActiveRealEnabled: true,
     blockActiveLiveEnabled: true,

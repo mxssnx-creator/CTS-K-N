@@ -1,3 +1,58 @@
+## 2026-12-17 — Range bands work, direct-type geometry, confirmed join on, Block off by default
+
+**Walk-forward data.** 25 symbols, 5m/15m/1h, normal / trailing-fixed / trailing-dynamic, 2 warm-up days, cost 0.08.
+A = Dec 1-6, B = Dec 6-11, C = Dec 10 17:00-Dec 13 (held out, tuned on nothing). PF from join = a fresh order at the
+moment the position joins the lane Set, what Live earns.
+
+**Range bands (micro / minimum / short).**
+- The sim counted every band twice and exited them without the profile; the engine placed PF-derived TP/SL (0.40/0.60)
+  on range Set positions instead of the band's own. Both fixed: `rangeStopLossPct` / `rangeTakeProfitPct` ride on the
+  Set entry and win over the PF geometry on Live and pseudo dispatch.
+- Exits from a high/low grid on both windows: micro and minimum TP 2 / SL 0.55 / 18 bars, short TP 1.2 / SL 0.55 /
+  18 bars, real position cost in the PnL. "intense" density now also needs RSI past the band level (it was a duplicate).
+- Range "normal" in A: PF 0.82 -> 1.14 (from join 0.94 -> 1.20). No band clears PF 1 in all three windows.
+
+**Direct indication types (direction, move, optimal, active, auto, trend).** The PF-derived geometry TP 0.40 / SL 0.60
+needs a ~68 % win rate at cost 0.08. Replay grid (4 symbols, both windows, worse window):
+
+| TP / SL | 0.4/0.6 | 0.8/0.6 | 1.2/0.6 | 2/0.6 | 2/1 | 3/1 | 4/1 | 6/2 |
+|---|---|---|---|---|---|---|---|---|
+| all direct types, A / B | 0.48/0.48 | 0.64/0.64 | 0.71/0.69 | 0.76/0.72 | 0.84/0.76 | 0.89/0.77 | 0.90/0.77 | 0.96/0.74 |
+
+`DIRECT_TYPE_PROTECTION` (TP 3 / SL 1, `deriveDirectTypeProtection`) is used on both dispatch paths and in the type
+measurement replays. Still below PF 1 on its own; stage selection does the rest.
+
+**Stage tactics, Live, PF from join (orders @ PF; guard = Live regime guard over the last 200 closes, on by default).**
+
+| Window | raw | T0 first valid mark | T3 confirmed join | T3 + guard | T3 + Block best count + guard |
+|---|---|---|---|---|---|
+| A | 0.94 | 6,358 @ 1.30 | 2,795 @ 1.65 | 1,654 @ 2.07 (+623) | 9,928 @ 2.41 (+3,718) |
+| B | 0.81 | 3,468 @ 0.58 | 2,148 @ 0.56 | 221 @ 0.33 (-42) | 2,028 @ 0.30 (-520) |
+| C held out | 0.71 | 312 @ 0.99 | 265 @ 1.19 | 232 @ 1.13 (+8) | 322 @ 1.07 (+7) |
+
+- No indication family / strategy is above PF 1 in all three windows; B is a regime where nothing in the book has an
+  edge (config edge persistence 0.26-0.34). "Every window positive" is not reachable with these indications; the guard
+  limits the B loss to 221 orders.
+- **Confirmed join on by default:** `laneJoinConfirmSeconds` 300 (one 5m bar). Over five measured windows it raised
+  Live join PF in three (1.38->1.98, 1.30->1.65, 0.99->1.19) and lowered it slightly in the two B-type ones
+  (0.55->0.48, 0.58->0.56).
+- **Block off by default** (`variantBlockEnabled` false). Every count 1..6 as its own Set multiplied Real orders ~30x
+  (Dec 1-6: 18k -> 4.9M) and lowered Live join PF (1.53 -> 1.34; C 0.99 -> 0.60). Tightened to one Block Set per Real
+  Set (`blockBestCountOnly`, default on: the passing count with the highest own PF; sim also at the stage floor) it
+  cuts Real orders 7x, but with the guard still lowers Live PF in B (0.33 -> 0.30, net -42 -> -520) and C (1.13 -> 1.07)
+  while raising A (2.07 -> 2.41, net +623 -> +3,718): its Live orders arrive in clusters faster than the guard's
+  200-close window reacts. Stored settings keep their value; turning it on uses the best-count rule.
+- **Axis:** Axis Sets made at Main never pass their own Last-N at Real in these windows, so they add Main orders only
+  and leave Live unchanged (Axis min PF 1.2 / 1.5 / 2 alike). Kept as is.
+- **Edge gates** (lifetime Set PF >= 1 with 8 samples at Main+, or Real+Live) starve Real/Live in every window; rejected.
+- **Relate** (volume step-up after k losses): for configs with last-60 PF > 1.1, the trade after >= 4 losses earned
+  PF 1.39-1.54 vs 1.16 after a win in A, but the same pool was PF 0.63 in B. It multiplies whatever edge a config has;
+  stays off by default, and if enabled use `activeStep` 4.
+
+Also: 5 stale jest suites updated (stage floor 1.1 defaults, indication counts, gate source); the Redis list-batch and
+outcome-ceiling suites need a running Redis and pass with one. x02 (BingX VST, 50 symbols) still needs the exchange
+keys and the server.
+
 ## 2026-12-12 — Live PF measured as a fresh order, halved stage Shorts, Live regime guard, Live lanes form again
 
 **Why stage PF looked high and Live earned less.** A position joins a Main/Real/Live lane Set once its mark is above 1

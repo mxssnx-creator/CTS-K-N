@@ -629,6 +629,8 @@ describe("Real-stage Block overlays", () => {
     expect(activeBySymbol.BTCUSDT).toEqual({ long: 2, short: 1 })
 
     const coordinator = new StrategyCoordinator(`${connectionId}-source-scope`) as any
+    // The full count matrix mode (blockBestCountOnly off); the default emits only the best count.
+    coordinator._coordinationSettings.blockBestCountOnly = false
     coordinator._coordinationSettings.variants.block = true
     coordinator._coordinationSettings.blockActiveRealEnabled = true
     coordinator._coordinationSettings.blockActiveLiveEnabled = false
@@ -1155,6 +1157,8 @@ describe("Real-stage Block overlays", () => {
   test("evaluates every regular Block count as an independent Real Set", async () => {
     const client = getRedisClient()
     const coordinator = new StrategyCoordinator(connectionId) as any
+    // The full count matrix mode (blockBestCountOnly off); the default emits only the best count.
+    coordinator._coordinationSettings.blockBestCountOnly = false
     coordinator._coordinationSettings.variants.block = true
     coordinator._coordinationSettings.blockMaxStack = 6
     coordinator._coordinationSettings.blockVolumeRatio = 1
@@ -1197,10 +1201,35 @@ describe("Real-stage Block overlays", () => {
     await client.del(`strategy_block_pf_stats:${connectionId}`)
   })
 
+  test("emits only the best passing Block count of a Real Set by default", async () => {
+    const coordinator = new StrategyCoordinator(`${connectionId}-best-count`) as any
+    expect(coordinator._coordinationSettings.blockBestCountOnly).toBe(true)
+    coordinator._coordinationSettings.variants.block = true
+    coordinator._coordinationSettings.blockMaxStack = 6
+    coordinator._coordinationSettings.blockVolumeRatio = 1
+    coordinator._coordinationSettings.blockProfitFactorRatio = 0.8
+    coordinator._coordinationSettings.blockPauseCountRatio = 1
+    coordinator._prevPosWindowValue = 25
+    const strongSource = { ...source("BTCUSDT:trend:long#axis:p4_l1_c1_opos_dlong_u0", "long"), avgProfitFactor: 100 }
+
+    const overlays = await coordinator.buildIndependentBlockCountOverlaysForReal(
+      "BTCUSDT",
+      [strongSource],
+      { minProfitFactor: 1.2, maxDrawdownTime: 240, confidence: 0.5, description: "test" },
+      undefined,
+      new Set(),
+    ) as StrategySet[]
+
+    // Cold start: every count passes at the same PF, so the lowest count is the best one.
+    expect(overlays.map((set) => set.blockCount)).toEqual([1])
+  })
+
   test("evaluates the complete Block matrix while rotating a bounded materialization batch", async () => {
     const rotatingConnectionId = `${connectionId}-rotating-block-batch`
     const client = getRedisClient()
     const coordinator = new StrategyCoordinator(rotatingConnectionId) as any
+    // The full count matrix mode (blockBestCountOnly off); the default emits only the best count.
+    coordinator._coordinationSettings.blockBestCountOnly = false
     coordinator._coordinationSettings.variants.block = true
     coordinator._coordinationSettings.blockMaxStack = 2
     coordinator._coordinationSettings.blockVolumeRatio = 1
@@ -1265,6 +1294,8 @@ describe("Real-stage Block overlays", () => {
   test("recalculates every count immediately from changed PF and volume settings", async () => {
     const client = getRedisClient()
     const coordinator = new StrategyCoordinator(connectionId) as any
+    // The full count matrix mode (blockBestCountOnly off); the default emits only the best count.
+    coordinator._coordinationSettings.blockBestCountOnly = false
     coordinator._coordinationSettings.variants.block = true
     coordinator._coordinationSettings.blockMaxStack = 2
     coordinator._coordinationSettings.blockPauseCountRatio = 1
@@ -1303,6 +1334,8 @@ describe("Real-stage Block overlays", () => {
     const id = `${connectionId}-recovery-stats`
     const client = getRedisClient()
     const coordinator = new StrategyCoordinator(id) as any
+    // The full count matrix mode (blockBestCountOnly off); the default emits only the best count.
+    coordinator._coordinationSettings.blockBestCountOnly = false
     coordinator._coordinationSettings.variants.block = true
     coordinator._coordinationSettings.blockMaxStack = 6
     coordinator._coordinationSettings.blockIncrementSteps = 2

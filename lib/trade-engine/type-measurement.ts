@@ -146,7 +146,7 @@ export async function advanceTypeMeasurement(input: AdvanceTypeMeasurementInput)
     const firstNewBarMs = state ? state.lastBarMs + MINUTE_MS : Number.NaN
     const resumed = Boolean(state) &&
       firstNewBarMs - (ENGINE_STAGE_HISTORY_MINUTES - 1) * MINUTE_MS >= firstBarMs
-    const { deriveAdaptiveTrendProtection, deriveProtectionFromProfitFactor } = await import("@/lib/strategy-coordinator")
+    const { deriveAdaptiveTrendProtection, deriveDirectTypeProtection, deriveProtectionFromProfitFactor } = await import("@/lib/strategy-coordinator")
     const { context } = input
     const result = await replayDirectIndicationTypes({
       symbol: input.symbol,
@@ -158,7 +158,7 @@ export async function advanceTypeMeasurement(input: AdvanceTypeMeasurementInput)
       indicationSettings: context.indicationSettings,
       // The dispatch path's protection for a direct indication row.
       protectionFor: ({ type, profitFactor, row }) => {
-        const protection = (type === "trend"
+        const protection = deriveDirectTypeProtection(type) ?? (type === "trend"
           ? deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, context.positionCostPct)
           : null) ?? deriveProtectionFromProfitFactor(profitFactor, context.positionCostPct)
         return { takeProfitPct: protection.takeProfitPct, stopLossPct: protection.stopLossPct }
@@ -340,7 +340,7 @@ export async function backfillTypeMeasurement(input: TypeMeasurementBackfillInpu
   let counts = await readCounts()
   let hours = 0
   let closes = 0
-  const { deriveAdaptiveTrendProtection, deriveProtectionFromProfitFactor } = await import("@/lib/strategy-coordinator")
+  const { deriveAdaptiveTrendProtection, deriveDirectTypeProtection, deriveProtectionFromProfitFactor } = await import("@/lib/strategy-coordinator")
   const { context } = input
   for (let endMs = input.beforeMs; input.beforeMs - endMs < maxMs; endMs -= stepMs) {
     if (buckets.every((bucket) => counts[bucket] >= minCount)) break
@@ -358,7 +358,7 @@ export async function backfillTypeMeasurement(input: TypeMeasurementBackfillInpu
       holdSettings: getEngineTimings(),
       indicationSettings: context.indicationSettings,
       protectionFor: ({ type, profitFactor, row }) => {
-        const protection = (type === "trend"
+        const protection = deriveDirectTypeProtection(type) ?? (type === "trend"
           ? deriveAdaptiveTrendProtection(row?.metadata?.adaptiveTpRange?.factors, context.positionCostPct)
           : null) ?? deriveProtectionFromProfitFactor(profitFactor, context.positionCostPct)
         return { takeProfitPct: protection.takeProfitPct, stopLossPct: protection.stopLossPct }
