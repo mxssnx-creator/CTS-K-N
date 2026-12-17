@@ -1,5 +1,5 @@
 import blockVolume from "@/lib/block-volume-ratio.cjs"
-import { deriveAxisTrades, deriveBlockTrades } from "@/lib/historic-test-family-derivations"
+import { deriveAxisTrades, deriveBlockTrades, deriveLiveAxisTrades, liveAxisAdmission } from "@/lib/historic-test-family-derivations"
 
 const t = (r: number, i = 0) => ({ signedResultR: r, openedAt: 1_000 + i, closedAt: 2_000 + i })
 const results = (rows: Array<{ signedResultR: number }>) => rows.map((r) => Number(r.signedResultR.toFixed(6)))
@@ -146,5 +146,53 @@ describe("each Block count is an independent config", () => {
       { volumeRatio: 1, incrementSteps: 3, maxStack: 3, fixedCount: 2 },
     )
     expect(recovering[3].signedResultR).toBeCloseTo(15, 10) // 5 x (1 + 2 x 1)
+  })
+})
+
+describe("live Axis admission (expandAxisSets): per Set, closed results only, PositionCost ratio gate", () => {
+  // Result R = 2 is a ratio of 1.2; R = -2 is 0.8. The live gate is 1.1.
+  const seq = (values: number[]) => values.map((r, i) => ({ signedResultR: r, openedAt: i * 10, closedAt: i * 10 + 5 }))
+
+  test("an entry needs prev closed results; before that nothing is admitted", () => {
+    const admit = liveAxisAdmission(seq([2, 2, 2, 2, 2]), { prev: [4] })
+    expect(admit).toEqual([false, false, false, false, true])
+  })
+
+  test("the mean ratio of the last prev results must reach the gate", () => {
+    // Four +2 results (ratio 1.2) then four -2 (0.8): after the losses the mean falls below 1.1 and entries stop.
+    const admit = liveAxisAdmission(seq([2, 2, 2, 2, -2, -2, -2, -2, 0, 0]), { prev: [4] })
+    expect(admit.slice(4, 6)).toEqual([true, true]) // last four still +2,+2,+2,+2 then +2,+2,+2,-2 (mean 1.1)
+    expect(admit[8]).toBe(false)
+    expect(admit[9]).toBe(false)
+  })
+
+  test("a trade that is still open is not a result", () => {
+    const rows = [
+      { signedResultR: 2, openedAt: 0, closedAt: 5 },
+      { signedResultR: 2, openedAt: 1, closedAt: 100 }, // closes after the last entry opens
+      { signedResultR: 2, openedAt: 20, closedAt: 25 },
+    ]
+    // With prev 2 the third entry has only one closed result (the second trade is open), so it is not admitted.
+    expect(liveAxisAdmission(rows, { prev: [2] })).toEqual([false, false, false])
+  })
+
+  test("any live prev window that clears the gate admits the entry", () => {
+    // Older results are poor, the newest four are strong: prev 4 passes while prev 12 does not.
+    const rows = seq([...Array(8).fill(-2), 3, 3, 3, 3, 0])
+    const admit = liveAxisAdmission(rows)
+    expect(admit[12]).toBe(true)
+    expect(liveAxisAdmission(rows, { prev: [12] })[12]).toBe(false)
+  })
+
+  test("the last-N tag selects the pos or neg Set", () => {
+    const rows = seq([2, 2, 2, 2, -1, 0])
+    expect(liveAxisAdmission(rows, { prev: [4], outcome: { last: 1, sign: "neg" } })[5]).toBe(true)
+    expect(liveAxisAdmission(rows, { prev: [4], outcome: { last: 1, sign: "pos" } })[5]).toBe(false)
+  })
+
+  test("deriveLiveAxisTrades returns the admitted rows with their timestamps", () => {
+    const out = deriveLiveAxisTrades(seq([2, 2, 2, 2, 2]), { prev: [4] })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toEqual({ signedResultR: 2, openedAt: 40, closedAt: 45 })
   })
 })
