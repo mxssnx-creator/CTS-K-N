@@ -24,6 +24,7 @@
  */
 import blockVolume from "@/lib/block-volume-ratio.cjs"
 import type { HistoricTestTrade } from "@/lib/historic-test-scoring"
+import { PREVIOUS_POSITION_MIN_PF_RATIO, signedResultRToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
 
 export interface BlockDerivationParams {
   /** Additive volume ratio per block count. */
@@ -334,4 +335,72 @@ export function deriveAxisTrades(
     if (admit) admitted.push({ signedResultR: Number(trade?.signedResultR) || 0, openedAt: trade?.openedAt, closedAt: trade?.closedAt })
   }
   return admitted
+}
+
+/** The live Axis windows (`AXIS_PREV` / `AXIS_LAST` in lib/strategy-coordinator.ts). */
+export const LIVE_AXIS_PREV = Object.freeze([4, 6, 8, 10, 12])
+export const LIVE_AXIS_LAST = Object.freeze([1, 2, 3, 4])
+
+export interface LiveAxisParams {
+  /** `prev` windows; an entry is admitted when at least one of them clears the gate. */
+  prev?: readonly number[]
+  /** Mean PositionCost ratio the `prev` window must reach (live: PREVIOUS_POSITION_MIN_PF_RATIO). */
+  gate?: number
+  /** When set, only entries whose last-`last` mean result has this sign are admitted (live tags each Set pos or neg). */
+  outcome?: { last: number; sign: "pos" | "neg" }
+}
+
+/**
+ * Which entries of ONE parent Set (one symbol, type and direction) the live Axis would open a Set for.
+ *
+ * Live definition (`expandAxisSets`): for each `prev`, the mean PositionCost ratio of the Set's last `prev`
+ * closed results must reach the gate; each surviving Set is tagged "pos" or "neg" from the mean result of its
+ * last `last` closed results. Only results whose trade had closed when the entry opened count. A bucket with
+ * fewer than `prev` closed results has no row for that `prev`.
+ *
+ * `baseline` must be one bucket. Results are in PositionCost units (`signedResultR`), so a close's ratio is
+ * `signedResultRToMainTradePfRatio(R)`. Returns, for each baseline row in order, whether any live Axis Set admits it.
+ */
+export function liveAxisAdmission(baseline: readonly HistoricTestTrade[], params: LiveAxisParams = {}): boolean[] {
+  const prevs = [...(params.prev ?? LIVE_AXIS_PREV)].filter((value) => Number.isInteger(value) && value > 0)
+  const gate = Number.isFinite(Number(params.gate)) ? Number(params.gate) : PREVIOUS_POSITION_MIN_PF_RATIO
+  const rows = baseline || []
+  const order = rows
+    .map((trade, index) => ({
+      index,
+      openedAt: Number.isFinite(Number(trade?.openedAt)) ? Number(trade?.openedAt) : -Infinity,
+      closedAt: Number.isFinite(Number(trade?.closedAt)) ? Number(trade?.closedAt) : Number(trade?.openedAt) || -Infinity,
+    }))
+  const byClose = [...order].sort((a, b) => a.closedAt - b.closedAt || a.index - b.index)
+  const admitted = new Array<boolean>(rows.length).fill(false)
+  const closed: number[] = [] // exit-time ascending; the newest result is last
+  let released = 0
+  for (const entry of [...order].sort((a, b) => a.openedAt - b.openedAt || a.index - b.index)) {
+    while (released < byClose.length && byClose[released].closedAt <= entry.openedAt && byClose[released].index !== entry.index) {
+      closed.push(Number(rows[byClose[released].index]?.signedResultR) || 0)
+      released++
+    }
+    const outcome = params.outcome
+    if (outcome) {
+      if (closed.length < outcome.last) continue
+      let mean = 0
+      for (let i = 0; i < outcome.last; i++) mean += closed[closed.length - 1 - i]
+      if ((mean / outcome.last >= 0 ? "pos" : "neg") !== outcome.sign) continue
+    }
+    for (const prev of prevs) {
+      if (closed.length < prev) continue
+      let ratio = 0
+      for (let i = 0; i < prev; i++) ratio += signedResultRToMainTradePfRatio(closed[closed.length - 1 - i])
+      if (ratio / prev >= gate) { admitted[entry.index] = true; break }
+    }
+  }
+  return admitted
+}
+
+/** The baseline rows the live Axis admits, for one bucket. */
+export function deriveLiveAxisTrades(baseline: readonly HistoricTestTrade[], params: LiveAxisParams = {}): HistoricTestTrade[] {
+  const admit = liveAxisAdmission(baseline, params)
+  return (baseline || []).filter((_, index) => admit[index]).map((trade) => ({
+    signedResultR: Number(trade?.signedResultR) || 0, openedAt: trade?.openedAt, closedAt: trade?.closedAt,
+  }))
 }
