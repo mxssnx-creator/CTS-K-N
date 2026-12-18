@@ -4,7 +4,7 @@
   "sourceTreeBeforeHandoffCommit": "12d17a009acdc84086a66fe46117c9d13e91223e",
   "sourceRevisionTimestamp": "2026-12-18T13:49:09+01:00",
   "workingTreeChangesIncluded": true,
-  "workingTreeStatusEntryCount": 18,
+  "workingTreeStatusEntryCount": 25,
   "nodeRequirement": ">=20.16",
   "packageManager": "pnpm@10.28.1",
   "framework": {
@@ -13,7 +13,7 @@
     "typescript": "^5.8.3"
   },
   "counts": {
-    "projectFilesExcludingGeneratedManifests": 2406,
+    "projectFilesExcludingGeneratedManifests": 2413,
     "apiRoutes": 309,
     "apiMethods": 398,
     "uiPages": 42,
