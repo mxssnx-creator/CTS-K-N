@@ -1,3 +1,4 @@
+import { strategyFor } from './partials.mjs'
 import { initialRelate, multiplier, settleRelate } from './relate.mjs'
 import { trails, TrailSelector } from './trailing.mjs'
 import { SettledPolicy, methods } from './settled.mjs'
@@ -328,6 +329,8 @@ export class ExecutionPipeline {
   #edge
   #steps
   #pause
+  #strategy
+  #sizing
   #relate
   #trail
   constructor(policy, edge = { minSamples: 12, minPf: 1.1 }) {
@@ -335,12 +338,14 @@ export class ExecutionPipeline {
     if (!Array.isArray(steps) || steps.length !== 4 || steps[0] !== 0 ||
         Array.from(steps).some((v,i) => !Number.isFinite(v) || (i && v < steps[i-1])))
       throw Error('Expected four nondecreasing floor increments starting at zero')
+    this.#strategy = strategyFor(policy.sizing)
+    this.#sizing = policy.sizing
     this.#pause = policy.pause !== false
     this.#steps = [...steps]
     this.#relate = policy.sizing === 'relate' || policy.relate === true
     this.#trail = policy.trailing ?? 'off'
     if (!['off','auto',...trails.map(p=>p.name)].includes(this.#trail)) throw Error('Unknown trailing mode')
-    this.#mirror = new ExecutionMirror(policy.sizing === 'relate' ? {...policy, sizing:'unit'} : policy)
+    this.#mirror = new ExecutionMirror(this.#strategy || policy.sizing === 'relate' ? {...policy, sizing:'unit', scope:'set'} : policy)
     this.#edge = edge && { ...edge }
   }
   open(meta, floor, volume = 1, context = null) {
@@ -348,17 +353,19 @@ export class ExecutionPipeline {
     if (!(Number.isFinite(volume) && volume > 0 && volume <= Number.MAX_VALUE / 2))
       throw Error('Invalid volume')
     if (!this.#books.has(key)) this.#books.set(key,
-      { floor, book: new StageBook(this.#steps.map(step => floor + step), this.#edge, { relate: this.#relate, pause: this.#pause }), selector: new TrailSelector() })
+      { floor, book: new StageBook(this.#steps.map(step => floor + step), this.#edge, { relate: this.#relate, pause: this.#pause, strategy:this.#strategy }), selector: new TrailSelector() })
     const state = this.#books.get(key)
     if (state.floor !== floor) throw Error('Use a new set after a floor change')
     const id = ++this.#id
-    const counts = state.book.open(id)
+    const counts = state.book.open(id,this.#strategy ? volume : 1)
+    const stageFactor=state.book.stageFactor(id)
     const relateFactor = state.book.relateFactor(id)
     const trailing = this.#trail === 'auto' ? state.selector.choose() : this.#trail
     this.#positions.set(id, { state, trailing, admitted: counts[3] > 0 })
-    const intent = this.#mirror.admit({ id, meta, floor: floor + this.#steps[3], volume, context, relateFactor, validated: counts[3] > 0 })
-    return { id, counts, relateFactor, trailing, intent: intent && Object.freeze({
-      ...intent, relateFactor, trailing, sizing: this.#relate ? 'relate+' + intent.sizing : intent.sizing }) }
+    const intent = this.#mirror.admit({ id, meta, floor: floor + this.#steps[3], volume:volume*stageFactor, context, relateFactor, validated: counts[3] > 0 })
+    return { id, counts, stageFactor, relateFactor, trailing, intent: intent && Object.freeze({
+      ...intent, stageFactor, relateFactor, trailing,
+      sizing: (this.#relate ? 'relate+' : '') + (this.#strategy ? this.#sizing : intent.sizing) }) }
   }
   settleBatch(closes) {
     if (closes.some(x => !Number.isFinite(x.net))) throw Error('Invalid return')
