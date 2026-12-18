@@ -82,7 +82,7 @@ export function planRelate(settings: RelateSettings, keys: Record<RelateSource, 
   const requested = weightedRelateAllocation(levels.get("config") ?? null, settings,
     settings.scope, settings.volumeFactors, source => levels.get(source) ?? null)
   if (requested <= 1) return { trials, multiplier: requested }
-  const exact = windows.get(keys.config)
+  const exact = windows?.get(keys.config)
   const limit = exact ? autoRelateLimit(exact.recent, settings).multiplier : 1
   return { trials, multiplier: Math.min(requested, limit) }
 }
