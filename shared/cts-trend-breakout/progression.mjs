@@ -1,3 +1,4 @@
+import { initialPartial, partialEntry, partialClose } from './partials.mjs'
 import { initialRelate, multiplier, settleRelate } from './relate.mjs'
 // Signed, disjoint, newest Last or Pause then Short then Long.
 const shorts = [0, 4, 8, 12, -4, -8]
@@ -18,13 +19,15 @@ const base = [10, 20, 30, 40, 50], child = [0, 12, 24]
 export const originalGrids = Object.freeze([base, child, child].map(x => grid(x, 'Last')).concat([final]))
 export const grids = Object.freeze([base, child, child].map((x, i) =>
   Object.freeze([...originalGrids[i], ...grid(x, 'Pause')])).concat([final]))
+export const axisGrids = Object.freeze([[20,12],[12,0],[12,0]].map(([long,short]) =>
+  Object.freeze([Object.freeze({long,short,last:0,type:'Last',id:[long,short,0].join('/')})])).concat([final]))
 const retention = [68, 42, 42, 24]
 export const stages = ['Base', 'Main', 'Real', 'Final']
 
 // Compile once per grid. Each latest-window condition and each Short block
 // gates its entire subtree. No per-order Cartesian product is materialized.
 const plans = new Map()
-for (const grid of new Set([...originalGrids, ...grids])) {
+for (const grid of new Set([...originalGrids, ...grids, ...axisGrids])) {
   const groups = new Map()
   for (const p of grid) {
     const key = p.type + p.last
@@ -117,9 +120,15 @@ export class StageBook {
   #edge
   #grids
   #relate
-  constructor(floors, edge = null, { pause = true, relate = false } = {}) {
+  #axis
+  #blocks
+  constructor(floors, edge = null, { pause = true, relate = false, strategy = null } = {}) {
     this.#relate = relate
-    this.#grids = pause ? grids : originalGrids
+    this.#axis = strategy === 'axis'
+    this.#blocks = strategy === 'block' ? [1,2,3,4,5,6] :
+      Number.isInteger(strategy) && strategy>=1 && strategy<=6 ? [strategy] : null
+    if(strategy!==null && !this.#axis && !this.#blocks) throw Error('Invalid stage strategy')
+    this.#grids = this.#axis ? axisGrids : pause ? grids : originalGrids
     if (edge && (!Number.isSafeInteger(edge.minSamples) || edge.minSamples < 1 ||
         !Number.isFinite(edge.minPf) || edge.minPf < 1)) throw Error('Invalid Edge settings')
     this.#edge = edge && { minSamples: edge.minSamples, minPf: edge.minPf }
@@ -136,11 +145,17 @@ export class StageBook {
     // Every path reaching the same immutable snapshot has the same decision.
     // Sum multiplicities before advancing it, then split idle paths by reference.
     const initial = empty()
-    let allocated = 0
+    const units = [0,0,0,0]
+    const seeds = new Map()
+    const seed = kind => {
+      if(!seeds.has(kind)) seeds.set(kind,{...empty(), partial:initialPartial(kind), entries:new Map()})
+      return seeds.get(kind)
+    }
+    let allocated = 0, scale = 1
     const terminal = { pending: new Map(), state: initialRelate }
     const admitLeaf = (map, prior, weight) => {
       const {state} = prior
-      allocated += weight * multiplier(state.plan, state.losses)
+      allocated += weight * scale * multiplier(state.plan, state.losses)
       if (!map.has(prior)) map.set(prior, { state, pending: new Map(prior.pending).set(id,state.losses) })
       return map.get(prior)
     }
@@ -158,19 +173,30 @@ export class StageBook {
     for (let depth = 0; depth < 4 && inputs.size; depth++) {
       const outputs = new Map(), grid = this.#grids[depth], row = this.#stats[depth]
       for (const [node, { next, weight }] of inputs) {
-        if (measured) row.evaluated += weight * grid.length
+        const blocks = depth===2 && this.#blocks
+        const copies = blocks ? blocks.length : 1
+        scale=1
+        if(node.partial) {
+          const entry=partialEntry(node.partial)
+          next.entries=new Map(node.entries).set(id,entry)
+          scale=entry.ratio
+        }
+        if(depth) units[depth-1]+=weight*scale
+        if (measured) row.evaluated += weight * grid.length * copies
         const edge = this.#edge
         if (edge && (node.samples < edge.minSamples || node.gp <= node.gl ||
           node.gp < edge.minPf * node.gl)) continue
         if (depth === 3 && node.history.length < 12) continue
         const accepted = new Set()
         next.clock = matchGrid(grid, node.history.length, i => node.history[i], this.#floors[depth], (p, g, l) => {
-          accepted.add(p.id)
+          if(blocks) for(const n of blocks) accepted.add(n+':'+p.id)
+          else accepted.add(p.id)
           if (measured) {
-            row.validationGain += weight * g
-            row.validationLoss += weight * l
+            row.validationGain += weight * copies * g
+            row.validationLoss += weight * copies * l
           }
         }, node.clock, node.runStart)
+        if(depth===3) units[3]+=weight*accepted.size*scale
         counts[depth] += weight * accepted.size
         if (measured) row.passed += weight * accepted.size
         if (!accepted.size || (depth === 3 && !this.#relate)) continue
@@ -186,16 +212,30 @@ export class StageBook {
               child: send(outputs, group.child, weight * admitted.length) })
           }
         }
-        if (accepted.size) groups.push({ keys: [...accepted],
-          child: send(outputs, depth === 3 ? terminal : initial, weight * accepted.size) })
+        if (accepted.size && blocks) {
+          const buckets=new Map()
+          for(const key of accepted){
+            const n=Number(key[0])
+            if(!buckets.has(n)) buckets.set(n,[])
+            buckets.get(n).push(key)
+          }
+          for(const [n,keys] of buckets)
+            groups.push({keys,child:send(outputs,seed(n),weight*keys.length)})
+        } else if (accepted.size) groups.push({ keys: [...accepted],
+          child: send(outputs, depth === 3 ? terminal : this.#axis ? seed('axis') : initial, weight * accepted.size) })
         next.groups = groups
       }
       inputs = outputs
     }
     this.#root = root
-    const factor = this.#relate && counts[3] ? Math.min(2,allocated / counts[3]) : 1
-    this.#active.set(id, { volume, measured, counts, factor })
+    const factor = this.#relate && units[3] ? Math.min(2,allocated / units[3]) : 1
+    this.#active.set(id, { volume, measured, counts, factor, units })
     return [...counts]
+  }
+
+  stageFactor(id) {
+    const row=this.#active.get(id)
+    return row?.counts[3] ? row.units[3]/row.counts[3] : 1
   }
 
   relateFactor(id) { return this.#active.get(id)?.factor }
@@ -219,15 +259,22 @@ export class StageBook {
       }
       const pending = new Set(node.pending)
       pending.delete(id)
+      const entry=node.entries?.get(id)
+      const cash=entry ? net*entry.ratio : net
       const next = { pending, clock: node.clock,
-        runStart: Math.sign(net) === Math.sign(node.history[0]) ? node.runStart : node.samples,
+        runStart: Math.sign(cash) === Math.sign(node.history[0]) ? node.runStart : node.samples,
         samples: node.samples + 1,
-        gp: node.gp + Math.max(net, 0), gl: node.gl + Math.max(-net, 0), history: [net, ...node.history.slice(0, retention[depth] - 1)],
+        gp: node.gp + Math.max(cash, 0), gl: node.gl + Math.max(-cash, 0), history: [cash, ...node.history.slice(0, retention[depth] - 1)],
         groups: node.groups.map(g => g.child.pending.has(id)
           ? { keys: g.keys, child: settle(g.child, depth + 1) } : g) }
+      if(entry){
+        next.entries=new Map(node.entries)
+        next.entries.delete(id)
+        next.partial=partialClose(node.partial,entry,net)
+      }
       // With no Relate overlay there is no state below Final. Equal settled
       // snapshots can share storage until a future open splits them again.
-      if (depth === 3 && !this.#relate && !pending.size) {
+      if (depth === 3 && !node.partial && !this.#relate && !pending.size) {
         const key = [next.samples,next.gp,next.gl,...next.history].join(',')
         const same = finalStates.get(key)
         if (same) {
@@ -244,9 +291,9 @@ export class StageBook {
     if (order.measured) order.counts.forEach((n, d) => {
       const row = this.#stats[d]
       row.closed += n
-      row.volume += n * order.volume
-      row.gain += n * Math.max(0, net)
-      row.loss += n * Math.max(0, -net)
+      row.volume += order.units[d] * order.volume
+      row.gain += order.units[d] * Math.max(0, net)
+      row.loss += order.units[d] * Math.max(0, -net)
     })
     return true
   }
@@ -259,7 +306,9 @@ export class StageBook {
     }
     if (node.state) return { plan: node.state.plan, losses: node.state.losses,
       history: node.state.history.map(row => ({...row})), pending: [...node.pending.keys()] }
-    return { history: [...node.history], pending: [...node.pending] }
+    return { history: [...node.history], pending: [...node.pending],
+      ...(node.partial ? { kind:node.partial.kind, low:node.partial.low, high:node.partial.high,
+        next:partialEntry(node.partial).ratio, samples:node.samples } : {}) }
   }
 
   report() {

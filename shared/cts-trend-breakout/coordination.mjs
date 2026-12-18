@@ -54,7 +54,7 @@ function record(row, net, size, legs) {
   row.dd = Math.max(row.dd, row.peak - row.net)
 }
 
-// One invocation per exact config, market, direction, fold, cost and gate.
+// Historical post-Final control only. study() uses the stage engines below.
 // Sizing reads only prior accepted unit closes. It cannot change qualification.
 export function coordinate(tape, indices, from, cost, fills) {
   const rows = { normal: summary(), axis: summary(), relate: summary(), drawdown: summary(), stacked: summary() }
@@ -117,7 +117,24 @@ export function study(tape, fold, cost, floor, policy, context) {
       }
       const { indices, lanes } = batch(series, fold, cost, floor, { ...settings, trace: true })
       const books = coordinate(series, indices, fold[1], cost, mode === 'dca' ? fills : undefined)
-      results[key] = { lanes, books }
+      // Axis always uses its own grid. Block retains this policy up to Real.
+      const axis=batch(series,fold,cost,floor,{edge:settings.edge,floorSteps:settings.floorSteps,sizing:'axis',trace:true})
+      const block=batch(series,fold,cost,floor,{...settings,sizing:'block',trace:true})
+      function sized(run){
+        const row=summary()
+        for(const [j,id] of run.indices.entries()){
+          const [entry,,gross]=series[id]
+          if(entry<fold[1])continue
+          const fill=mode==='dca'?fills[id]:null
+          record(row,gross-cost,run.factors[j]*(fill?.notional??1),fill?.legs??0)
+        }
+        row.pf=pf(row.gain,row.loss)
+        return row
+      }
+      books.axis=sized(axis)
+      books.block=sized(block)
+      for(const [n,run] of Object.entries(block.byCount))books['block'+n]=sized(run)
+      results[key] = { lanes, books, axisStages:axis.lanes, blockStages:block.lanes }
     }
   }
   return { results }
