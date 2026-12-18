@@ -60,3 +60,54 @@ export function recoveryQualified(trials: readonly RelateTrial[], step: number, 
     cohort.sizedGain > cohort.sizedLoss && cohort.sizedGain >= cohort.sizedLoss * minPF &&
     cohort.drawdown <= cohort.sizedGain * maxDrawdownRatio)
 }
+
+/** Independently cap the requested addition from the exact set's own
+ * newest-first return tape. Never authorizes an entry or bypasses recovery. */
+export function autoRelateLimit(recent: readonly (number | undefined)[],
+  policy: { steps: number; activeStep?: number; ratio: number; maxMultiplier: number; minTrades: number; lastN: number }) {
+  const count = Math.min(recent.length, policy.lastN)
+  const base = { ratio: 0, skip: 0, multiplier: 1 }
+  if (count < policy.minTrades || count < 12) return base
+  // Exclude the current loss run from calibration so its plan stays fixed.
+  let run = 0
+  while (run < count && (recent[run] ?? NaN) <= 0) run++
+  if (!run || count - run < 12) return base
+  const rows: {step: number; value: number}[] = []
+  let step = 0
+  for (let i = count - 1; i >= run; i--) {
+    const value = recent[i]
+    if (value === undefined || !Number.isFinite(value)) return base
+    rows.push({step,value})
+    step = value > 0 ? 0 : value < 0 ? Math.min(policy.steps, step + 1) : step
+  }
+  // A verified recovery series may predate this narrower return window.
+  // With no comparable runs, retain the lower legacy increment after the caller's exact recovery gate.
+  if (!rows.some(row => row.step > 0)) {
+    const ratio = Math.min(.2,policy.ratio)
+    return {ratio, skip:0, multiplier:Math.min(policy.maxMultiplier,(1 + ratio) ** consecutiveLosses(recent,policy.steps))}
+  }
+  let best = base, bestScore = 0
+  const losses = consecutiveLosses(recent, policy.steps)
+  for (let skip = Math.max(0, (policy.activeStep ?? 0) - 1); skip <= Math.min(6, policy.steps - 1); skip++) {
+    for (const ratio of [.05,.1,.2,.4,.6]) {
+      if (ratio > policy.ratio) continue
+      let extra = 0, first = 0, downside = 0, observations = 0
+      for (let i = 0; i < rows.length; i++) {
+        const {step,value} = rows[i]
+        const added = Math.min(policy.maxMultiplier - 1, ratio * Math.max(0, step - skip))
+        const pnl = value * added
+        extra += pnl
+        if (pnl < 0) downside += pnl * pnl
+        if (added > 0) observations++
+        if (i + 1 === Math.floor(rows.length / 2)) { first = extra; extra = 0 }
+      }
+      if (observations < 6 || first <= 0 || extra <= 0) continue
+      const score = Math.min(first, extra) - Math.sqrt(downside)
+      if (score > bestScore && Number.isFinite(score)) {
+        bestScore = score
+        best = {skip,ratio,multiplier:Math.min(policy.maxMultiplier,1 + ratio * Math.max(0, losses - skip))}
+      }
+    }
+  }
+  return best
+}

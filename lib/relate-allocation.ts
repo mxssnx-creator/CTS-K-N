@@ -1,6 +1,6 @@
 import { normalizeRelateFactors, RELATE_SOURCES, relateLossLevel, relateMultiplier, weightedRelateAllocation,
   type RelateScope, type RelateSource, type RelateVolumeFactors } from "@/shared/cts-relate/policy"
-import { consecutiveLosses, DEFAULT_RELATE_RECOVERY_DRAWDOWN, DEFAULT_RELATE_RECOVERY_TRADES,
+import { autoRelateLimit, consecutiveLosses, DEFAULT_RELATE_RECOVERY_DRAWDOWN, DEFAULT_RELATE_RECOVERY_TRADES,
   recoveryQualified, type RelateTrial } from "@/shared/cts-relate/recovery"
 
 export interface RelateSettings {
@@ -79,8 +79,12 @@ export function planRelate(settings: RelateSettings, keys: Record<RelateSource, 
         recoveryQualified(window.trials, step, before, 0, settings.recoveryMinTrades, settings.minPF, settings.recoveryMaxDrawdown))
       levels.set(source, step)
   }
-  return { trials, multiplier: weightedRelateAllocation(levels.get("config") ?? null, settings,
-    settings.scope, settings.volumeFactors, source => levels.get(source) ?? null) }
+  const requested = weightedRelateAllocation(levels.get("config") ?? null, settings,
+    settings.scope, settings.volumeFactors, source => levels.get(source) ?? null)
+  if (requested <= 1) return { trials, multiplier: requested }
+  const exact = windows.get(keys.config)
+  const limit = exact ? autoRelateLimit(exact.recent, settings).multiplier : 1
+  return { trials, multiplier: Math.min(requested, limit) }
 }
 
 /** Venue raises require the exact Set's own settled exchange results. */

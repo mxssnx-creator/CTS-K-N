@@ -2367,6 +2367,7 @@ shared/cts-trend-breakout/COVERAGE.md
 shared/cts-trend-breakout/EXECUTION.md
 shared/cts-trend-breakout/PAUSE.md
 shared/cts-trend-breakout/README.md
+shared/cts-trend-breakout/RELATE.md
 shared/cts-trend-breakout/adaptive.mjs
 shared/cts-trend-breakout/adaptive.test.mjs
 shared/cts-trend-breakout/admissions.mjs
@@ -2383,12 +2384,17 @@ shared/cts-trend-breakout/pipeline.mjs
 shared/cts-trend-breakout/progression.mjs
 shared/cts-trend-breakout/progression.test.mjs
 shared/cts-trend-breakout/rank.mjs
+shared/cts-trend-breakout/relate-study.mjs
+shared/cts-trend-breakout/relate.mjs
+shared/cts-trend-breakout/relate.test.mjs
 shared/cts-trend-breakout/replay.mjs
 shared/cts-trend-breakout/settled-review.mjs
 shared/cts-trend-breakout/settled.mjs
 shared/cts-trend-breakout/settled.test.mjs
 shared/cts-trend-breakout/signals.mjs
 shared/cts-trend-breakout/signals.test.mjs
+shared/cts-trend-breakout/trailing.mjs
+shared/cts-trend-breakout/trailing.test.mjs
 shared/cts-trend-breakout/transfer.mjs
 shared/cts-trend-breakout/transfer.test.mjs
 shared/cts-trend-breakout/transfers.json
