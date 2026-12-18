@@ -2381,6 +2381,9 @@ shared/cts-trend-breakout/progression.mjs
 shared/cts-trend-breakout/progression.test.mjs
 shared/cts-trend-breakout/rank.mjs
 shared/cts-trend-breakout/replay.mjs
+shared/cts-trend-breakout/settled-review.mjs
+shared/cts-trend-breakout/settled.mjs
+shared/cts-trend-breakout/settled.test.mjs
 shared/cts-trend-breakout/signals.mjs
 shared/cts-trend-breakout/signals.test.mjs
 shared/cts-trend-breakout/transfer.mjs
