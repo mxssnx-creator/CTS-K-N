@@ -165,19 +165,24 @@ export function runTactic(book: Book, tactic: Tactic) {
     }
     // T7 regime guard: an order is placed only while the stage's shadow book (every order it would have placed)
     // holds PF >= 1 over its last W closes known at the join. The shadow keeps running while orders are paused.
-    const guard = (window: number) => {
+    const guard = (window: number, byDirection = false) => {
       const ordered = replayed.slice().sort((a, b) => (a.validAt ?? a.entryTime) - (b.validAt ?? b.entryTime))
       const byExit = replayed.slice().sort((a, b) => a.exitTime - b.exitTime)
       const placed: number[] = []
       let pointer = 0
-      const recent: number[] = []
+      // byDirection: one ring per direction, an order only while its own direction's recent closes hold PF >= 1.
+      const rings = new Map<string, number[]>()
       for (const trade of ordered) {
         const at = trade.validAt ?? trade.entryTime
         while (pointer < byExit.length && byExit[pointer].exitTime <= at) {
-          recent.push(byExit[pointer].joinNetPct as number)
-          if (recent.length > window) recent.shift()
+          const ringKey = byDirection ? byExit[pointer].direction : "all"
+          const ring = rings.get(ringKey) ?? []
+          ring.push(byExit[pointer].joinNetPct as number)
+          if (ring.length > window) ring.shift()
+          rings.set(ringKey, ring)
           pointer++
         }
+        const recent = rings.get(byDirection ? trade.direction : "all") ?? []
         // Cold start: too few known closes, no orders (too few samples is invalid).
         if (recent.length >= Math.min(window, 20) && pf(recent) >= 1) placed.push(trade.joinNetPct as number)
       }
@@ -202,6 +207,8 @@ export function runTactic(book: Book, tactic: Tactic) {
       })),
       guard50: guard(50),
       guard200: guard(200),
+      guardDir50: guard(50, true),
+      guardDir200: guard(200, true),
     }
   })
   return { tactic: tactic.name, raw: { trades: trades.filter((t) => t.booked).length, pfEntry: pf(trades.filter((t) => t.booked).map((t) => t.netPct)), pfJoin: pf(trades.filter((t) => t.booked && Number.isFinite(t.joinNetPct)).map((t) => t.joinNetPct as number)) }, rows }
@@ -218,7 +225,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     results.push(result)
     process.stdout.write(`\n${result.tactic}  (raw ${result.raw.trades} trades, PF entry ${result.raw.pfEntry}, PF join ${result.raw.pfJoin}; ${((Date.now() - started) / 1000).toFixed(0)}s)\n`)
     for (const row of result.rows) {
-      process.stdout.write(`  ${row.stage.padEnd(5)} orders ${String(row.orders).padStart(7)}  PF entry ${String(row.pfEntry).padStart(6)}  PF join ${String(row.pfJoin).padStart(6)}  net join ${String(row.netJoin).padStart(9)}  validated ${row.validated ?? "-"}  configs ${row.configs}  edge ${row.edgePersist ?? "-"} (${row.edgeConfigs})  gated ${row.edgeGated}  | guard50 ${row.guard50.orders}@${row.guard50.pf} net ${row.guard50.net}  guard200 ${row.guard200.orders}@${row.guard200.pf} net ${row.guard200.net}${tactic.variants ? `  | axis ${row.variants.axis.orders}@${row.variants.axis.pfJoin} block ${row.variants.block.orders}@${row.variants.block.pfJoin}` : ""}\n`)
+      process.stdout.write(`  ${row.stage.padEnd(5)} orders ${String(row.orders).padStart(7)}  PF entry ${String(row.pfEntry).padStart(6)}  PF join ${String(row.pfJoin).padStart(6)}  net join ${String(row.netJoin).padStart(9)}  validated ${row.validated ?? "-"}  configs ${row.configs}  edge ${row.edgePersist ?? "-"} (${row.edgeConfigs})  gated ${row.edgeGated}  | guard50 ${row.guard50.orders}@${row.guard50.pf} net ${row.guard50.net}  guard200 ${row.guard200.orders}@${row.guard200.pf} net ${row.guard200.net}  dir50 ${row.guardDir50.orders}@${row.guardDir50.pf} net ${row.guardDir50.net}  dir200 ${row.guardDir200.orders}@${row.guardDir200.pf} net ${row.guardDir200.net}${tactic.variants ? `  | axis ${row.variants.axis.orders}@${row.variants.axis.pfJoin} block ${row.variants.block.orders}@${row.variants.block.pfJoin}` : ""}\n`)
     }
   }
   if (process.env.SIM_TACTICS_OUT) writeFileSync(process.env.SIM_TACTICS_OUT, JSON.stringify(results, null, 1))

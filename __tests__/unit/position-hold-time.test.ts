@@ -1,12 +1,24 @@
 import {
   AUTO_HOLD_EVIDENCE_TTL_MS, HOLD_MINUTE_MS, chooseAutomaticHoldMs, normalizeHoldTimeByRange,
-  normalizePositionHoldMs, positionHoldCapMs, positionHoldExpiry, positionTimestampMs, type HoldTimeTrial,
+  effectiveHoldLimitMs, holdTimeRangeKey, normalizePositionHoldMs, positionHoldCapMs, positionHoldExpiry, positionTimestampMs, type HoldTimeTrial,
 } from "@/lib/position-hold-time"
 import { autoHoldCheckpoint, completeAutoHoldTrial, getAutomaticHoldMs, holdEvidenceKey, queueAutoHoldTrial } from "@/lib/auto-hold-time"
 import { getRedisClient, initRedis } from "@/lib/redis-db"
 
 const start = Date.UTC(2026, 10, 27, 9)
 const minutes = (value: number) => value * HOLD_MINUTE_MS
+
+test("the minimum range band reads the minimal hold setting, and a band's own limit caps the range cap", () => {
+  expect(holdTimeRangeKey("minimum")).toBe("minimal")
+  expect(holdTimeRangeKey("micro")).toBe("micro")
+  const settings = { maxPositionHoldMs: minutes(240), positionHoldByRange: { minimal: 45 }, autoHoldTimeEnabled: false }
+  expect(positionHoldCapMs(settings, "minimum")).toBe(minutes(45))
+  expect(positionHoldCapMs(settings, "minimal")).toBe(minutes(45))
+  // A band hold shorter than the 240 min cap applies; a band hold over it is clipped; a tighter range setting wins.
+  expect(effectiveHoldLimitMs(positionHoldCapMs(settings, "micro"), minutes(90))).toBe(minutes(90))
+  expect(effectiveHoldLimitMs(positionHoldCapMs(settings, "micro"), minutes(270))).toBe(minutes(240))
+  expect(effectiveHoldLimitMs(positionHoldCapMs(settings, "minimum"), minutes(90))).toBe(minutes(45))
+})
 
 function profitableTrials(now: number): HoldTimeTrial[] {
   return Array.from({ length: 24 }, (_, i) => ({

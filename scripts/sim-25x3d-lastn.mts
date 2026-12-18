@@ -13,7 +13,7 @@ import {
   signalHoldBars,
 } from "../lib/indication-families.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
-import { RANGE_INDICATION_PROFILES, rangeTradePnl } from "../lib/range-indication-grids.ts"
+import { RANGE_BAND_BAR_MINUTES, RANGE_INDICATION_PROFILES, rangeTradePnl } from "../lib/range-indication-grids.ts"
 import { buildSignalRangeConfigs, dominatedDirection, signalRangeExitPnl } from "../lib/signal-range-sets.ts"
 import { defaultSignalReplayConfig, distinctSignalSources, replaySignalConfigs, replaySignalMatrix, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
 import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
@@ -31,8 +31,11 @@ const SYMBOLS = [
 ].map((base) => `${base}-USDT`).filter((symbol) => !process.env.SIM_SYMBOLS || process.env.SIM_SYMBOLS.split(",").includes(symbol.replace("-USDT", "")))
 
 const COST = 0.08
-// SIM_DAYS up to 10, default 10. Bars are fetched in pages, so every timeframe covers the whole window.
-const DAYS = Math.min(10, Math.max(1, Number(process.env.SIM_DAYS) || 10))
+// SIM_DAYS up to 30, default 10. Bars are fetched in pages, so every timeframe covers the whole window.
+const DAYS = Math.min(30, Math.max(1, Number(process.env.SIM_DAYS) || 10))
+// SIM_HISTORY_BARS: closes each cycle evaluates (the newest N). The engine keeps a bounded tape too; a whole-window
+// slice per bar is quadratic on a 1-minute tape. 0 keeps the whole history.
+const HISTORY_BARS = Math.max(0, Number(process.env.SIM_HISTORY_BARS ?? 600))
 // SIM_WARMUP_DAYS: history before the trading window ("prehistoric" calculation). Its trades are evaluated by every
 // Last-N lane like any close, but never booked; only entries inside the last SIM_DAYS count.
 const WARMUP_DAYS = Math.min(10, Math.max(0, Number(process.env.SIM_WARMUP_DAYS) || 0))
@@ -440,13 +443,15 @@ async function main() {
       loaded.push({ symbol: `${page.symbol} ${interval}`, bars: page.bars.length })
       const bars = page.bars
       const closes = bars.map((bar) => bar.c)
+      // Micro / Minimum / Short bands run on the engine's band bar only (RANGE_BAND_BAR_MINUTES).
+      const intervalSettings = INTERVAL_MS[interval] === RANGE_BAND_BAR_MINUTES * 60_000 ? settings : { ...settings, range: false }
       const busy = new Map<string, number>()
       for (let bar = 40; bar < bars.length - 8; bar++) {
         for (const [key, until] of busy) if (until <= bar) busy.delete(key)
         // One entry per indication config. Its PnL under each strategy is computed from the same bars.
         const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null; normalAt: (start: number) => number | null; takeProfit?: number }[] = []
-        const history = closes.slice(0, bar + 1)
-        for (const signal of evaluateIndicationFamilies(history, settings)) {
+        const history = closes.slice(HISTORY_BARS > 0 ? Math.max(0, bar + 1 - HISTORY_BARS) : 0, bar + 1)
+        for (const signal of evaluateIndicationFamilies(history, intervalSettings)) {
           const hold = signalHoldBars(signal)
           // A Micro/Minimum/Short Set trades with its own stop and target (the engine sends them in the config),
           // at the real position cost. Every other family holds for its bars.
@@ -460,7 +465,7 @@ async function main() {
         }
         // The dominated-direction range configs, each with its own exit (stop, target, trailing).
         for (const config of signalConfigs) {
-          const direction = dominatedDirection(history, bar, config.sourcesRequired)
+          const direction = dominatedDirection(closes, bar, config.sourcesRequired)
           if (!direction) continue
           entries.push({ family: "signal_range", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: signalRangeExitPnl(closes, bar, direction, config), normalAt: (start) => signalRangeExitPnl(closes, start, direction, config), takeProfit: config.takeProfitPct })
         }

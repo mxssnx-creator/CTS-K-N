@@ -686,9 +686,10 @@ export function derivePosWindowStats(
     let state = decision.state
     if (state === "qualified") {
       // Incomplete rows stay unknown. A valid window is shown with its PF, so that PF must not sit under the floor:
-      // both the PositionCost ratio and the classic PF of the whole evaluated window have to reach it.
+      // both the PositionCost ratio and the classic PF of its positive ranges have to reach it (a negative range is
+      // judged on its sign only).
       if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.positionCostRatio)) state = "unknown"
-      else if (aggregate.positionCostRatio + 1e-9 < minPf || !(aggregate.profitFactor + 1e-9 >= minPf)) state = "failed"
+      else if (aggregate.positionCostRatio + 1e-9 < minPf || !(positiveRangeClassicPf(records, blocks) + 1e-9 >= minPf)) state = "failed"
     }
     return {
       ...aggregate,
@@ -797,6 +798,21 @@ export function derivePosWindowStats(
 }
 
 /** Signed Last-N and its older calibration use only complete net-percent outcomes. */
+/**
+ * Classic PF over the positive ranges of a block policy's evaluated window. Records are newest first: Last
+ * (`minimal`), then Short, then Long. A negative range is judged on its sign only, so its closes do not enter this PF.
+ * Infinity when the policy has no positive range (nothing to hold at the floor).
+ */
+export function positiveRangeClassicPf(records: readonly string[], blocks: BlockPolicy): number {
+  const required = blockRequired(blocks)
+  const negative = (index: number) =>
+    (index < blocks.minimal && blocks.minimalPolarity === "negative") ||
+    (index >= blocks.minimal && index < blocks.minimal + blocks.short && blocks.shortPolarity === "negative")
+  const positive = records.slice(0, required).filter((_, index) => !negative(index))
+  if (positive.length === 0) return Number.POSITIVE_INFINITY
+  return derivePosWindowStats(positive as string[], positive.length).profitFactor
+}
+
 export function measuredLastNNetPercent(record: string): number | null {
   const [pnl, , ddt, netPct, positionCost] = record.split("|")
   if (![pnl, ddt, netPct, positionCost].every(value => value !== undefined && value.trim() !== "" && Number.isFinite(Number(value)))) {

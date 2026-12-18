@@ -20,6 +20,60 @@
  */
 
 export type RangeBand = "micro" | "minimum" | "short"
+
+/**
+ * The bar interval band signals are taken on; holdBars and lookbacks count these bars. Walk-forward entry PF per bar
+ * (cost 0.08, micro / minimum): 5m A 0.99/0.99, B 1.10/1.10, C 0.89/0.87; 15m A 1.40/1.30, B 1.18/1.21, C 0.87/0.82.
+ */
+export const RANGE_BAND_BAR_MINUTES = 15
+
+/** A band position's hold limit: holdBars of the band's bar interval. */
+export function rangeHoldLimitMs(holdBars: unknown): number | undefined {
+  const bars = Number(holdBars)
+  return Number.isFinite(bars) && bars > 0 ? Math.round(bars) * RANGE_BAND_BAR_MINUTES * 60_000 : undefined
+}
+
+/**
+ * Closes of completed bars of `minutes`, resampled from timestamped candles (any finer interval), and the start
+ * (ms) of the newest completed bar. The bar still forming at the last candle is left out, so a band signal is never
+ * taken on a bar that has not closed. `barStartMs` is NaN when no bar has completed.
+ */
+export function closedBars(
+  candles: ReadonlyArray<{ timestamp?: number | string; time?: number | string; t?: number | string; close?: number | string; c?: number | string }>,
+  minutes: number = RANGE_BAND_BAR_MINUTES,
+): { closes: number[]; barStartMs: number } {
+  const bucketMs = minutes * 60_000
+  const closes: number[] = []
+  let bucket = Number.NaN
+  let closedBucket = Number.NaN
+  let last = Number.NaN
+  let lastTs = Number.NaN
+  for (const candle of candles) {
+    const raw = Number(candle.timestamp ?? candle.time ?? candle.t)
+    // Second timestamps are taken as seconds.
+    const ts = raw > 0 && raw < 1e12 ? raw * 1000 : raw
+    const close = Number(candle.close ?? candle.c)
+    if (!Number.isFinite(ts) || !Number.isFinite(close) || close <= 0) continue
+    if (Number.isFinite(lastTs) && ts <= lastTs) continue
+    const b = Math.floor(ts / bucketMs)
+    if (Number.isFinite(bucket) && b !== bucket) {
+      closes.push(last)
+      closedBucket = bucket
+    }
+    bucket = b
+    last = close
+    lastTs = ts
+  }
+  return { closes, barStartMs: Number.isFinite(closedBucket) ? closedBucket * bucketMs : Number.NaN }
+}
+
+/** Closes of completed bars of `minutes`; see closedBars. */
+export function closedBarCloses(
+  candles: Parameters<typeof closedBars>[0],
+  minutes: number = RANGE_BAND_BAR_MINUTES,
+): number[] {
+  return closedBars(candles, minutes).closes
+}
 export type RangeDensity = "thin" | "intense"
 
 export interface RangeIndicationProfile {

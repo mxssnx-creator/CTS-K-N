@@ -25,3 +25,16 @@ test("the held auto-PF floor recalculates by the Set's lifetime closes, not the 
   // Enough new closes: recalculated on the current tape (no losses, so the +0.2 cap).
   assert.ok(Math.abs(floorOf(tapeWith(clean), 112) - 1.3) < 1e-9)
 })
+
+test("a lane window whose ratio clears the floor but whose classic PF does not is failed (#617 on the lane path)", async () => {
+  const { derivePosWindowStats } = await import("./pos-history.ts")
+  const fixed: BlockPolicy = { long: 0, short: 6, minimal: 0, shortPolarity: "positive", minimalPolarity: "positive" }
+  // Newest first: five winners and one large loss. The mean PositionCost ratio stays high; the classic PF does not.
+  const records = [2, 2, 2, 2, 2, -9].map(row)
+  const stats = derivePosWindowStats(records, 6)
+  // Ratio ~1.167, classic PF ~1.111: a 1.15 floor is cleared by the ratio only.
+  assert.ok(stats.positionCostRatio >= 1.15 && stats.profitFactor < 1.15, `ratio ${stats.positionCostRatio} PF ${stats.profitFactor}`)
+  assert.equal(prepareStageLastNTape(records, 1.15)(fixed).state, "failed")
+  // A floor under both still qualifies.
+  assert.equal(prepareStageLastNTape(records, 1.1)(fixed).state, "qualified")
+})
