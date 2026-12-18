@@ -2363,6 +2363,7 @@ shared/cts-reversal/reversal.test.ts
 shared/cts-reversal/reversal.ts
 shared/cts-trend-breakout/ADAPTIVE.md
 shared/cts-trend-breakout/COORDINATION.md
+shared/cts-trend-breakout/COVERAGE.md
 shared/cts-trend-breakout/EXECUTION.md
 shared/cts-trend-breakout/PAUSE.md
 shared/cts-trend-breakout/README.md
@@ -2373,6 +2374,7 @@ shared/cts-trend-breakout/batch.mjs
 shared/cts-trend-breakout/candidates.json
 shared/cts-trend-breakout/coordination.mjs
 shared/cts-trend-breakout/coordination.test.mjs
+shared/cts-trend-breakout/coverage.test.mjs
 shared/cts-trend-breakout/cts-c-signals.mjs
 shared/cts-trend-breakout/end-study.mjs
 shared/cts-trend-breakout/execution.mjs
