@@ -1,4 +1,5 @@
 import { holdLimitsSignature } from "@/lib/position-hold-time"
+import { rangeHoldLimitMs } from "@/lib/range-indication-grids"
 import { stageSetValidated } from "@/lib/stage-set-validated"
 import {
   AXIS_MIN_PROFIT_FACTOR_DEFAULT,
@@ -1166,6 +1167,8 @@ export interface StrategySetEntry {
   /** Micro / Minimum / Short (range family): the profile's own stop and target, market-price percents. */
   rangeStopLossPct?: number
   rangeTakeProfitPct?: number
+  /** The band profile's hold limit (holdBars of the band bar interval); the position closes at it. */
+  rangeHoldMs?: number
 }
 
 /**
@@ -5676,6 +5679,7 @@ export class StrategyCoordinator {
           // A Micro / Minimum / Short Set trades with its profile's stop and target (lib/range-indication-grids.ts).
           const rangeStopLossPct = group.indicationType === "range" ? Number(ind.config?.stopLossPct ?? ind.metadata?.stopLossPct) : Number.NaN
           const rangeTakeProfitPct = group.indicationType === "range" ? Number(ind.config?.takeProfitPct ?? ind.metadata?.takeProfitPct) : Number.NaN
+          const rangeHoldMs = group.indicationType === "range" ? rangeHoldLimitMs(ind.config?.holdBars ?? ind.metadata?.holdBars) : undefined
 
           entries.push({
             ...entryVolumeIdentity(ind),
@@ -5707,6 +5711,7 @@ export class StrategyCoordinator {
                 rangeStopLossPct,
                 rangeTakeProfitPct,
               }),
+            ...(rangeHoldMs && { rangeHoldMs }),
             ...(specialPositionPlan && {
               specialPositionPlan,
               specialStopLossPct: specialPositionPlan.protection.stopLossPct,
@@ -11043,6 +11048,8 @@ export class StrategyCoordinator {
                     volumeIndicationType: bestEntry.volumeIndicationType,
                     volumeIndicationId: bestEntry.volumeIndicationId,
                     strategyRange: set.strategyRange,
+                    // A band Set's own hold limit; Live honours the shorter of it and the range cap.
+                    ...(bestEntry.rangeHoldMs && { holdLimitMs: bestEntry.rangeHoldMs }),
                     setVariant:   set.variant,
                     // Normal off: DCA may seed its own base parent (step 0).
                     ...(set.variant === "dca" && !executionPolicy.normalEnabled
@@ -11598,6 +11605,7 @@ export class StrategyCoordinator {
                   configSetKey,
                   strategySetKey: set.setKey,
                   strategyRange: set.strategyRange,
+                  ...(bestEntry.rangeHoldMs && { holdLimitMs: bestEntry.rangeHoldMs }),
                   autoHoldComparable: set.indicationType !== "special" && set.indicationType !== "signal",
                   parentSetKey: set.parentSetKey || set.setKey.split("#")[0],
                   specialPositionPlan: bestEntry.specialPositionPlan,

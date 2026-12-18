@@ -41,8 +41,15 @@ export function normalizeHoldTimeByRange(raw: unknown): HoldTimeByRange {
   return ranges
 }
 
+/** Range names that reach the hold settings under another key: the "minimum" range band is the "minimal" hold range. */
+const HOLD_RANGE_ALIASES: Readonly<Record<string, HoldTimeRange>> = { minimum: "minimal" }
+
+export function holdTimeRangeKey(range: string): HoldTimeRange | string {
+  return HOLD_RANGE_ALIASES[range] ?? range
+}
+
 export function positionHoldCapMs(settings: PositionHoldTimeSettings, range?: string): number {
-  const rangeMinutes = range ? settings.positionHoldByRange?.[range as HoldTimeRange] : undefined
+  const rangeMinutes = range ? settings.positionHoldByRange?.[holdTimeRangeKey(range) as HoldTimeRange] : undefined
   return rangeMinutes ? Math.min(settings.maxPositionHoldMs, rangeMinutes * HOLD_MINUTE_MS) : settings.maxPositionHoldMs
 }
 

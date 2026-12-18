@@ -1,3 +1,40 @@
+## 2026-12-18 — Micro / minimum bands end to end, #617 on the lane path, per-direction guard measured
+
+**#617 on the lane path, negative ranges on sign only.** #617 made a valid window's classic PF reach the floor in
+`derivePosWindowStats`, but the engine's lane expansion and the sim use `prepareStageLastNTape`
+(lib/stage-last-n-lineage.ts), which still checked only the PositionCost ratio. Both now apply it, through one helper,
+`positiveRangeClassicPf` (lib/pos-history.ts). The classic PF covers the positive ranges only: a negative range
+(negative Last or Short polarity) is judged on its sign only, so its losing closes do not fail the window.
+
+**Micro / minimum bands.**
+- Hold key: range Sets carry `strategyRange` "minimum", the hold settings are keyed "minimal". `positionHoldCapMs`
+  now maps it (`holdTimeRangeKey`), so the minimum-band hold setting applies.
+- Band hold: the profile's `holdBars` reaches the position. Range Set entries carry `rangeHoldMs`
+  (`rangeHoldLimitMs`, holdBars x band bar), and both dispatch paths set it as `holdLimitMs`
+  (pseudo `createPosition` has a new `holdLimitMs`; Live reads `RealPosition.holdLimitMs`). The shorter of it and
+  the range cap applies.
+- Band bar: the engine's family pass reads the 1s/1m tape, but the band profiles count bars of a tuned interval.
+  Bands are now evaluated on completed `RANGE_BAND_BAR_MINUTES` bars resampled from the tape (`closedBars`), the
+  forming bar left out, and each band signal opens once per closed bar. The other families keep the raw tape.
+  Walk-forward entry PF by bar (micro / minimum): 5m A 0.99/0.99, B 1.10/1.10, C 0.89/0.87; 15m A 1.40/1.30,
+  B 1.18/1.21, C 0.87/0.82. The band bar is 15m. Hold 18 bars = 270 min, clipped by the 240 min default cap.
+- The sim runs bands on the band bar only, matching the engine.
+
+**Per-direction Live regime guard (window B).** One ring per direction instead of the pooled ring, measured in
+`scripts/sim-tactics.mts` (columns dir50 / dir200), Live, PF from join, orders @ PF net:
+
+| window | pooled 200 (default) | direction 200 | pooled 50 | direction 50 |
+|---|---|---|---|---|
+| A | 1654 @ 2.07 +623 | 1574 @ 2.18 +647 | 1509 @ 1.65 +378 | 1369 @ 1.65 +350 |
+| B | 221 @ 0.33 -42 | 402 @ 0.45 -81 | 568 @ 0.37 -136 | 499 @ 0.44 -104 |
+| C | 232 @ 1.13 +8 | 217 @ 0.99 -0.5 | 120 @ 2.83 +41 | 131 @ 1.74 +25 |
+
+Not adopted: it loses more in B and turns C negative. The pooled 200-close guard stays the default. Window B stays
+negative; its edge flips direction day by day, faster than any trailing window can follow.
+
+**Sim.** `SIM_DAYS` up to 30; `SIM_HISTORY_BARS` (default 600) bounds the closes each cycle evaluates, so a 1-minute
+cycle over 20 days stays linear.
+
 ## 2026-12-17 — Range bands work, direct-type geometry, confirmed join on, Block off by default
 
 **Walk-forward data.** 25 symbols, 5m/15m/1h, normal / trailing-fixed / trailing-dynamic, 2 warm-up days, cost 0.08.

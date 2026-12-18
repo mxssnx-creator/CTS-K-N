@@ -33,7 +33,7 @@ import { tradingPairKey } from "@/lib/trading-pair-keys"
 import { connectionTrackingId } from "@/lib/system-order-ownership"
 import { scanRedisSetMembers } from "@/lib/redis-scan"
 import { getEngineTimings } from "@/lib/engine-timings"
-import { AUTO_HOLD_MINUTES, HOLD_MINUTE_MS, positionHoldCapMs } from "@/lib/position-hold-time"
+import { AUTO_HOLD_MINUTES, HOLD_MINUTE_MS, effectiveHoldLimitMs, positionHoldCapMs } from "@/lib/position-hold-time"
 import { autoHoldCheckpoint, completeAutoHoldTrial, getAutomaticHoldMs, holdEvidenceKey, queueAutoHoldTrial } from "@/lib/auto-hold-time"
 import { strategyProcessingRange } from "@/lib/strategy-execution-policy"
 
@@ -407,6 +407,8 @@ export class PseudoPositionManager {
     configSetKey?: string  // unique fingerprint of the config combination
     strategyConfigId?: string  // StrategyConfig.id (DB primary key) — optional link into the historic-fill Set keyspace
     strategyRange?: string
+    /** A strategy's own hold limit (e.g. a range band's holdBars); the shorter of it and the range cap applies. */
+    holdLimitMs?: number
     strategySetKey?: string // exact coordinated Set identity (not the config fingerprint)
     autoHoldComparable?: boolean
     parentSetKey?: string   // authoritative Base Set identity
@@ -598,7 +600,7 @@ export class PseudoPositionManager {
       const positionCost = (finalVolume * params.entryPrice) / volumeCalc.leverage
       const timings = getEngineTimings()
       const range = strategyProcessingRange(params)
-      const capMs = positionHoldCapMs(timings, range)
+      const capMs = effectiveHoldLimitMs(positionHoldCapMs(timings, range), params.holdLimitMs)
       const trialKey = timings.autoHoldTimeEnabled && params.autoHoldComparable && !effectiveTrailing && !specialPositionPlan
         ? holdEvidenceKey({ connectionId: this.connectionId, setKey: params.strategySetKey,
           symbol: params.symbol, direction: params.side, range, takeProfitPct: takeProfitFactor,

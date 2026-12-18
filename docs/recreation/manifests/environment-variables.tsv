@@ -545,6 +545,7 @@ SIM_DIRECT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_DUMP	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_DUMP_TRADES	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_END	test-or-operator-tool	no	no	2	scripts/sim-25x3d-lastn.mts,scripts/simulate-trade-window.ts
+SIM_HISTORY_BARS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_INTERVALS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_JOIN	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_OUT	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts

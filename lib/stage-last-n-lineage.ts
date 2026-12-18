@@ -8,7 +8,7 @@ import {
   type StageBlockPolicies,
 } from "@/lib/disjoint-last-n"
 import { passesDrawdownRatio } from "@/lib/drawdown-ratio"
-import { derivePosWindowStats, measuredLastNNetPercent, type PosWindowStats } from "@/lib/pos-history"
+import { derivePosWindowStats, measuredLastNNetPercent, positiveRangeClassicPf, type PosWindowStats } from "@/lib/pos-history"
 import { autoPfFloorFor } from "@/lib/auto-pf-cache"
 import {
   AUTO_PF_CALIBRATION,
@@ -100,11 +100,11 @@ export function prepareStageLastNTape(
       aggregate = derivePosWindowStats(records, required)
       aggregates.set(required, aggregate)
     }
-    // A negative Last stays a loss window and is not folded into a second classic
-    // profit factor. The stage minimum is the PositionCost ratio, and a set whose
-    // window is under that minimum does not continue.
+    // The stage minimum is the PositionCost ratio, and a set whose window is under that minimum does not continue.
+    // A valid window is shown with its PF, so the classic PF of its positive ranges must reach the floor too; a
+    // negative range is judged on its sign only (the same rule as derivePosWindowStats, lib/pos-history.ts).
     if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.positionCostRatio)) return { state: "unknown" }
-    if (aggregate.positionCostRatio + 1e-9 < minPf) return { state: "failed" }
+    if (aggregate.positionCostRatio + 1e-9 < minPf || !(positiveRangeClassicPf(records, policy) + 1e-9 >= minPf)) return { state: "failed" }
     return {
       state: "qualified",
       stats: {

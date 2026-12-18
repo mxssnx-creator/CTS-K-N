@@ -94,7 +94,7 @@ import {
   signalVolumeDefault,
   type FamilyToggleSettings,
 } from "@/lib/indication-families"
-import { bandForLookback, effectiveProfile } from "@/lib/range-indication-grids"
+import { bandForLookback, closedBars, effectiveProfile } from "@/lib/range-indication-grids"
 import { indicationValidatedCooldownKey } from "@/lib/indication-lane-identity"
 import {
   DEFAULT_MAIN_INDICATION_PROFILE,
@@ -3305,9 +3305,35 @@ export class IndicationSetsProcessor {
    * Each config is its own Set. Volume only shrinks the order when the tape
    * is hotter than its own baseline.
    */
+  /** Last band bar each band signal fired on, so a signal on one closed bar opens once, not on every tick. */
+  private rangeBandFiredBar = new Map<string, number>()
+
+  private rangeBandSignalsOnBars(symbol: string, marketData: any, rawCloses: number[]): ReturnType<typeof evaluateIndicationFamilies> {
+    const candles = Array.isArray(marketData?.candles) ? marketData.candles : []
+    const timed = candles.some((candle: any) => Number(candle?.timestamp ?? candle?.time ?? candle?.t) > 0)
+    // Untimed tapes (tests, synthetic replays) are taken as band bars already.
+    const bars = timed ? closedBars(candles) : { closes: rawCloses, barStartMs: Number.NaN }
+    const rangeOnly = {
+      ...this.familySettings,
+      pattern: false, fibonacci: false, forecast: false, geometric: false, trendCombo: false, trendBreak: false,
+      range: true,
+    }
+    const signals = evaluateIndicationFamilies(bars.closes, rangeOnly)
+    if (!Number.isFinite(bars.barStartMs)) return signals
+    return signals.filter((signal) => {
+      const key = `${symbol}:${signal.name}:${signal.direction}:${signal.range}`
+      if (this.rangeBandFiredBar.get(key) === bars.barStartMs) return false
+      this.rangeBandFiredBar.set(key, bars.barStartMs)
+      return true
+    })
+  }
+
   private async processStructureFamilies(symbol: string, marketData: any): Promise<any> {
     const closes = this.marketCloses(marketData)
-    const signals = evaluateIndicationFamilies(closes, this.familySettings)
+    // Micro / Minimum / Short bands count completed RANGE_BAND_BAR_MINUTES bars (the interval their profiles were
+    // tuned on), not the engine's 1s/1m tape; every other family keeps the raw closes.
+    const signals = evaluateIndicationFamilies(closes, { ...this.familySettings, range: false })
+    if (this.familySettings.range) signals.push(...this.rangeBandSignalsOnBars(symbol, marketData, closes))
     const volumes = (Array.isArray(marketData?.candles) ? marketData.candles : [])
       .map((candle: any) => Number(candle?.volume ?? candle?.v))
       .filter((value: number) => value > 0)
