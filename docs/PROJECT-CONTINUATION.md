@@ -32,6 +32,15 @@
 Not adopted: it loses more in B and turns C negative. The pooled 200-close guard stays the default. Window B stays
 negative; its edge flips direction day by day, faster than any trailing window can follow.
 
+**20-day sim, 8 symbols, 1-minute cycle.** BTC ETH SOL BNB XRP DOGE ADA AVAX, Nov 28 - Dec 18 (2 warm-up days),
+1m cycle plus 5m / 15m / 1h, normal strategy, cost 0.08, 405,598 raw trades (PF 0.75).
+- Range bands on 15m are the best family: 5,105 trades, PF 1.23, net +408, drawdown 42. Every band config is
+  positive: micro thin 1.32 / intense 1.20, minimum thin 1.28 / intense 1.21, short thin 1.14 / intense 1.12.
+- Engine defaults (confirmed join, pooled guard 200), PF from join: Base 11,654 @ 1.24 +1,149, Main 8,019 @ 1.30
+  +975, Real 5,435 @ 1.22 +494, Live 2,350 @ 0.98 -17. Live is the weak stage (edge persistence 0.16).
+- Last-N x0.5 after Base lifts the 20 days (Live 5,113 @ 1.20 +447) and A (4,070 @ 1.95 +1,429), but loses B
+  (2,031 @ 0.50 -389) and the held-out C (300 @ 0.39 -81). Not adopted. Last-N x2: Live 1,154 @ 0.77 -128.
+
 **Sim.** `SIM_DAYS` up to 30; `SIM_HISTORY_BARS` (default 600) bounds the closes each cycle evaluates, so a 1-minute
 cycle over 20 days stays linear.
 
