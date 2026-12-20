@@ -7,14 +7,22 @@ export interface BlockPolicy { long:number; short:number; minimal:number; shortP
 /** The stage minimum is the floor of every window. A later stage passes a higher minimum. */
 export const DEFAULT_BLOCK_POLICY: Readonly<BlockPolicy> = Object.freeze({long:20,short:10,minimal:3,shortPolarity:'positive',minimalPolarity:'positive'});
 export function checkBlockPolicy(p:BlockPolicy):void {
-  if(!p||![p.long,p.short,p.minimal].every(Number.isSafeInteger)||p.long<0||p.long>500||p.short<0||p.short>200||p.minimal<0||p.minimal>5||
+  if(!p||!Number.isSafeInteger(p.long)||!Number.isSafeInteger(p.short)||!Number.isSafeInteger(p.minimal)||p.long<0||p.long>500||p.short<0||p.short>200||p.minimal<0||p.minimal>5||
     blockRequired(p)===0||
     (p.autoPfRatio!==undefined&&(!Number.isInteger(p.autoPfRatio)||p.autoPfRatio<1||p.autoPfRatio>10))||
     (p.shortMinWins!==undefined&&(!Number.isInteger(p.shortMinWins)||p.shortMinWins<0||p.shortMinWins>p.short))||
     !['positive','negative'].includes(p.shortPolarity)||!['positive','negative'].includes(p.minimalPolarity))throw new Error('Invalid disjoint Last-N policy');
 }
 export const blockRequired=(p:BlockPolicy)=>p.long+p.short+p.minimal;
-export const blockPolicyKey=(p:BlockPolicy)=>JSON.stringify(['disjoint-positions-v1',p.long,p.short,p.minimal,p.shortPolarity,p.minimalPolarity,...(p.autoPfRatio===undefined?[]:[p.autoPfRatio]),...(p.shortMinWins?['w'+p.shortMinWins]:[])]);
+// Cache only immutable identities. Mutable settings must reflect every edit.
+const policyKeys = new WeakMap<BlockPolicy, string>();
+export function blockPolicyKey(p:BlockPolicy):string {
+  const prior = policyKeys.get(p);
+  if (prior !== undefined) return prior;
+  const key = JSON.stringify(['disjoint-positions-v1',p.long,p.short,p.minimal,p.shortPolarity,p.minimalPolarity,...(p.autoPfRatio===undefined?[]:[p.autoPfRatio]),...(p.shortMinWins?['w'+p.shortMinWins]:[])]);
+  if (Object.isFrozen(p)) policyKeys.set(p, key);
+  return key;
+}
 /** No max(short/long) clipping: every requested combination has its own exact identity. */
 export function* blockPolicies():Generator<Readonly<BlockPolicy>> {
   for(const long of LONG_COUNTS)for(const short of SHORT_COUNTS)for(const minimal of MINIMAL_COUNTS)
@@ -87,8 +95,10 @@ export function overallPfMinSamples():number { return overallMinSamples; }
  */
 export function overallPositivePf(long:BlockResult,short:BlockResult,minimal:BlockResult,p:BlockPolicy,minSamples=overallMinSamples):{applies:boolean;count:number;pf:number|null;passed:boolean} {
   if(!(p.long>0||p.short>0))return {applies:false,count:0,pf:null,passed:true};
-  const ranges=[long,...(p.shortPolarity==='positive'?[short]:[]),...(p.minimalPolarity==='positive'?[minimal]:[])].filter(w=>w.requested>0);
-  let count=0,gp=0,gl=0;for(const w of ranges){count+=w.count;gp+=w.gp;gl+=w.gl;}
+  let count=0,gp=0,gl=0;
+  if(long.requested>0){ count+=long.count; gp+=long.gp; gl+=long.gl; }
+  if(p.shortPolarity==='positive' && short.requested>0){ count+=short.count; gp+=short.gp; gl+=short.gl; }
+  if(p.minimalPolarity==='positive' && minimal.requested>0){ count+=minimal.count; gp+=minimal.gp; gl+=minimal.gl; }
   if(count<minSamples)return {applies:false,count,pf:null,passed:true};
   const pf=gl>0?gp/gl:gp>0?Infinity:0;
   return {applies:true,count,pf,passed:pf>=1};
@@ -106,9 +116,9 @@ export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   const minimal=blockWindow(pre,0,p.minimal,minPf,p.minimalPolarity,p.minimalPolarity==='negative');
   const short=blockWindow(pre,p.minimal,p.short,minPf,p.shortPolarity,p.shortPolarity==='negative',p.shortMinWins??0);
   const long=blockWindow(pre,p.minimal+p.short,p.long,minPf);
-  const ranges=[minimal,short,long];
-  const first=ranges.find(w=>w.state!=='qualified');
-  let state:BlockResult["state"]=ranges.some(w=>w.state==='unknown')?'unknown':pre.n<blockRequired(p)?'insufficient':first?first.state:'qualified';
+  const first = minimal.state !== 'qualified' ? minimal.state : short.state !== 'qualified' ? short.state : long.state;
+  let state:BlockResult["state"] = minimal.state==='unknown'||short.state==='unknown'||long.state==='unknown'
+    ? 'unknown' : pre.n<blockRequired(p) ? 'insufficient' : first;
   const overall=overallPositivePf(long,short,minimal,p);
   if(state==='qualified'&&!overall.passed)state='failed';
   return {key:blockPolicyKey(p),required:blockRequired(p),count:Math.min(pre.n,blockRequired(p)),state,long,short,minimal,overall};
