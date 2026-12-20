@@ -4,7 +4,7 @@
   "sourceTreeBeforeHandoffCommit": "dec66435033e105e7d00cd4ec64dfa770aa76c33",
   "sourceRevisionTimestamp": "2026-12-18T22:04:11+01:00",
   "workingTreeChangesIncluded": true,
-  "workingTreeStatusEntryCount": 1,
+  "workingTreeStatusEntryCount": 4,
   "nodeRequirement": ">=20.16",
   "packageManager": "pnpm@10.28.1",
   "framework": {
