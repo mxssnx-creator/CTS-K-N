@@ -1,4 +1,6 @@
-import { grids, originalGrids, matchGrid, stages } from './progression.mjs'
+import { blockReplay } from './block-replay.mjs'
+import { strategyFor } from './partials.mjs'
+import { StageBook, grids, originalGrids, matchGrid, stages } from './progression.mjs'
 
 const pf = (gain, loss) => loss ? gain / loss : gain ? Infinity : null
 
@@ -23,10 +25,38 @@ export function batch(tape, fold, cost, floor, policy = {}) {
       (i && raw[i - 1][1] >= entry) || !Number.isFinite(gross)) throw Error('Invalid directional tape')
     return gross - cost
   })
+  const strategy=strategyFor(policy.sizing)
+  if(strategy && policy.onLane)throw Error('Use staged trace for partials')
+  if(strategy==='axis'){
+    if(split || edge?.depths) throw Error('Unsupported staged replay options')
+    const book=new StageBook(steps.map(x=>floor+x),edge,{strategy,pause:policy.pause})
+    const indices=[], factors=[]
+    let gain=0,loss=0,peak=0,dd=0,closes=0,volume=0
+    for(const [i,[entry]] of raw.entries()){
+      const measured=entry>=from
+      const counts=book.open(i,1,measured)
+      const factor=book.stageFactor(i)
+      book.close(i,values[i])
+      if(!counts[3]) continue
+      if(trace){indices.push(i);factors.push(factor)}
+      if(!measured) continue
+      closes++
+      volume+=factor
+      gain+=Math.max(0,values[i]*factor)
+      loss+=Math.max(0,-values[i]*factor)
+      peak=Math.max(peak,gain-loss)
+      dd=Math.max(dd,peak-(gain-loss))
+    }
+    return {floor,lanes:book.report(),selected:{closes,volume,gain,loss,dd,pf:pf(gain,loss)},
+      ...(trace?{indices,factors}:{})}
+  }
   const selected = new Set()
   let inputs = new Map([['root', { ids: raw.map((_, i) => i), weight: 1 }]])
   const lanes = []
   for (const [depth, grid] of (policy.pause === false ? originalGrids : grids).entries()) {
+    const blocks=depth===2 && strategy ? blockReplay(
+      strategy==='block'?[1,2,3,4,5,6]:[strategy],values,raw,from,floor+steps[3],
+      edge && (!edge.depths || edge.depths.includes(3)) ? edge : null,trace) : null
     const outputs = new Map()
     let passed = 0, evaluated = 0, gain = 0, loss = 0, validationGain = 0, validationLoss = 0, filtered = 0
     for (const { ids, weight } of inputs.values()) {
@@ -84,11 +114,18 @@ export function batch(tape, fold, cost, floor, policy = {}) {
         const key = arr.join(',')
         if (!outputs.has(key)) outputs.set(key, { ids: arr, weight })
         else outputs.get(key).weight += weight
+        // Flush whole groups, never truncate lanes or their multiplicities.
+        if(blocks && outputs.size>=32768)blocks.consume(outputs)
       }
     }
     lanes.push({ stage: stages[depth], passed, evaluated, filtered, gain, loss, validationGain,
       validationLoss, validationPF: pf(validationGain, validationLoss), settledPF: pf(gain, loss),
       closed: passed, volume: passed })
+    if(blocks){
+      blocks.consume(outputs)
+      const {final,...result}=blocks.finish(lanes[2])
+      return {floor,lanes:[...lanes,final],...result}
+    }
     inputs = outputs
   }
   let gain = 0, loss = 0, closes = 0, peak = 0, dd = 0
