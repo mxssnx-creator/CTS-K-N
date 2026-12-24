@@ -1050,11 +1050,25 @@ const STRATEGY_LEDGER_TOTALS_KEY = (connectionId: string) =>
 const STRATEGY_POSITION_JOIN_MARKS_KEY = (connectionId: string, positionId: string) =>
   `strategy_position_join_marks:${connectionId}:${positionId}`
 /**
- * A lane Set books what a position earned from the lane's own join price. Rings written before that credited lanes with
- * the move before the join, so lane Sets use their own ring generation; the old rings stay until they expire.
+ * Join-price scoring (`laneScoreFromJoin`, off by default): a lane Set is judged on what a position earned from the
+ * price it joined the lane at, not from its Base entry. Both kinds of result have their own ring. The plain ring is
+ * always booked, so switching the setting off again loses nothing; the join ring fills from positions that joined
+ * while it was on.
  */
+const joinScoredConnections = new Set<string>()
+export const normalizeLaneScoreFromJoin = (value: unknown): boolean => value === true || value === 1 || value === "true" || value === "1"
+/** Applied from the coordination settings of the connection. */
+export function setLaneScoreFromJoin(connectionId: string, on: boolean): void {
+  if (on) joinScoredConnections.add(connectionId)
+  else joinScoredConnections.delete(connectionId)
+}
+export const laneScoreFromJoin = (connectionId: string): boolean => joinScoredConnections.has(connectionId)
+const isLaneSetKey = (setKey: string) => setKey.includes("#lastn-")
+const plainResultRingKey = (connectionId: string, setKey: string) => `strategy_set_result_ring:${connectionId}:${setKey}`
+const joinResultRingKey = (connectionId: string, setKey: string) => plainResultRingKey(connectionId, `join:${setKey}`)
+/** The ring a Set is judged on. */
 const strategySetResultRingKey = (connectionId: string, setKey: string) =>
-  `strategy_set_result_ring:${connectionId}:${setKey.includes("#lastn-") ? "join:" : ""}${setKey}`
+  isLaneSetKey(setKey) && laneScoreFromJoin(connectionId) ? joinResultRingKey(connectionId, setKey) : plainResultRingKey(connectionId, setKey)
 /** Entry id of a position that joined a lane Set after it was opened elsewhere. */
 export const laneMemberEntryId = (positionId: string, setKey: string) => `${positionId}:member:${setKey}`
 const VALID_POS_V2_KEY = (connectionId: string) =>
@@ -1085,7 +1099,7 @@ export interface StrategyPositionEntryInput {
 
 /**
  * Remember the mark at which an open position joined a lane Set. The first join is kept, so a restart or a retry
- * cannot move it. Written before the membership: a member without a mark is never booked to its lane.
+ * cannot move it. Written before the membership: a member without a mark is not in the lane's join-price ring.
  */
 export async function recordLaneJoinMark(
   connectionId: string,
@@ -1419,18 +1433,23 @@ const DEACTIVATE_STRATEGY_POSITION_LUA = `
 
 const RECORD_STRATEGY_CLOSE_OUTCOMES_LUA = `
   local inserted = 0
-  -- ARGV: position id, ttl, ring cap, "", one Set key per ring (KEYS 5..), then one record per Set key.
-  local count = #KEYS - 4
-  for argIndex = 5, #KEYS do
-    local setKey = ARGV[argIndex]
-    local closeIdentity = ARGV[1] .. '|' .. setKey
-    if redis.call('SADD', KEYS[1], closeIdentity) == 1 then
+  -- KEYS 5..: one plain ring per Set key, then one join ring per Set key.
+  -- ARGV: position id, ttl, ring cap, whole record, the Set keys, then one join record per Set key ("" for none).
+  local count = (#KEYS - 4) / 2
+  local function push(key, record)
+    redis.call('LPUSH', key, record)
+    redis.call('LTRIM', key, 0, tonumber(ARGV[3]) - 1)
+    redis.call('EXPIRE', key, ARGV[2])
+  end
+  for index = 1, count do
+    local setKey = ARGV[4 + index]
+    if redis.call('SADD', KEYS[1], ARGV[1] .. '|' .. setKey) == 1 then
       redis.call('HINCRBY', KEYS[2], setKey, 1)
       redis.call('SADD', KEYS[3], setKey)
       redis.call('HINCRBY', KEYS[4], 'exact_closed', 1)
-      redis.call('LPUSH', KEYS[argIndex], ARGV[argIndex + count])
-      redis.call('LTRIM', KEYS[argIndex], 0, tonumber(ARGV[3]) - 1)
-      redis.call('EXPIRE', KEYS[argIndex], ARGV[2])
+      push(KEYS[4 + index], ARGV[4])
+      local joinRecord = ARGV[4 + count + index]
+      if joinRecord ~= '' then push(KEYS[4 + count + index], joinRecord) end
       inserted = inserted + 1
     end
   end
@@ -1484,32 +1503,32 @@ export function laneJoinOutcome(
   }
 }
 
-/** The record each Set books. A position that joined a lane after it was opened is booked from the join, or not at all. */
-async function closeRecords(
+/**
+ * The join-ring record per lane Set. A position opened on the lane itself is booked whole: its open is the join. A
+ * position that joined without a recorded price is left out.
+ */
+async function laneJoinRecords(
   client: ReturnType<typeof getRedisClient>,
   connectionId: string,
   positionId: string,
   memberships: string[],
   outcome: StrategyPositionCloseOutcome,
+  whole: string,
 ): Promise<Map<string, string>> {
   const records = new Map<string, string>()
-  const whole = strategyOutcomeRecord(outcome)
-  if (whole === null) return records
-  const lanes = memberships.filter((setKey) => setKey.includes("#lastn-"))
-  const marks: Record<string, string> = lanes.length > 0
-    ? (await client.hgetall(STRATEGY_POSITION_JOIN_MARKS_KEY(connectionId, positionId))) || {}
-    : {}
-  const joined = new Set<string>()
+  const lanes = memberships.filter(isLaneSetKey)
+  if (lanes.length === 0) return records
+  const marks: Record<string, string> = (await client.hgetall(STRATEGY_POSITION_JOIN_MARKS_KEY(connectionId, positionId))) || {}
+  if (!laneScoreFromJoin(connectionId) && Object.keys(marks).length === 0) return records
   for (const setKey of lanes) {
-    // A lane the position itself was opened on has no member entry: its open is the join.
-    if (marks[setKey] || Number(await client.sismember(STRATEGY_ENTRY_IDS_KEY(connectionId), laneMemberEntryId(positionId, setKey))) === 1) joined.add(setKey)
-  }
-  for (const setKey of memberships) {
-    if (!joined.has(setKey)) { records.set(setKey, whole); continue }
-    const [price, joinedAt] = String(marks[setKey] || "").split("|").map(Number)
-    const own = laneJoinOutcome(outcome, price > 0 ? { price, joinedAt } : null)
-    const record = own ? strategyOutcomeRecord(own) : null
-    if (record) records.set(setKey, record)
+    if (marks[setKey]) {
+      const [price, joinedAt] = marks[setKey].split("|").map(Number)
+      const own = laneJoinOutcome(outcome, { price, joinedAt })
+      const record = own ? strategyOutcomeRecord(own) : null
+      if (record) records.set(setKey, record)
+    } else if (Number(await client.sismember(STRATEGY_ENTRY_IDS_KEY(connectionId), laneMemberEntryId(positionId, setKey))) !== 1) {
+      records.set(setKey, whole)
+    }
   }
   return records
 }
@@ -1518,13 +1537,12 @@ async function recordStrategyCloseOutcomes(
   client: ReturnType<typeof getRedisClient>,
   connectionId: string,
   positionId: string,
-  members: string[],
+  memberships: string[],
   outcome?: StrategyPositionCloseOutcome,
 ): Promise<void> {
-  if (!outcome || members.length === 0) return
-  const records = await closeRecords(client, connectionId, positionId, members, outcome)
-  const memberships = [...records.keys()]
-  if (memberships.length === 0) return
+  const whole = outcome ? strategyOutcomeRecord(outcome) : null
+  if (!outcome || whole === null || memberships.length === 0) return
+  const joinRecords = await laneJoinRecords(client, connectionId, positionId, memberships, outcome, whole)
   // Each stage Set keeps its own listing. A close is not copied onto ancestor stages.
   const closeIdsKey = STRATEGY_SET_CLOSE_IDS_KEY(connectionId)
   const closedCountsKey = STRATEGY_SET_CLOSED_COUNTS_KEY(connectionId)
@@ -1539,15 +1557,16 @@ async function recordStrategyCloseOutcomes(
           closedCountsKey,
           closedSetKeysKey,
           ledgerTotalsKey,
-          ...memberships.map((setKey) => strategySetResultRingKey(connectionId, setKey)),
+          ...memberships.map((setKey) => plainResultRingKey(connectionId, setKey)),
+          ...memberships.map((setKey) => joinResultRingKey(connectionId, setKey)),
         ],
         arguments: [
           positionId,
           String(TTL_SECONDS),
           String(RING_CAP),
-          "",
+          whole,
           ...memberships,
-          ...records.values(),
+          ...memberships.map((setKey) => joinRecords.get(setKey) ?? ""),
         ],
       })
       bookedWithLua = true
@@ -1570,12 +1589,17 @@ async function recordStrategyCloseOutcomes(
 
   const pipeline = client.multi()
   for (const setKey of insertedSetKeys) {
-    const ringKey = strategySetResultRingKey(connectionId, setKey)
     pipeline.hincrby(closedCountsKey, setKey, 1)
     pipeline.sadd(closedSetKeysKey, setKey)
-    pipeline.lpush(ringKey, records.get(setKey) as string)
-    pipeline.ltrim(ringKey, 0, RING_CAP - 1)
-    pipeline.expire(ringKey, TTL_SECONDS)
+    const joinRecord = joinRecords.get(setKey)
+    for (const [ringKey, record] of [
+      [plainResultRingKey(connectionId, setKey), whole],
+      ...(joinRecord ? [[joinResultRingKey(connectionId, setKey), joinRecord]] : []),
+    ]) {
+      pipeline.lpush(ringKey, record)
+      pipeline.ltrim(ringKey, 0, RING_CAP - 1)
+      pipeline.expire(ringKey, TTL_SECONDS)
+    }
   }
   pipeline.hincrby(ledgerTotalsKey, "exact_closed", insertedSetKeys.length)
   pipeline.expire(closeIdsKey, TTL_SECONDS)

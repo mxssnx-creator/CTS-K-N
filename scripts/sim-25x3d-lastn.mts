@@ -14,6 +14,8 @@ import {
 } from "../lib/indication-families.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
 import { RANGE_BAND_BAR_MINUTES, RANGE_INDICATION_PROFILES, rangeTradeExit } from "../lib/range-indication-grids.ts"
+import { POSITION_COST_PERCENT_DEFAULT } from "../lib/position-cost.ts"
+import { roundTripCostPercent } from "../lib/trading-round-trip-cost.ts"
 import { DEFAULT_POSITION_HOLD_MS } from "../lib/position-hold-time.ts"
 import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT } from "../lib/stage-lane-open-entries.ts"
 import { buildSignalRangeConfigs, dominatedDirection, signalRangeExit } from "../lib/signal-range-sets.ts"
@@ -32,7 +34,12 @@ const SYMBOLS = [
   "SEI", "WLD", "PYTH", "JUP", "TRX",
 ].map((base) => `${base}-USDT`).filter((symbol) => !process.env.SIM_SYMBOLS || process.env.SIM_SYMBOLS.split(",").includes(symbol.replace("-USDT", "")))
 
-const COST = 0.08
+/**
+ * What a close pays, in percent: the engine's round trip (0.15). SIM_COST overrides it for comparisons. The PF ratio is
+ * counted in PositionCosts, which is a unit and not the fee.
+ */
+const COST = Number(process.env.SIM_COST) > 0 ? Number(process.env.SIM_COST) : roundTripCostPercent()
+const POSITION_COST = POSITION_COST_PERCENT_DEFAULT
 // SIM_DAYS up to 30, default 10. Bars are fetched in pages, so every timeframe covers the whole window.
 const DAYS = Math.min(30, Math.max(1, Number(process.env.SIM_DAYS) || 10))
 // SIM_HISTORY_BARS: closes each cycle evaluates (the newest N). The engine keeps a bounded tape too; a whole-window
@@ -127,7 +134,7 @@ function confirmedIndex(bars: Bar[], bar: number, exitBar: number, direction: st
   const sign = direction === "long" ? 1 : -1
   let since = -1
   for (let at = bar + 1; at < exitBar && at < bars.length; at++) {
-    if (!(movePctToMainTradePfRatio((bars[at].c - entry) / entry * 100 * sign - COST, COST) > 1)) { since = -1; continue }
+    if (!(movePctToMainTradePfRatio((bars[at].c - entry) / entry * 100 * sign - COST, POSITION_COST) > 1)) { since = -1; continue }
     if (since < 0) since = at
     if (at - since >= needed) return at
   }
@@ -186,7 +193,7 @@ function firstValidAt(bars: Bar[], bar: number, last: number, direction: "long" 
   const sign = direction === "long" ? 1 : -1
   for (let index = bar + 1; index <= last && index < bars.length; index++) {
     const mark = (bars[index].c - entry) / entry * 100 * sign - COST
-    if (movePctToMainTradePfRatio(mark, COST) > 1) {
+    if (movePctToMainTradePfRatio(mark, POSITION_COST) > 1) {
       if (id) validMarks.set(id, mark)
       return bars[index].t
     }
@@ -200,7 +207,7 @@ function firstValidIndex(bars: Bar[], bar: number, last: number, direction: "lon
   if (!(entry > 0)) return -1
   const sign = direction === "long" ? 1 : -1
   for (let index = bar + 1; index <= last && index < bars.length; index++) {
-    if (movePctToMainTradePfRatio((bars[index].c - entry) / entry * 100 * sign - COST, COST) > 1) return index
+    if (movePctToMainTradePfRatio((bars[index].c - entry) / entry * 100 * sign - COST, POSITION_COST) > 1) return index
   }
   return -1
 }
@@ -621,7 +628,7 @@ async function main() {
   const matrixStudy = new Map<string, number[]>()
   if (process.env.SIM_DIRECT !== "0" || STUDY.startsWith("signal")) {
     const directSettings = await loadDirectIndicationSettings("sim-25x3d-lastn")
-    const positionCostPct = Number(directSettings?.positionCost) > 0 ? Number(directSettings.positionCost) : COST
+    const positionCostPct = Number(directSettings?.positionCost) > 0 ? Number(directSettings.positionCost) : POSITION_COST
     const warmup = typeReplayWarmupMinutes(directSettings)
     const direct: Record<string, number> = {}
     for (let index = 0; index < SYMBOLS.length; index += 5) {
@@ -729,7 +736,7 @@ async function main() {
 
   // SIM_TRADES_OUT: the generated book for scripts/sim-tactics.mts, which replays tactics without the bars.
   if (process.env.SIM_TRADES_OUT) {
-    writeFileSync(process.env.SIM_TRADES_OUT, JSON.stringify({ tradeStart, start, end, cost: COST, stake: STAKE, trades, opens }))
+    writeFileSync(process.env.SIM_TRADES_OUT, JSON.stringify({ tradeStart, start, end, cost: COST, positionCost: POSITION_COST, stake: STAKE, trades, opens }))
     process.stdout.write(`wrote ${trades.length} trades, ${opens.length} opens to ${process.env.SIM_TRADES_OUT}\n`)
     if (process.env.SIM_TRADES_ONLY === "1") process.exit(0)
   }
@@ -771,7 +778,7 @@ async function main() {
     policiesByStage,
     stages: LAST_N_STAGES,
     stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS,
-    positionCostPct: COST,
+    positionCostPct: POSITION_COST,
     stakeUsd: STAKE,
     splitAt: tradeStart + (end - tradeStart) / 2,
     longModeByStage: Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLongMode(blocks, stage)])),

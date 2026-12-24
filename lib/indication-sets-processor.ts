@@ -76,7 +76,7 @@ import {
   movePctToMainTradePfRatio,
   netMovePctAfterPositionCost,
   normalizeMainTradeStagePfRatio,
-  stageThresholdsFromTakeProfit,
+  baseMinPfFromTakeProfit,
   takeProfitMarketPercentFromConfig,
 } from "@/lib/main-trade-profit-factor"
 import {
@@ -1038,6 +1038,7 @@ export class IndicationSetsProcessor {
   private directionPostChangeOnly = true
   private trendPositionCostPct = 0.1
   private baseMinimumPfRatio = MAIN_TRADE_BASE_PF_RATIO_DEFAULT
+  private baseTpPfFactor: unknown
   private trendTpMinMultiplier = DEFAULT_TREND_TP_MIN_MULTIPLIER
   private trendTpMaxFactor = DEFAULT_TREND_TP_MAX_FACTOR
   private trendTpStep = DEFAULT_TREND_TP_STEP
@@ -1354,6 +1355,7 @@ export class IndicationSetsProcessor {
           "base",
           settings.baseProfitFactor,
         )
+        this.baseTpPfFactor = settings.baseTpPfFactor ?? settings.base_tp_pf_factor
         this.trendTpMinMultiplier = this.parsePositiveNumber(
           settings.trendTpMinMultiplier,
           this.trendTpMinMultiplier,
@@ -2128,7 +2130,7 @@ export class IndicationSetsProcessor {
       ?? takeProfitMarketPercentFromConfig(indication?.metadata)
       ?? takeProfitMarketPercentFromConfig(candidate.indication)
     if (marketPercent == null) return this.baseMinimumPfRatio
-    return stageThresholdsFromTakeProfit(marketPercent).base
+    return baseMinPfFromTakeProfit(marketPercent, this.baseTpPfFactor)
   }
 
   private async attachQualifiedCandidates(

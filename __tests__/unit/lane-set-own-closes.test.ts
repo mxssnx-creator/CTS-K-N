@@ -1,5 +1,5 @@
 import { getRedisClient } from "@/lib/redis-db"
-import { getStrategySetWindowBatch, laneMemberEntryId, markStrategyPositionInactive, readMeasuredStrategySetOutcomes, recordLaneJoinMark, recordStrategyPositionEntry } from "@/lib/pos-history"
+import { getStrategySetWindowBatch, laneMemberEntryId, markStrategyPositionInactive, laneScoreFromJoin, readMeasuredStrategySetOutcomes, recordLaneJoinMark, recordStrategyPositionEntry, setLaneScoreFromJoin } from "@/lib/pos-history"
 import { openPositionMark } from "@/lib/stage-lane-open-entries"
 
 /**
@@ -12,7 +12,9 @@ describe("a new lane Set gets its own closed orders", () => {
   const lane = `${parent}#lastn-main:l0:s4p:m1p:a4`
   const sibling = `${parent}#lastn-main:l10:s6p:m2n:a4`
 
+  beforeEach(() => setLaneScoreFromJoin(connectionId, true))
   afterAll(async () => {
+    setLaneScoreFromJoin(connectionId, false)
     const client = getRedisClient()
     const keys = await client.keys(`*${connectionId}*`).catch(() => [] as string[])
     if (keys.length > 0) await client.del(...keys)
@@ -92,6 +94,29 @@ describe("a new lane Set gets its own closed orders", () => {
     await markStrategyPositionInactive(connectionId, "legacy", { pnl: 5, pnlPct: 5, positionCostPct: 0.1, direction: "long", exitPrice: 105, costPct: 0.1 })
     expect(await pct(set)).toEqual([])
     expect((await pct(parent))[0]).toBeCloseTo(5, 4)
+  })
+
+  test("off by default: a lane books the whole result, and switching on or off loses no closes", async () => {
+    expect(laneScoreFromJoin("never-configured")).toBe(false)
+    const set = `${parent}#lastn-main:switch`
+    const outcome = { pnl: 0.9, pnlPct: 0.9, positionCostPct: 0.1, direction: "long" as const, exitPrice: 101, costPct: 0.1 }
+    setLaneScoreFromJoin(connectionId, false)
+    await open("off")
+    await join("off", set)
+    await markStrategyPositionInactive(connectionId, "off", outcome)
+    expect(await pct(set)).toEqual([0.9])
+
+    setLaneScoreFromJoin(connectionId, true)
+    expect(await pct(set)).toEqual([])
+    await open("on")
+    await recordLaneJoinMark(connectionId, "on", set, 102, Date.now())
+    await join("on", set)
+    await markStrategyPositionInactive(connectionId, "on", outcome)
+    expect(await pct(set)).toHaveLength(1)
+    expect((await pct(set))[0]).toBeCloseTo(-1.0804, 3)
+
+    setLaneScoreFromJoin(connectionId, false)
+    expect(await pct(set)).toEqual([0.9, 0.9])
   })
 
   test("a position opened on the lane itself is booked whole", async () => {

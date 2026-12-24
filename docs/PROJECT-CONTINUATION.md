@@ -1,13 +1,17 @@
-## 2026-12-24 — Lanes join on the real mark and book from the join price; leak-free simulation
+## 2026-12-24 — Lanes join on the real mark, optional join-price scoring; leak-free simulation
 
 **Engine defects fixed.**
 - *Join check.* An open position joined a lane Set on its stored `profit_factor`, the Set's score when it was opened,
   which never follows the market. Losing positions passed. It now uses the mark of the current price net of the round
   trip (`openPositionMark`).
-- *Lane results.* A close booked the whole move since the Base entry to every lane Set, so lanes qualified on profit made
-  before they joined. The mark and time of the first join are stored (`strategy_position_join_marks:*`) and the lane
-  books its own move from there, cost once. A member without a mark is not booked to the lane. Lane rings use a new
-  key generation (`join:`): lanes need new closes before they qualify, so orders are low at first.
+- *PF factor.* The indication Base floor ignored the saved `baseTpPfFactor` and always used 20 %.
+
+**Join-price scoring (`laneScoreFromJoin`, off by default).** A close books the whole move since the Base entry to every
+lane Set, so a lane is credited with profit made before the position joined. With the setting on, the lane is judged on
+its own move from the join price (`strategy_position_join_marks:*`), cost once, in a second ring (`join:`). The plain ring
+is always booked, so switching back loses nothing. It is off because it did not raise PF. Real stage, distinct orders @
+PF, off / on: Dec 1-6 5,705 @ 1.44 / 3,672 @ 1.42, Dec 6-11 6,069 @ 0.51 / 2,840 @ 0.47, Dec 10-13 180 @ 0.49 /
+36 @ 0.68.
 - *Bands.* Micro / Minimum / Short need 8-12 closed 15m bars; the 90-minute stage tape has 6. They now read the cycle's
   Common history. The once-per-bar memory was lost with the per-cycle processor; it now lives outside it and is
   committed only after the signals are stored.
@@ -16,6 +20,10 @@
 positions end at the 240-minute limit, and a result counts only after that order has closed. Before, guards and the
 planned gate read a fresh order's result while it was still open. An independent replay of 19,725 band trades in A, B
 and C matched on entry result, confirm time, fresh order and lane result.
+
+**Cost.** The figures in this entry and older ones charge 0.08 % per round trip for families, bands and signal ranges and
+0.15 % for the direct types. The engine charges 0.15 % for all, and the simulation now does too (`SIM_COST` overrides
+it), so the PF values here are too high.
 
 **Fresh orders at the 5-minute join, 25 symbols, distinct orders @ PF (drawdown in summed % points).** A = Dec 1-6,
 B = Dec 6-11, C = Dec 10-13. The gate rows select per family x timeframe x side.

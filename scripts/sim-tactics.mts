@@ -24,7 +24,7 @@ interface BookTrade extends LastNScoreTrade {
   confirmLaneNetPct?: number
   confirms?: Record<string, [number, number, number, number]>
 }
-interface Book { tradeStart: number; start: number; end: number; cost: number; stake: number; trades: BookTrade[]; opens: BookTrade[] }
+interface Book { tradeStart: number; start: number; end: number; cost: number; positionCost?: number; stake: number; trades: BookTrade[]; opens: BookTrade[] }
 
 export interface Tactic {
   name: string
@@ -260,7 +260,7 @@ export function runTactic(book: Book, requested: Tactic) {
   const mid = book.tradeStart + (book.end - book.tradeStart) / 2
   const progress = progressLastNLanes({
     trades, openPositions: opens, policiesByStage, stages: LAST_N_STAGES, stagePf,
-    positionCostPct: book.cost, stakeUsd: book.stake, splitAt: mid,
+    positionCostPct: book.positionCost ?? book.cost, stakeUsd: book.stake, splitAt: mid,
     longModeByStage,
     recordFrom: tactic.recordFrom ?? "entry",
     ...(tactic.edgeGate ? { edgeGate: tactic.edgeGate } : {}),
