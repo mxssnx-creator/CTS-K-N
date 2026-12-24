@@ -604,7 +604,8 @@ describe("requested regression guardrails", () => {
 
     expect(source).toContain("existingSimulatedSlot")
     expect(source).toContain("if (existingSimulatedSlot) {")
-    expect(source).toContain("if (isSpecialPosition) {")
+    // Only a simulated slot takes simulated Special quantity; a guarded entry can meet an open exchange position here.
+    expect(source).toContain('if (isSpecialPosition && existingSimulatedSlot.status === "simulated") {')
     expect(source).toContain("return accumulateIntoSimulatedPosition(")
     expect(source).toContain("return existingSimulatedSlot")
     expect(source).not.toContain("simulated slot already open")

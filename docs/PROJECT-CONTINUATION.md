@@ -15,6 +15,30 @@ Checked on 10.2 million random lane decisions (436,945 qualified, broken and leg
 output of the B, C and 4-symbol books: no difference. Peak memory of the new code: 2.9 GB on B, 1.0 GB on C; the old code's
 was not recorded. Switching `laneScoreFromJoin` now also drops the held floors and reused lane results of the other ring.
 
+## 2026-12-24 — Proof gate per TP step and side (on by default)
+
+Real strategy orders now need two open checks: the connection's Live regime guard and the proof gate of their own TP step
+and side (`liveProofLane`, `lib/live-regime-guard.ts`; 1 step = 0.1 %). The gate reads closed orders of that step and side,
+exchange and simulated, after cost, with the guard's window, minimum PF and samples. While it is closed the order is
+simulated with the same protection, so the record keeps moving and the gate can open again.
+
+- Block, DCA and combined orders skipped the guard before. The gate covers them, and their closes count for their lane only.
+- Open exchange positions keep stops, exits and reductions. Only new quantity stops.
+- Each lane needs 20 closes (default) first, so a fresh install or an upgrade starts on paper.
+- Direct Trade is a separate engine with its own readiness checks and is not gated here.
+- Setting `liveProofGateEnabled` (Strategy tab), independent of `liveRegimeGuardEnabled`.
+
+Saved Live-stage orders, 20 symbols, 0.15 % cost, 2026-11-30 to 12-10 / 12-10 to 12-18, window 200, 20 samples:
+
+| Real orders allowed by | Orders @ PF | Max drawdown (sum of %) |
+|---|---|---|
+| No gate | 2,560 @ 0.58 / 3,808 @ 0.62 | 1,645 / 1,502 |
+| Connection guard only | 854 @ 0.73 / 1,602 @ 0.61 | 627 / 765 |
+| Step and side only | 1,036 @ 0.57 / 124 @ 0.17 | 853 / 154 |
+| Both (default) | 698 @ 0.61 / 77 @ 0.09 | 610 / 130 |
+
+No variant lifts PF above 1. The gate limits losses; it does not select winners.
+
 ## 2026-12-24 — Lanes join on the real mark, optional join-price scoring; leak-free simulation
 
 **Engine defects fixed.**

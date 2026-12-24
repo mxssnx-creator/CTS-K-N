@@ -342,6 +342,7 @@ __tests__/unit/live-position-statistics.test.ts
 __tests__/unit/live-position-stats-sources.test.ts
 __tests__/unit/live-position-status.test.ts
 __tests__/unit/live-positions-pnl.test.ts
+__tests__/unit/live-proof-gate.test.ts
 __tests__/unit/live-results-adjustments.test.ts
 __tests__/unit/live-set-outcomes.test.ts
 __tests__/unit/live-slot-lookup-cache.test.ts

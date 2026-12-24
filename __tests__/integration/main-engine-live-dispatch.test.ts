@@ -436,9 +436,11 @@ jest.mock("@/lib/events/emitter", () => ({ emitCanonicalEvent: jest.fn() }))
 // The Live regime guard is on by default and pauses exchange orders until enough Live closes are known.
 // These dispatch tests start from an empty book, so the guard allows by default; one test pauses it.
 const regimeGuardDecision = jest.fn(async () => ({ paused: false, profitFactor: null, samples: 0, reason: "test: allowed" }))
+const proofGateDecision = jest.fn(async (..._args: unknown[]) => ({ paused: false, profitFactor: null as number | null, samples: 0, reason: "test: allowed" }))
 jest.mock("@/lib/live-regime-guard", () => ({
   ...jest.requireActual("@/lib/live-regime-guard"),
   getLiveRegimeGuardDecision: (...args: unknown[]) => regimeGuardDecision(...(args as [])),
+  getLiveProofGateDecision: (...args: unknown[]) => proofGateDecision(...(args as [])),
   recordLiveRegimeOutcome: jest.fn(async () => true),
 }))
 
@@ -611,6 +613,36 @@ describe("Main Trade Engine Real → Live dispatch", () => {
     } as any, recordingConnector)
     expect(placeOrder).not.toHaveBeenCalled()
     expect(result.status).toBe("simulated")
+  })
+
+  test.each([
+    ["Main", {}],
+    ["Block", { setVariant: "block", setKey: "base:long#block", parentSetKey: "base:long", sizeMultiplier: 1.5 }],
+    ["combined", { combinedPosCounts: true, parentSetKey: "base:long", setKey: "base:long#axis", accumulatedSetKeys: ["base:long#axis"], sizeMultiplier: 1 }],
+  ])("the proof gate sends a %s entry of an unproven TP step and side to simulation", async (_name, extra) => {
+    const { executeLivePosition } = await import("@/lib/trade-engine/stages/live-stage")
+    mockCalculateVolumeForConnection.mockImplementation(async () => ({
+      calculatedVolume: 0.01, finalVolume: 0.01, volume: 0.01, leverage: 10, maxExecutionNotionalUsd: 50, volumeAdjusted: false,
+    }))
+    proofGateDecision.mockResolvedValueOnce({ paused: true, profitFactor: 0.6, samples: 50, reason: "TP step 20 long: last 50 Live closes PF 0.600 < 1" })
+    const result = await executeLivePosition(connection.id, {
+      id: "real-main-unproven",
+      connectionId: connection.id,
+      symbol: "BTCUSDT",
+      direction: "long",
+      quantity: 0,
+      entryPrice: 100,
+      leverage: 2,
+      stopLoss: 1,
+      takeProfit: 2,
+      status: "pending",
+      timestamp: Date.now(),
+      ...extra,
+    } as any, recordingConnector)
+    expect(proofGateDecision.mock.calls[0][1]).toBe("long:20")
+    expect(placeOrder).not.toHaveBeenCalled()
+    expect(result.status).toBe("simulated")
+    expect(result.statusReason).toContain("proof gate: TP step 20 long")
   })
 
   test("routes a qualifying Main real position to the exchange connector, not simulation", async () => {
@@ -3164,6 +3196,30 @@ describe("Main Trade Engine Real → Live dispatch", () => {
     expect(block.progression).toEqual(expect.arrayContaining([
       expect.objectContaining({ step: "accumulate_blocked_live_off", success: false }),
     ]))
+  })
+
+  test("a closed proof gate adds no quantity to an open exchange position and leaves its protection alone", async () => {
+    const { executeLivePosition } = await import("@/lib/trade-engine/stages/live-stage")
+    const order = (id: string, extra: Record<string, unknown>) => ({
+      id, connectionId: connection.id, symbol: "BTCUSDT", direction: "long", quantity: 0, entryPrice: 100, leverage: 2,
+      stopLoss: 1, takeProfit: 2, parentSetKey: "BTCUSDT:direction:long", status: "pending", timestamp: Date.now(), ...extra,
+    }) as any
+    const parentSetKey = "BTCUSDT:direction:long#proof-gate-parent"
+    const parent = await executeLivePosition(connection.id, order("proof-gate-parent", { setKey: parentSetKey, setVariant: "default" }), recordingConnector)
+    expect(parent.status).toBe("open")
+    recordingConnector.cancelOrder?.mockClear?.()
+
+    proofGateDecision.mockResolvedValueOnce({ paused: true, profitFactor: 0.6, samples: 50, reason: "TP step 20 long: PF 0.600 < 1" })
+    const block = await executeLivePosition(connection.id, order("proof-gate-block", {
+      setKey: `${parentSetKey}#block:1`, setVariant: "block", blockCount: 1, blockVolumeRatio: 1, blockVolumeIncrementRatio: 1,
+      blockBaseVolumeMultiplier: 1, blockCalculatedVolumeMultiplier: 1,
+    }), recordingConnector)
+    expect(block.id).toBe(parent.id)
+    expect(block.status).toBe("open")
+    expect(block.executedQuantity).toBeCloseTo(parent.executedQuantity, 12)
+    expect(placeOrder).toHaveBeenCalledTimes(1)
+    expect(block.stopLossPrice).toBe(parent.stopLossPrice)
+    expect(block.takeProfitPrice).toBe(parent.takeProfitPrice)
   })
 
   test("rejects an invalid runtime direction before any exchange or control-order call", async () => {

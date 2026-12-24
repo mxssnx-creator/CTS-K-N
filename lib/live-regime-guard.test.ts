@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { liveRegimeGuardDecision, normalizeLiveRegimeGuardSettings } from "./live-regime-guard.ts"
+import { liveProofLane, liveRegimeGuardDecision, normalizeLiveProofGateEnabled, normalizeLiveRegimeGuardSettings } from "./live-regime-guard.ts"
 
 const on = normalizeLiveRegimeGuardSettings({})
 
@@ -28,4 +28,18 @@ test("PF of the last window decides; older closes outside the window do not", ()
 
 test("guard off: never paused", () => {
   assert.equal(liveRegimeGuardDecision([], { ...on, enabled: false }).paused, false)
+})
+
+test("proof gate: on unless switched off", () => {
+  assert.equal(normalizeLiveProofGateEnabled({}), true)
+  assert.equal(normalizeLiveProofGateEnabled(null), true)
+  for (const off of [false, "false", "0", 0]) assert.equal(normalizeLiveProofGateEnabled({ liveProofGateEnabled: off }), false)
+})
+
+test("proof lane: side and nearest 0.1 % step; unknown input has no lane", () => {
+  for (let step = 1; step <= 18; step++) assert.equal(liveProofLane("long", step / 10), `long:${step}`)
+  assert.equal(liveProofLane("SHORT", 1.24), "short:12")
+  for (const [side, tp] of [["", 1], ["flat", 1], ["long", 0], ["long", 0.04], ["long", undefined], ["short", Number.NaN]]) {
+    assert.equal(liveProofLane(side, tp), null)
+  }
 })

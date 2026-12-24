@@ -24,7 +24,7 @@ import { STRATEGY_PROCESSING_RANGES, normalizeStrategyProcessingByRange, resolve
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
+import { normalizeLiveProofGateEnabled, normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
 import { LANE_JOIN_CONFIRM_SECONDS_MAX, normalizeLaneJoinConfirmSeconds } from "@/lib/stage-lane-open-entries"
 import { AXIS_MIN_PROFIT_FACTOR_MAX, AXIS_MIN_PROFIT_FACTOR_MIN, AXIS_MIN_PROFIT_FACTOR_STEP, normalizeAxisMinProfitFactor, normalizeAxisPerformingOnly } from "@/lib/axis-performing"
 import { Label } from "@/components/ui/label"
@@ -799,6 +799,21 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                         id="live-regime-guard"
                         checked={liveRegimeGuard.enabled}
                         onCheckedChange={(checked) => handleSettingChange("liveRegimeGuardEnabled", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
+                        <Label htmlFor="live-proof-gate">Proof gate per TP step and side</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Real orders are sent only while closed orders (exchange and simulated) of the same TP step and
+                          side hold the minimum PF. Otherwise they are simulated. Uses the window, minimum PF and
+                          minimum samples above, and also covers Block, DCA and combined orders.
+                        </p>
+                      </div>
+                      <Switch
+                        id="live-proof-gate"
+                        checked={normalizeLiveProofGateEnabled(settings)}
+                        onCheckedChange={(checked) => handleSettingChange("liveProofGateEnabled", checked)}
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
