@@ -99,6 +99,7 @@ const PROTECTED_PREFIXES = [
   "strategy_set_closed_counts:", // Exact Set terminal result counts
   "strategy_set_result_ring:", // Exact Set bounded PF/DDT history
   "strategy_position_set_memberships:", // Open-position exact Set ownership
+  "strategy_position_join_marks:", // Price at which open positions joined lane Sets
   "strategy_set_keys:",   // Exact Set listing index
   "strategy_active_set_keys:", // Active exact Set listing index
   "strategy_closed_set_keys:", // Closed exact Set listing index

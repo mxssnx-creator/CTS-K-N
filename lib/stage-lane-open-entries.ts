@@ -1,4 +1,7 @@
 import type { StrategySetEntry } from "@/lib/strategy-coordinator"
+import { movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { calculatePseudoClosePnl } from "@/lib/pseudo-position-costs"
+import { normalizeTradeDirection } from "@/lib/trade-direction"
 
 /** A position the exchange or the paper book currently holds. Closed history is not an entry. */
 export interface LaneOpenPosition {
@@ -8,7 +11,10 @@ export interface LaneOpenPosition {
   symbol?: string
   direction?: "long" | "short"
   indicationType?: string
+  /** PositionCost ratio of the current mark, net of the round trip. Above 1 the position is ahead. */
   profitFactor?: number
+  /** The market price behind that ratio: where a lane that takes the position now joins it. */
+  markPrice?: number
   /** "open" is active. "closed", "new" and axis rows are not open positions. */
   status?: string
   positionState?: string
@@ -65,6 +71,22 @@ export function stampConfirmedJoins(
   }
   for (const id of validSince.keys()) if (!seen.has(id)) validSince.delete(id)
   return positions
+}
+
+/** The current mark of a stored open position. Undefined without a usable entry, price or side. */
+export function openPositionMark(position: Record<string, unknown>): { ratio: number; price: number } | undefined {
+  const entryPrice = Number(position.entry_price ?? position.entryPrice)
+  const price = Number(position.current_price ?? position.currentPrice)
+  const side = normalizeTradeDirection(position.direction ?? position.side)
+  if (!(entryPrice > 0) || !(price > 0) || !side) return undefined
+  const { netPnlPct, positionCostPct } = calculatePseudoClosePnl({
+    entryPrice,
+    currentPrice: price,
+    quantity: 1,
+    side,
+    positionCostPct: Number(position.position_cost_pct ?? position.positionCostPct) || undefined,
+  })
+  return { ratio: movePctToMainTradePfRatio(netPnlPct, positionCostPct), price }
 }
 
 function stateOf(position: LaneOpenPosition): string {

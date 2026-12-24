@@ -13,8 +13,10 @@ import {
   signalHoldBars,
 } from "../lib/indication-families.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS, movePctToMainTradePfRatio } from "../lib/main-trade-profit-factor.ts"
-import { RANGE_BAND_BAR_MINUTES, RANGE_INDICATION_PROFILES, rangeTradePnl } from "../lib/range-indication-grids.ts"
-import { buildSignalRangeConfigs, dominatedDirection, signalRangeExitPnl } from "../lib/signal-range-sets.ts"
+import { RANGE_BAND_BAR_MINUTES, RANGE_INDICATION_PROFILES, rangeTradeExit } from "../lib/range-indication-grids.ts"
+import { DEFAULT_POSITION_HOLD_MS } from "../lib/position-hold-time.ts"
+import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT } from "../lib/stage-lane-open-entries.ts"
+import { buildSignalRangeConfigs, dominatedDirection, signalRangeExit } from "../lib/signal-range-sets.ts"
 import { defaultSignalReplayConfig, distinctSignalSources, replaySignalConfigs, replaySignalMatrix, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
 import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
 import { buildSignalTradeConfigurations } from "../lib/signal-config-matrix.ts"
@@ -56,18 +58,23 @@ const VARIANTS = new Set((process.env.SIM_VARIANTS ?? "axis").split(",").map((va
 
 interface Bar { t: number; c: number; o: number; h: number; l: number; v?: number }
 
-/** PnL of one entry under a strategy overlay, net of cost. Null when the hold does not end inside the bars. */
-function strategyPnl(bars: Bar[], index: number, direction: "long" | "short", hold: number, strategy: Strategy): number | null {
+interface Exit { pnl: number; exitIndex: number }
+/** One entry under a strategy overlay: PnL net of cost and the bar it ends on. Null while it is still open at the last bar. */
+function strategyPnl(bars: Bar[], index: number, direction: "long" | "short", hold: number, strategy: Strategy): Exit | null {
   const entry = bars[index]?.c
   if (!(entry > 0)) return null
   const last = index + hold
-  if (last >= bars.length || last <= index) return null
+  if (last <= index) return null
+  const ended = last < bars.length
+  const tapeEnd = Math.min(last, bars.length - 1)
   const sign = direction === "long" ? 1 : -1
   if (strategy === "normal" || strategy === "block") {
+    if (!ended) return null
     const pnl = (bars[last].c - entry) / entry * 100 * sign - COST
-    return strategy === "block" ? pnl * 1.2 : pnl
+    return { pnl: strategy === "block" ? pnl * 1.2 : pnl, exitIndex: last }
   }
   if (strategy === "dca") {
+    if (!ended) return null
     let average = entry
     let added = false
     for (let step = index + 1; step <= last; step++) {
@@ -79,17 +86,17 @@ function strategyPnl(bars: Bar[], index: number, direction: "long" | "short", ho
         break
       }
     }
-    return ((bars[last].c - average) / average * 100 * sign - COST) * (added ? 2 : 1)
+    return { pnl: ((bars[last].c - average) / average * 100 * sign - COST) * (added ? 2 : 1), exitIndex: last }
   }
   let peak = 0
   let stopPrice = direction === "long" ? entry * (1 - 0.008) : entry * (1 + 0.008)
-  for (let step = index + 1; step <= last; step++) {
+  for (let step = index + 1; step <= tapeEnd; step++) {
     const bar = bars[step]
     const worst = direction === "long" ? bar.l : bar.h
     const best = direction === "long" ? bar.h : bar.l
     if (direction === "long" ? worst <= stopPrice : worst >= stopPrice) {
       const fill = direction === "long" ? Math.min(stopPrice, bar.o) : Math.max(stopPrice, bar.o)
-      return (fill - entry) / entry * 100 * sign - COST
+      return { pnl: (fill - entry) / entry * 100 * sign - COST, exitIndex: step }
     }
     const favorable = Math.max(0, (best - entry) / entry * 100 * sign)
     if (favorable > peak) peak = favorable
@@ -99,9 +106,37 @@ function strategyPnl(bars: Bar[], index: number, direction: "long" | "short", ho
       stopPrice = direction === "long" ? Math.max(stopPrice, next) : Math.min(stopPrice, next)
     }
   }
-  return (bars[last].c - entry) / entry * 100 * sign - COST
+  return ended ? { pnl: (bars[last].c - entry) / entry * 100 * sign - COST, exitIndex: last } : null
 }
+
+/** From the join price to the position's own close, cost once. */
+function laneNet(entry: number, join: number, direction: string, netPct: number): number | undefined {
+  if (!(entry > 0) || !(join > 0)) return undefined
+  const sign = direction === "long" ? 1 : -1
+  const exit = entry * (1 + sign * (netPct + COST) / 100)
+  return (exit - join) / join * 100 * sign - COST
+}
+
+/** Bars a mark must stay valid for the confirmed join: the engine's laneJoinConfirmSeconds default, at least one bar. */
+const confirmBars = (intervalMs: number) => Math.max(1, Math.ceil(LANE_JOIN_CONFIRM_SECONDS_DEFAULT * 1000 / intervalMs))
+
+/** First bar after entry, before `exitBar`, at which the mark has been above 1 for `needed` bars in a row. -1: never. */
+function confirmedIndex(bars: Bar[], bar: number, exitBar: number, direction: string, needed: number): number {
+  const entry = bars[bar]?.c
+  if (!(entry > 0)) return -1
+  const sign = direction === "long" ? 1 : -1
+  let since = -1
+  for (let at = bar + 1; at < exitBar && at < bars.length; at++) {
+    if (!(movePctToMainTradePfRatio((bars[at].c - entry) / entry * 100 * sign - COST, COST) > 1)) { since = -1; continue }
+    if (since < 0) since = at
+    if (at - since >= needed) return at
+  }
+  return -1
+}
+/** SIM_CONFIRMS=1,15,30: also replay these confirm times (minutes) for scripts/sim-tactics.mts "confirm:N". */
+const CONFIRM_STUDY_MINUTES = (process.env.SIM_CONFIRMS || "").split(",").map(Number).filter((value) => value > 0)
 interface RawTrade {
+  confirms?: Record<number, [at: number, netPct: number, exitTime: number, laneNetPct: number]>
   symbol: string
   type: string
   direction: string
@@ -113,11 +148,17 @@ interface RawTrade {
   validAt: number | null
   /** A fresh order opened at the join bar (validAt), with the same exits from that price, cost once. What Live earns. */
   joinNetPct?: number
-  /** Bars from entry to the join. */
+  /** Minutes from entry to the join. */
   joinBars?: number
   /** Confirmed join: the second bar in a row with a valid mark. Its time and fresh-order replay. */
   confirmAt?: number | null
   confirmNetPct?: number
+  /** When each fresh order ends (it outlives the position it joined), so its result is never used earlier. */
+  joinExitTime?: number
+  confirmExitTime?: number
+  /** From the join price to this position's own close: what a lane Set books. */
+  joinLaneNetPct?: number
+  confirmLaneNetPct?: number
   /** Market-price take-profit in percent of a config with a fixed target: its own stage floor ladder. */
   takeProfit?: number
 }
@@ -309,6 +350,17 @@ function equityOf(trades: LastNAdmittedTrade[]): number[] {
 }
 
 /** SIM_BARS=<dir> keeps fetched bars there and reuses them, so two runs compare on the same data. */
+/** Finished replays kept beside the bars (SIM_BARS), so a rebuilt book does not repeat them. */
+async function cachedReplay<T>(name: string, run: () => Promise<T>): Promise<T> {
+  const dir = process.env.SIM_BARS
+  if (!dir) return run()
+  const file = `${dir}/replay-${name}.json`
+  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as T
+  const result = await run()
+  writeFileSync(file, JSON.stringify(result))
+  return result
+}
+
 async function cachedBars(symbol: string, interval: string, start: number, end: number): Promise<Bar[]> {
   const dir = process.env.SIM_BARS
   if (!dir) return fetchBars(symbol, interval, start, end)
@@ -425,6 +477,14 @@ async function main() {
   const opens: OpenPosition[] = []
   const missed: string[] = []
   const loaded: { symbol: string; bars: number }[] = []
+  // The 1-minute tape with the direct replay's warm-up, loaded once per symbol.
+  const minuteTapes = new Map<string, Promise<Bar[]>>()
+  const minuteBars = (symbol: string): Promise<Bar[]> => {
+    let tape = minuteTapes.get(symbol)
+    if (!tape) minuteTapes.set(symbol, tape = loadDirectIndicationSettings("sim-25x3d-lastn")
+      .then((direct) => cachedBars(symbol, "1m", start - typeReplayWarmupMinutes(direct) * 60_000, end)))
+    return tape
+  }
 
   for (const interval of STUDY.startsWith("signal") ? [] : INTERVALS) for (let index = 0; index < SYMBOLS.length; index += 5) {
     const batch = SYMBOLS.slice(index, index + 5)
@@ -445,80 +505,108 @@ async function main() {
       const closes = bars.map((bar) => bar.c)
       // Micro / Minimum / Short bands run on the engine's band bar only (RANGE_BAND_BAR_MINUTES).
       const intervalSettings = INTERVAL_MS[interval] === RANGE_BAND_BAR_MINUTES * 60_000 ? settings : { ...settings, range: false }
+      // The engine closes every position at its system hold limit, whatever the config's own hold is.
+      // Bars are stamped at their open, but a close-based decision exists only when the bar has closed.
+      // The engine cycles every minute or faster: whatever the signal's interval, marks, joins and exits follow the
+      // 1-minute closes. A 1h position joins minutes after it turns valid, not a bar later.
+      const barMs = INTERVAL_MS[interval]
+      const minutes = interval === "1m" ? bars : await minuteBars(page.symbol)
+      const minuteCloses = minutes.map((bar) => bar.c)
+      const minuteAt = new Map(minutes.map((bar, index) => [bar.t + 60_000, index]))
+      const timeOf = (index: number) => minutes[index].t + 60_000
+      const shifted = (openTime: number | null) => openTime === null ? null : openTime + 60_000
+      const holdMinutes = (holdBars: number) => Math.min(holdBars * barMs, DEFAULT_POSITION_HOLD_MS) / 60_000
       const busy = new Map<string, number>()
       for (let bar = 40; bar < bars.length - 8; bar++) {
-        for (const [key, until] of busy) if (until <= bar) busy.delete(key)
+        const start = minuteAt.get(bars[bar].t + barMs)
+        if (start === undefined) continue
+        for (const [key, until] of busy) if (until <= start) busy.delete(key)
         // One entry per indication config. Its PnL under each strategy is computed from the same bars.
-        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: number | null; normalAt: (start: number) => number | null; takeProfit?: number }[] = []
+        const entries: { family: string; name: string; direction: "long" | "short"; hold: number; normal: Exit | null; normalAt: (start: number) => Exit | null; takeProfit?: number }[] = []
         const history = closes.slice(HISTORY_BARS > 0 ? Math.max(0, bar + 1 - HISTORY_BARS) : 0, bar + 1)
         for (const signal of evaluateIndicationFamilies(history, intervalSettings)) {
-          const hold = signalHoldBars(signal)
+          const hold = holdMinutes(signalHoldBars(signal))
           // A Micro/Minimum/Short Set trades with its own stop and target (the engine sends them in the config),
           // at the real position cost. Every other family holds for its bars.
           const profile = signal.family === "range"
             ? RANGE_INDICATION_PROFILES.find((row) => signal.name === `${row.band}_${row.density}`)
             : undefined
           const exitAt = profile
-            ? (start: number) => rangeTradePnl(closes, start, signal.direction, profile, 1, COST)
-            : (start: number) => holdReturnPct(closes, start, signal.direction, hold, COST)
-          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: exitAt(bar), normalAt: exitAt })
+            ? (at: number) => rangeTradeExit(minuteCloses, at, signal.direction, { ...profile, holdBars: hold }, 1, COST)
+            : (at: number) => {
+                const pnl = holdReturnPct(minuteCloses, at, signal.direction, hold, COST)
+                return pnl === null ? null : { pnl, exitIndex: at + hold }
+              }
+          entries.push({ family: signal.family, name: signal.name, direction: signal.direction, hold, normal: exitAt(start), normalAt: exitAt })
         }
         // The dominated-direction range configs, each with its own exit (stop, target, trailing).
         for (const config of signalConfigs) {
           const direction = dominatedDirection(closes, bar, config.sourcesRequired)
           if (!direction) continue
-          entries.push({ family: "signal_range", name: config.id, direction, hold: Math.min(config.holdBars, 48), normal: signalRangeExitPnl(closes, bar, direction, config), normalAt: (start) => signalRangeExitPnl(closes, start, direction, config), takeProfit: config.takeProfitPct })
+          const capped = { ...config, holdBars: holdMinutes(Math.min(config.holdBars, 48)) }
+          const exitAt = (at: number) => {
+            const exit = signalRangeExit(minuteCloses, at, direction, capped)
+            // Marked at the last close: still open, not an exit.
+            return exit && (exit.exitIndex < minutes.length - 1 || at + capped.holdBars <= minutes.length - 1) ? exit : null
+          }
+          entries.push({ family: "signal_range", name: config.id, direction, hold: capped.holdBars, normal: exitAt(start), normalAt: exitAt, takeProfit: config.takeProfitPct })
         }
         for (const entry of entries) {
-          const key = `${entry.family}|${entry.name}|${entry.direction}`
-          if (busy.has(key)) continue
-          busy.set(key, bar + entry.hold)
-          const exitBar = bar + entry.hold
-          const stillOpen = exitBar >= bars.length
           for (const strategy of STRATEGIES) {
             const rule = `${interval}|${entry.name}|${strategy}`
-            if (stillOpen) {
-              const mark = unrealizedPct(closes, bar, entry.direction)
+            // One open position per Set. The Set is free again when its own position ends.
+            const key = `${entry.family}|${rule}|${entry.direction}`
+            if (busy.has(key)) continue
+            const exitOf = (at: number): Exit | null => strategy === "normal"
+              ? entry.normalAt(at)
+              : strategyPnl(minutes, at, entry.direction, entry.hold, strategy)
+            const exit = strategy === "normal" ? entry.normal : exitOf(start)
+            if (!exit || !Number.isFinite(exit.pnl)) {
+              const mark = unrealizedPct(minuteCloses, start, entry.direction)
+              busy.set(key, minutes.length)
               if (mark === null) continue
               opens.push({
                 symbol: page.symbol, type: entry.family, direction: entry.direction, rule,
-                entryTime: bars[bar].t, exitTime: bars[bars.length - 1].t, netPct: mark, booked: false,
-                validAt: firstValidAt(bars, bar, bars.length - 1, entry.direction),
+                entryTime: timeOf(start), exitTime: timeOf(minutes.length - 1), netPct: mark, booked: false,
+                validAt: shifted(firstValidAt(minutes, start, minutes.length - 1, entry.direction)),
               })
               continue
             }
-            const pnl = strategy === "normal" && entry.normal !== null && Number.isFinite(entry.normal)
-              ? entry.normal
-              : strategyPnl(bars, bar, entry.direction, entry.hold, strategy)
-            if (pnl === null || !Number.isFinite(pnl)) continue
-            // Join replay: Live opens a new order when the position joins (first valid mark), exits from that price.
-            const replayAt = (start: number): number | undefined => {
-              const replay = strategy === "normal" && entry.normal !== null
-                ? entry.normalAt(start)
-                : strategyPnl(bars, start, entry.direction, entry.hold, strategy)
-              return replay !== null && Number.isFinite(replay) ? replay : undefined
+            const pnl = exit.pnl
+            const exitBar = exit.exitIndex
+            busy.set(key, exitBar)
+            // Join replay: Live opens a new order when the position joins, with its own exits from that price.
+            const joinBar = firstValidIndex(minutes, start, exitBar - 1, entry.direction)
+            const joined = joinBar > 0 ? exitOf(joinBar) : null
+            const joinNetPct = joined?.pnl
+            const confirmBar = joinBar > 0 ? confirmedIndex(minutes, start, exitBar, entry.direction, confirmBars(60_000)) : -1
+            const confirmed = confirmBar > 0 ? exitOf(confirmBar) : null
+            const confirmNetPct = confirmed?.pnl
+            const lane = (at: number) => strategy === "dca" || strategy === "block" || at <= 0 ? undefined
+              : laneNet(minuteCloses[start], minuteCloses[at], entry.direction, pnl)
+            // Other confirm times, for tuning (minutes -> join time, fresh order, its exit, lane result).
+            const confirms: NonNullable<RawTrade["confirms"]> = {}
+            for (const wait of CONFIRM_STUDY_MINUTES) {
+              const at = joinBar > 0 ? confirmedIndex(minutes, start, exitBar, entry.direction, wait) : -1
+              const order = at > 0 ? exitOf(at) : null
+              if (order) confirms[wait] = [timeOf(at), order.pnl, timeOf(order.exitIndex), lane(at) ?? order.pnl]
             }
-            const joinBar = firstValidIndex(bars, bar, exitBar - 1, entry.direction)
-            const joinNetPct = joinBar > 0 ? replayAt(joinBar) : undefined
-            // Confirmed join: the next bar is still valid.
-            let confirmBar = -1
-            if (joinBar > 0) {
-              const sign = entry.direction === "long" ? 1 : -1
-              const valid = (index: number) => movePctToMainTradePfRatio((bars[index].c - bars[bar].c) / bars[bar].c * 100 * sign - COST, COST) > 1
-              for (let at = joinBar; at + 1 < exitBar; at++) if (valid(at) && valid(at + 1)) { confirmBar = at + 1; break }
-            }
-            const confirmNetPct = confirmBar > 0 ? replayAt(confirmBar) : undefined
             trades.push({
+              ...(CONFIRM_STUDY_MINUTES.length > 0 ? { confirms } : {}),
               ...(joinNetPct !== undefined ? { joinNetPct } : {}),
-              ...(joinBar > 0 ? { joinBars: joinBar - bar } : {}),
-              confirmAt: confirmBar > 0 ? bars[confirmBar].t : null,
+              ...(joined ? { joinExitTime: timeOf(joined.exitIndex) } : {}),
+              ...(confirmed ? { confirmExitTime: timeOf(confirmed.exitIndex) } : {}),
+              ...(lane(joinBar) !== undefined ? { joinLaneNetPct: lane(joinBar) } : {}),
+              ...(lane(confirmBar) !== undefined ? { confirmLaneNetPct: lane(confirmBar) } : {}),
+              ...(joinBar > 0 ? { joinBars: joinBar - start } : {}),
+              confirmAt: confirmBar > 0 ? timeOf(confirmBar) : null,
               ...(confirmNetPct !== undefined ? { confirmNetPct } : {}),
               symbol: page.symbol, type: entry.family, direction: entry.direction, rule,
               ...(entry.takeProfit ? { takeProfit: entry.takeProfit } : {}),
-              entryTime: bars[bar].t, exitTime: bars[exitBar].t, netPct: pnl, booked: true,
+              entryTime: timeOf(start), exitTime: timeOf(exitBar), netPct: pnl, booked: true,
               // Before the exit bar: a position is filled while it is still open.
-              validAt: firstValidAt(bars, bar, exitBar - 1, entry.direction,
-                tradeId({ symbol: page.symbol, type: entry.family, direction: entry.direction, rule, entryTime: bars[bar].t })),
+              validAt: shifted(firstValidAt(minutes, start, exitBar - 1, entry.direction,
+                tradeId({ symbol: page.symbol, type: entry.family, direction: entry.direction, rule, entryTime: timeOf(start) }))),
             })
           }
         }
@@ -560,7 +648,7 @@ async function main() {
           loaded.push({ symbol: `${symbol} 1m signal study`, bars: bars.length })
           return
         }
-        const result = await replayDirectIndicationTypes({
+        const result = await cachedReplay(`direct-${symbol}-${start}-${end}`, async () => { const replay = await replayDirectIndicationTypes({
           symbol: symbol.replace("-", ""),
           bars: candles,
           rangeStartMs: start,
@@ -573,13 +661,36 @@ async function main() {
           stepIndicatorSeries: (history, timeframes) => StepBasedIndicators.createSummarySeries(
             history, timeframes, directSettings?.commonIndicatorTypes, directSettings?.commonSettings,
           ),
-        })
+        }); return { closes: replay.closes, open: replay.open } })
+        const barAt = new Map(bars.map((bar, index) => [bar.t, index]))
+        // Direct and Signal positions join like any other. Their order from the join ends with the position itself.
+        const directJoin = (close: { entryTime: number; exitTime: number; direction: string; netPct: number }) => {
+          const from = barAt.get(close.entryTime)
+          const to = barAt.get(close.exitTime)
+          if (from === undefined || to === undefined) return { validAt: null, confirmAt: null }
+          const at = (index: number) => laneNet(bars[from].c, bars[index].c, close.direction, close.netPct)
+          const first = confirmedIndex(bars, from, to, close.direction, 0)
+          const confirm = confirmedIndex(bars, from, to, close.direction, confirmBars(60_000))
+          const confirms: NonNullable<RawTrade["confirms"]> = {}
+          for (const wait of CONFIRM_STUDY_MINUTES) {
+            const index = confirmedIndex(bars, from, to, close.direction, wait)
+            const net = index > 0 ? at(index) : undefined
+            if (net !== undefined) confirms[wait] = [bars[index].t, net, close.exitTime, net]
+          }
+          return {
+            ...(CONFIRM_STUDY_MINUTES.length > 0 ? { confirms } : {}),
+            validAt: first > 0 ? bars[first].t : null,
+            confirmAt: confirm > 0 ? bars[confirm].t : null,
+            ...(first > 0 ? { joinNetPct: at(first), joinLaneNetPct: at(first), joinExitTime: close.exitTime, joinBars: first - from } : {}),
+            ...(confirm > 0 ? { confirmNetPct: at(confirm), confirmLaneNetPct: at(confirm), confirmExitTime: close.exitTime } : {}),
+          }
+        }
         for (const close of result.closes) {
           const rule = `1m|${close.type}:${close.rule}|normal`
           direct[close.type] = (direct[close.type] || 0) + 1
           trades.push({
             symbol, type: close.type, direction: close.direction, rule,
-            entryTime: close.entryTime, exitTime: close.exitTime, netPct: close.netPct, booked: true, validAt: close.entryTime,
+            entryTime: close.entryTime, exitTime: close.exitTime, netPct: close.netPct, booked: true, ...directJoin(close),
           })
         }
         // The engine's Signal indication on the same 1-minute tape, every config of the grid as its own Set.
@@ -588,7 +699,7 @@ async function main() {
             direct.signal = (direct.signal || 0) + 1
             trades.push({
               symbol, type: "signal", direction: close.direction, rule: `1m|signal:${close.config}|normal`,
-              entryTime: close.entryTime, exitTime: close.exitTime, netPct: close.netPct, booked: true, validAt: close.entryTime,
+              entryTime: close.entryTime, exitTime: close.exitTime, netPct: close.netPct, booked: true, ...directJoin(close),
             })
           }
         }

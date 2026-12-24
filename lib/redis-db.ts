@@ -2094,6 +2094,7 @@ export class InlineLocalRedis implements RedisClientLike {
       if (k.startsWith("strategy_set_closed_counts:")) return true
       if (k.startsWith("strategy_set_result_ring:")) return true
       if (k.startsWith("strategy_position_set_memberships:")) return true
+      if (k.startsWith("strategy_position_join_marks:")) return true
       if (k.startsWith("strategy_set_keys:")) return true
       if (k.startsWith("strategy_active_set_keys:")) return true
       if (k.startsWith("strategy_closed_set_keys:")) return true

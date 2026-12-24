@@ -1046,8 +1046,17 @@ const STRATEGY_CLOSED_SET_KEYS_KEY = (connectionId: string) =>
   `strategy_closed_set_keys:${connectionId}`
 const STRATEGY_LEDGER_TOTALS_KEY = (connectionId: string) =>
   `strategy_ledger_totals:${connectionId}`
+/** When and at what mark an open position joined each lane Set: field setKey, value "price|time". */
+const STRATEGY_POSITION_JOIN_MARKS_KEY = (connectionId: string, positionId: string) =>
+  `strategy_position_join_marks:${connectionId}:${positionId}`
+/**
+ * A lane Set books what a position earned from the lane's own join price. Rings written before that credited lanes with
+ * the move before the join, so lane Sets use their own ring generation; the old rings stay until they expire.
+ */
 const strategySetResultRingKey = (connectionId: string, setKey: string) =>
-  `strategy_set_result_ring:${connectionId}:${setKey}`
+  `strategy_set_result_ring:${connectionId}:${setKey.includes("#lastn-") ? "join:" : ""}${setKey}`
+/** Entry id of a position that joined a lane Set after it was opened elsewhere. */
+export const laneMemberEntryId = (positionId: string, setKey: string) => `${positionId}:member:${setKey}`
 const VALID_POS_V2_KEY = (connectionId: string) =>
   `valid_positions_v2:${connectionId}`
 const VALID_POS_ACTIVE_V2_KEY = (connectionId: string) =>
@@ -1072,6 +1081,25 @@ export interface StrategyPositionEntryInput {
   /** A combined physical fill can belong to several exact Sets but must only
    *  increment overall/symbol/direction/variant position totals once. */
   countGlobalPosition?: boolean
+}
+
+/**
+ * Remember the mark at which an open position joined a lane Set. The first join is kept, so a restart or a retry
+ * cannot move it. Written before the membership: a member without a mark is never booked to its lane.
+ */
+export async function recordLaneJoinMark(
+  connectionId: string,
+  positionId: string,
+  setKey: string,
+  price: number,
+  joinedAt: number,
+): Promise<boolean> {
+  if (!connectionId || !positionId || !setKey || !(price > 0) || !(joinedAt > 0)) return false
+  const client = getRedisClient()
+  const key = STRATEGY_POSITION_JOIN_MARKS_KEY(connectionId, positionId)
+  if (!await client.hget(key, setKey)) await client.hset(key, { [setKey]: `${price}|${Math.round(joinedAt)}` })
+  await client.expire(key, TTL_SECONDS)
+  return true
 }
 
 const RECORD_STRATEGY_ENTRY_LUA = `
@@ -1243,6 +1271,12 @@ export interface StrategyPositionCloseOutcome {
   strategyVariant?: RealStrategyVariant
   /** Audit source; live callers use venue settlement/fill classifications. */
   accountingSource?: string
+  /** Close price, time, side, notional and charged cost: needed to book a lane from its join price. */
+  exitPrice?: number
+  closedAt?: number
+  direction?: "long" | "short"
+  notional?: number
+  costPct?: number
 }
 
 export interface StrategyVariantOutcomeStats {
@@ -1385,20 +1419,22 @@ const DEACTIVATE_STRATEGY_POSITION_LUA = `
 
 const RECORD_STRATEGY_CLOSE_OUTCOMES_LUA = `
   local inserted = 0
-  for argIndex = 5, #ARGV do
+  -- ARGV: position id, ttl, ring cap, "", one Set key per ring (KEYS 5..), then one record per Set key.
+  local count = #KEYS - 4
+  for argIndex = 5, #KEYS do
     local setKey = ARGV[argIndex]
     local closeIdentity = ARGV[1] .. '|' .. setKey
     if redis.call('SADD', KEYS[1], closeIdentity) == 1 then
       redis.call('HINCRBY', KEYS[2], setKey, 1)
       redis.call('SADD', KEYS[3], setKey)
       redis.call('HINCRBY', KEYS[4], 'exact_closed', 1)
-      redis.call('LPUSH', KEYS[argIndex], ARGV[2])
-      redis.call('LTRIM', KEYS[argIndex], 0, tonumber(ARGV[4]) - 1)
-      redis.call('EXPIRE', KEYS[argIndex], ARGV[3])
+      redis.call('LPUSH', KEYS[argIndex], ARGV[argIndex + count])
+      redis.call('LTRIM', KEYS[argIndex], 0, tonumber(ARGV[3]) - 1)
+      redis.call('EXPIRE', KEYS[argIndex], ARGV[2])
       inserted = inserted + 1
     end
   end
-  for keyIndex = 1, 4 do redis.call('EXPIRE', KEYS[keyIndex], ARGV[3]) end
+  for keyIndex = 1, 4 do redis.call('EXPIRE', KEYS[keyIndex], ARGV[2]) end
   return inserted
 `
 
@@ -1426,15 +1462,69 @@ export function strategyOutcomeRecord(outcome: StrategyPositionCloseOutcome): st
   ].join("|")
 }
 
-async function recordStrategyCloseOutcomes(
+/**
+ * What a lane Set books: the move from the price the position joined it at to the close, with the cost once, and the
+ * time held since the join. Null when the close or the join lacks what that needs.
+ */
+export function laneJoinOutcome(
+  outcome: StrategyPositionCloseOutcome,
+  join: { price: number; joinedAt: number } | null,
+): StrategyPositionCloseOutcome | null {
+  const exitPrice = Number(outcome.exitPrice)
+  const costPct = Number(outcome.costPct)
+  if (!join || !(join.price > 0) || !(exitPrice > 0) || !outcome.direction || !Number.isFinite(costPct)) return null
+  const sign = outcome.direction === "long" ? 1 : -1
+  const pnlPct = ((exitPrice - join.price) / join.price) * 100 * sign - costPct
+  const closedAt = Number(outcome.closedAt)
+  return {
+    ...outcome,
+    pnlPct,
+    pnl: (pnlPct / 100) * (Number(outcome.notional) > 0 ? Number(outcome.notional) : 100),
+    drawdownMinutes: closedAt > join.joinedAt ? (closedAt - join.joinedAt) / 60_000 : 0,
+  }
+}
+
+/** The record each Set books. A position that joined a lane after it was opened is booked from the join, or not at all. */
+async function closeRecords(
   client: ReturnType<typeof getRedisClient>,
   connectionId: string,
   positionId: string,
   memberships: string[],
+  outcome: StrategyPositionCloseOutcome,
+): Promise<Map<string, string>> {
+  const records = new Map<string, string>()
+  const whole = strategyOutcomeRecord(outcome)
+  if (whole === null) return records
+  const lanes = memberships.filter((setKey) => setKey.includes("#lastn-"))
+  const marks: Record<string, string> = lanes.length > 0
+    ? (await client.hgetall(STRATEGY_POSITION_JOIN_MARKS_KEY(connectionId, positionId))) || {}
+    : {}
+  const joined = new Set<string>()
+  for (const setKey of lanes) {
+    // A lane the position itself was opened on has no member entry: its open is the join.
+    if (marks[setKey] || Number(await client.sismember(STRATEGY_ENTRY_IDS_KEY(connectionId), laneMemberEntryId(positionId, setKey))) === 1) joined.add(setKey)
+  }
+  for (const setKey of memberships) {
+    if (!joined.has(setKey)) { records.set(setKey, whole); continue }
+    const [price, joinedAt] = String(marks[setKey] || "").split("|").map(Number)
+    const own = laneJoinOutcome(outcome, price > 0 ? { price, joinedAt } : null)
+    const record = own ? strategyOutcomeRecord(own) : null
+    if (record) records.set(setKey, record)
+  }
+  return records
+}
+
+async function recordStrategyCloseOutcomes(
+  client: ReturnType<typeof getRedisClient>,
+  connectionId: string,
+  positionId: string,
+  members: string[],
   outcome?: StrategyPositionCloseOutcome,
 ): Promise<void> {
-  const record = outcome ? strategyOutcomeRecord(outcome) : null
-  if (memberships.length === 0 || record === null) return
+  if (!outcome || members.length === 0) return
+  const records = await closeRecords(client, connectionId, positionId, members, outcome)
+  const memberships = [...records.keys()]
+  if (memberships.length === 0) return
   // Each stage Set keeps its own listing. A close is not copied onto ancestor stages.
   const closeIdsKey = STRATEGY_SET_CLOSE_IDS_KEY(connectionId)
   const closedCountsKey = STRATEGY_SET_CLOSED_COUNTS_KEY(connectionId)
@@ -1453,10 +1543,11 @@ async function recordStrategyCloseOutcomes(
         ],
         arguments: [
           positionId,
-          record,
           String(TTL_SECONDS),
           String(RING_CAP),
+          "",
           ...memberships,
+          ...records.values(),
         ],
       })
       bookedWithLua = true
@@ -1482,7 +1573,7 @@ async function recordStrategyCloseOutcomes(
     const ringKey = strategySetResultRingKey(connectionId, setKey)
     pipeline.hincrby(closedCountsKey, setKey, 1)
     pipeline.sadd(closedSetKeysKey, setKey)
-    pipeline.lpush(ringKey, record)
+    pipeline.lpush(ringKey, records.get(setKey) as string)
     pipeline.ltrim(ringKey, 0, RING_CAP - 1)
     pipeline.expire(ringKey, TTL_SECONDS)
   }
@@ -1532,6 +1623,7 @@ export async function markStrategyPositionInactive(
       STRATEGY_ACTIVE_SET_KEYS_KEY(connectionId),
       STRATEGY_LEDGER_TOTALS_KEY(connectionId),
     ]
+    if (outcome) await client.del(STRATEGY_POSITION_JOIN_MARKS_KEY(connectionId, positionId)).catch(() => 0)
     let deactivated = 0
     if (typeof client.eval === "function") {
       try {
