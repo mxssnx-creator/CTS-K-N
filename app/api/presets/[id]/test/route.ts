@@ -58,6 +58,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     // Save results to database
     await tester.saveResults(id)
 
+    // The active list is this test's result: a configuration that no longer
+    // passes leaves it.
+    await sql`
+      UPDATE preset_active_configs SET is_active = false
+      WHERE preset_id = ${id} AND connection_id = ${scopedConnectionId}
+    `
+
     // Save valid configurations as active
     await mapWithConcurrency(validConfigs, 8, async (config) => {
       const result = results.get(config.id)
@@ -68,20 +75,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           preset_id, connection_id, config_id,
           indicator_type, indicator_params, symbol, timeframe,
           takeprofit_factor, stoploss_ratio, trailing_enabled,
-          trail_start, trail_stop, profit_factor, win_rate, total_trades
+          trail_start, trail_stop, profit_factor, win_rate, total_trades,
+          max_drawdown, drawdown_hours, sharpe_ratio, is_active
         )
         VALUES (
           ${id}, ${scopedConnectionId}, ${config.id},
           ${config.indicator.type}, ${JSON.stringify(config.indicator.params)}, ${config.symbol}, ${config.timeframe},
           ${config.takeprofit_factor}, ${config.stoploss_ratio}, ${config.trailing_enabled},
           ${config.trail_start || null}, ${config.trail_stop || null},
-          ${result.profitFactor}, ${result.winRate}, ${result.totalTrades}
+          ${result.profitFactor}, ${result.winRate}, ${result.totalTrades},
+          ${result.maxDrawdown}, ${result.drawdownHours}, ${result.sharpeRatio}, true
         )
         ON CONFLICT (preset_id, connection_id, config_id) 
         DO UPDATE SET
           profit_factor = EXCLUDED.profit_factor,
           win_rate = EXCLUDED.win_rate,
-          total_trades = EXCLUDED.total_trades
+          total_trades = EXCLUDED.total_trades,
+          is_active = EXCLUDED.is_active
       `
     })
 

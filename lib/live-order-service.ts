@@ -2089,6 +2089,14 @@ export async function setupLiveOrderMarginAndLeverage(
   symbol: string,
   options: { marginType?: unknown; leverage?: unknown } = {},
 ): Promise<{ marginType: LiveOrderMarginType; marginConfigured: boolean; leverageConfigured: boolean }> {
+  // Every new entry passes here before its order is sent. A venue whose
+  // connector cannot place a stop-loss must not receive an entry.
+  if (typeof connector?.hasOwnStopOrderPath === "function" && connector.hasOwnStopOrderPath() === false) {
+    throw Object.assign(
+      new Error("Live entry refused: no stop-loss order is implemented for this exchange"),
+      { statusCode: 409, mode: "live_protection_capability_missing" },
+    )
+  }
   const marginType = normalizeLiveOrderMarginType(options.marginType)
   const requestedLeverage = Math.max(1, Number(options.leverage) || 1)
   const symbolKey = String(symbol || "").toUpperCase()

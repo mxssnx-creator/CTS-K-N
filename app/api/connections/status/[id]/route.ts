@@ -1,3 +1,4 @@
+import { isTruthyFlag } from "@/lib/boolean-utils"
 import { type NextRequest, NextResponse } from "next/server"
 import { getTradeEngineStatus } from "@/lib/trade-engine"
 import { getConnection, initRedis } from "@/lib/redis-db"
@@ -27,7 +28,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       id: connection.id,
       name: connection.name,
       exchange: connection.exchange,
-      status: connection.is_enabled ? (connection.is_live_trade ? "connected" : "connecting") : "disabled",
+      status: isTruthyFlag(connection.is_enabled) ? (isTruthyFlag(connection.is_live_trade) ? "connected" : "connecting") : "disabled",
       progress: engineStatus?.loadingProgress || 0,
       balance: engineStatus?.balance || 0,
       activePositions: engineStatus?.activePositions || 0,

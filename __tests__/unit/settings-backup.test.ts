@@ -39,6 +39,29 @@ describe("settings backup", () => {
     })).toEqual({ name: "Updated", margin_type: "isolated" })
   })
 
+  it("never switches trading on through an import", () => {
+    const backup = buildSettingsBackup({}, [{
+      id: "c1",
+      name: "Main",
+      is_live_trade: "1",
+      live_trade_requested: "1",
+      live_trade_enabled: true,
+      is_preset_trade: true,
+      signal_trade_requested: true,
+      is_enabled: "1",
+      is_enabled_dashboard: "1",
+      is_active_inserted: "1",
+      paused_by_global: "1",
+      state_switch_version: "9",
+      live_volume_factor: 2,
+      signal_trade_volume_factor: 1.5,
+      active_symbols: ["BTC-USDT"],
+    }])
+    expect(importedConnectionPatch(backup.connections[0])).toEqual({
+      name: "Main", live_volume_factor: 2, signal_trade_volume_factor: 1.5, active_symbols: ["BTC-USDT"],
+    })
+  })
+
   it("rejects arbitrary JSON", () => {
     expect(() => parseSettingsBackup({ settings: {} })).toThrow("Unsupported")
   })

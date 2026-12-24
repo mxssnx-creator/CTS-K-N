@@ -16,6 +16,18 @@ import {
 } from "./base-connector"
 
 export class BinanceConnector extends BaseExchangeConnector {
+  // An empty list after a failed request must not read as "nothing is open".
+  private positionsSnapshot = { ok: false, at: 0, error: "not_requested" }
+  private openOrdersSnapshot = { ok: false, at: 0, error: "not_requested" }
+
+  getLastPositionsSnapshotStatus(): { ok: boolean; at: number; error: string } {
+    return { ...this.positionsSnapshot }
+  }
+
+  getLastOpenOrdersSnapshotStatus(): { ok: boolean; at: number; error: string } {
+    return { ...this.openOrdersSnapshot }
+  }
+
   constructor(credentials: ExchangeCredentials, exchange: string = "binance") {
     super(credentials, exchange)
   }
@@ -40,6 +52,15 @@ export class BinanceConnector extends BaseExchangeConnector {
     // Default to futures for backward compatibility
     console.log(`[v0] [Binance] No match for apiType '${apiType}', defaulting to FUTURES`)
     return testnet ? "https://testnet.binancefuture.com" : "https://fapi.binance.com"
+  }
+
+  /**
+   * Binance success payloads usually omit `code`; margin and position mode
+   * answer `code: 200`. Only a negative code (or an HTTP error) is a failure.
+   */
+  private isAccepted(response: Response, data: any): boolean {
+    const code = data?.code
+    return response.ok && (code == null || Number(code) === 0 || Number(code) === 200)
   }
 
   getCapabilities(): string[] {
@@ -219,10 +240,7 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      // Binance success payloads carry `orderId` and omit `code`; only error
-      // payloads include the negative code. Treating `undefined !== 0` as an
-      // error rejected every successfully accepted live order.
-      if (!response.ok || (data.code != null && Number(data.code) !== 0)) {
+      if (!this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 
@@ -267,7 +285,7 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      if (!response.ok || data.code !== 0) {
+      if (!this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 
@@ -348,9 +366,14 @@ export class BinanceConnector extends BaseExchangeConnector {
       })
 
       const data = await response.json()
-      return Array.isArray(data) ? data : []
+      if (!response.ok || !Array.isArray(data)) {
+        throw new Error(`Binance API error: ${data?.msg || response.status}`)
+      }
+      this.openOrdersSnapshot = { ok: true, at: Date.now(), error: "" }
+      return data
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error)
+      this.openOrdersSnapshot = { ok: false, at: Date.now(), error: errorMsg }
       this.logError(`✗ Failed to fetch open orders: ${errorMsg}`)
       return []
     }
@@ -393,6 +416,7 @@ export class BinanceConnector extends BaseExchangeConnector {
   async getPositions(symbol?: string): Promise<any[]> {
     if (this.credentials.apiType === "spot") {
       this.log("Positions not available for spot trading")
+      this.positionsSnapshot = { ok: true, at: Date.now(), error: "spot_not_supported" }
       return []
     }
 
@@ -413,17 +437,36 @@ export class BinanceConnector extends BaseExchangeConnector {
       })
 
       const data = await response.json()
-      return Array.isArray(data) ? data : []
+      if (!response.ok || !Array.isArray(data)) {
+        throw new Error(`Binance API error: ${data?.msg || response.status}`)
+      }
+      this.positionsSnapshot = { ok: true, at: Date.now(), error: "" }
+      return data
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error)
+      this.positionsSnapshot = { ok: false, at: Date.now(), error: errorMsg }
       this.logError(`✗ Failed to fetch positions: ${errorMsg}`)
       return []
     }
   }
 
-  async getPosition(symbol: string, _direction?: "long" | "short"): Promise<any> {
+  async getPosition(symbol: string, direction?: "long" | "short"): Promise<any> {
+    // positionRisk lists every side of the symbol, including empty ones.
     const positions = await this.getPositions(symbol)
-    return positions.length > 0 ? positions[0] : null
+    return positions.find((position) => {
+      const side = this.positionDirection(position)
+      return side !== null && (!direction || side === direction)
+    }) || null
+  }
+
+  /** Side of an open row: the hedge leg, or the sign of the one-way amount. */
+  private positionDirection(position: any): "long" | "short" | null {
+    const amount = Number(position?.positionAmt)
+    if (!Number.isFinite(amount) || amount === 0) return null
+    const side = String(position?.positionSide || "").toUpperCase()
+    if (side === "LONG") return "long"
+    if (side === "SHORT") return "short"
+    return amount > 0 ? "long" : "short"
   }
 
   async modifyPosition(
@@ -431,54 +474,36 @@ export class BinanceConnector extends BaseExchangeConnector {
     leverage?: number,
     marginType?: "cross" | "isolated"
   ): Promise<{ success: boolean; error?: string }> {
-    try {
-      this.log(`Modifying position ${symbol}${leverage ? ` leverage=${leverage}` : ""}${marginType ? ` marginType=${marginType}` : ""}`)
-
-      const baseUrl = this.getBaseUrl()
-      const timestamp = Date.now()
-      
-      const params: Record<string, any> = { symbol, timestamp }
-      if (leverage) params.leverage = leverage
-      if (marginType) params.marginType = marginType === "cross" ? "CROSSED" : "ISOLATED"
-
-      const queryString = new URLSearchParams(params).toString()
-      const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(queryString).digest("hex")
-
-      const response = await this.rateLimitedFetch(`${baseUrl}/fapi/v1/positionSide/dual?${queryString}&signature=${signature}`, {
-        method: "POST",
-        headers: { "X-MBX-APIKEY": this.credentials.apiKey },
-      })
-
-      const data = await response.json()
-
-      if (!response.ok || data.code !== 0) {
-        throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
-      }
-
-      this.log(`✓ Position modified successfully`)
-      return { success: true }
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error)
-      this.logError(`✗ Failed to modify position: ${errorMsg}`)
-      return { success: false, error: errorMsg }
+    if (marginType) {
+      const result = await this.setMarginType(symbol, marginType)
+      if (!result.success) return result
     }
+    if (leverage) return this.setLeverage(symbol, leverage)
+    return { success: true }
   }
 
   async closePosition(symbol: string, positionSide?: "long" | "short"): Promise<{ success: boolean; error?: string }> {
     try {
       this.log(`Closing position ${symbol}${positionSide ? ` (${positionSide})` : ""}`)
 
-      const position = await this.getPosition(symbol)
-      if (!position) {
+      const position = await this.getPosition(symbol, positionSide)
+      const direction = this.positionDirection(position)
+      if (!direction) {
         return { success: false, error: "Position not found" }
       }
 
-      const side = position.positionSide === "LONG" ? "sell" : "buy"
-      const result = await this.placeOrder(symbol, side as "buy" | "sell", Math.abs(parseFloat(position.positionAmt)), undefined, "market")
-
-      if (!result.success) {
-        return result
-      }
+      const hedgeMode = ["LONG", "SHORT"].includes(String(position.positionSide || "").toUpperCase())
+      const result = await this.placeOrder(
+        symbol,
+        direction === "long" ? "sell" : "buy",
+        Math.abs(Number(position.positionAmt)),
+        undefined,
+        "market",
+        hedgeMode
+          ? { hedgeMode: true, positionSide: direction === "long" ? "LONG" : "SHORT" }
+          : { hedgeMode: false, reduceOnly: true },
+      )
+      if (!result.success) return result
 
       this.log(`✓ Position closed successfully`)
       return { success: true }
@@ -510,7 +535,7 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      if (!response.ok || data.code !== 0) {
+      if (!this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 
@@ -550,7 +575,7 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      if (!response.ok || data.code !== 0) {
+      if (!this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 
@@ -616,7 +641,7 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      if (!response.ok || data.code !== 0) {
+      if (!this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 
@@ -652,7 +677,8 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      if (!response.ok || data.code !== 0) {
+      // -4046: the venue already has the requested setting.
+      if (Number(data?.code) !== -4046 && !this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 
@@ -687,7 +713,8 @@ export class BinanceConnector extends BaseExchangeConnector {
 
       const data = await response.json()
 
-      if (!response.ok || data.code !== 0) {
+      // -4059: the venue already has the requested setting.
+      if (Number(data?.code) !== -4059 && !this.isAccepted(response, data)) {
         throw new Error(`Binance API error: ${data.msg || "Unknown error"}`)
       }
 

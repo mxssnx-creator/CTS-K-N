@@ -1,10 +1,10 @@
 {
   "project": "CTS-K-N",
-  "sourceRevisionBeforeHandoffCommit": "7a02940e6bea69ea4a6e59cc82aeb4926bff9355",
-  "sourceTreeBeforeHandoffCommit": "dec66435033e105e7d00cd4ec64dfa770aa76c33",
-  "sourceRevisionTimestamp": "2026-12-18T22:04:11+01:00",
+  "sourceRevisionBeforeHandoffCommit": "5b0ccbdb34bf5d3c80b48d7a83716caaed84a366",
+  "sourceTreeBeforeHandoffCommit": "8541e9765ab38115c65d31e0d9f8caa72471e25b",
+  "sourceRevisionTimestamp": "2026-12-20T20:19:36+01:00",
   "workingTreeChangesIncluded": true,
-  "workingTreeStatusEntryCount": 4,
+  "workingTreeStatusEntryCount": 82,
   "nodeRequirement": ">=20.16",
   "packageManager": "pnpm@10.28.1",
   "framework": {
@@ -13,13 +13,13 @@
     "typescript": "^5.8.3"
   },
   "counts": {
-    "projectFilesExcludingGeneratedManifests": 2425,
-    "apiRoutes": 309,
-    "apiMethods": 398,
+    "projectFilesExcludingGeneratedManifests": 2436,
+    "apiRoutes": 307,
+    "apiMethods": 393,
     "uiPages": 42,
     "environmentVariables": 626,
     "redisMigrations": 111,
-    "testsAndVerifiers": 653
+    "testsAndVerifiers": 660
   },
   "apiGroups": {
     "additional": {
@@ -128,7 +128,7 @@
     },
     "install": {
       "routes": 22,
-      "methods": 24
+      "methods": 21
     },
     "internal": {
       "routes": 1,
@@ -271,8 +271,8 @@
       "methods": 1
     },
     "trade-engine": {
-      "routes": 35,
-      "methods": 38
+      "routes": 33,
+      "methods": 36
     },
     "trades": {
       "routes": 1,

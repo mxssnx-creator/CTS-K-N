@@ -400,43 +400,6 @@ export function SystemTab({ settings, handleSettingChange }: SystemTabProps) {
                </div>
             </div>
 
-            {/* Cycle Pause — pause between engine cycles (indication / strategy / realtime).
-                Changes take effect within ~10s as the engine refreshes the cached value. */}
-            <div className="space-y-4 border-t pt-4">
-              <h3 className="text-lg font-semibold">Engine Cycle Pause</h3>
-              <p className="text-xs text-muted-foreground">
-                Pause between successive engine cycles (10ms – 200ms). Prevents the
-                event loop from starving under heavy workloads and keeps average
-                cycle time stable. Default 50ms.
-              </p>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Cycle Pause</Label>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {settings.cyclePauseMs ?? 50}ms
-                  </span>
-                </div>
-                <Slider
-                  value={[settings.cyclePauseMs ?? 50]}
-                  onValueChange={(v) => handleSettingChange("cyclePauseMs", v[0])}
-                  min={10}
-                  max={200}
-                  step={10}
-                />
-                <div className="flex justify-between text-[10px] text-muted-foreground">
-                  <span>10ms</span>
-                  <span>Default 50ms</span>
-                  <span>200ms</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Lower values = higher throughput but more CPU pressure.
-                  Higher values = lower CPU and more time for other I/O between cycles.
-                  Applied to indication, strategy and realtime loops.
-                </p>
-              </div>
-            </div>
-
             {/* ───────────────────────────── Set Compaction ─────────────────────────────
                 Operator-controlled rearrange policy for every Set pool in the
                 pipeline (indication-sets, strategy-sets, the Strategy

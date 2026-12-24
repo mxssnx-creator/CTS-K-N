@@ -1,87 +1,88 @@
 import { NextResponse } from "next/server"
-import { getTradeEngine } from "@/lib/trade-engine"
+import { getGlobalTradeEngineCoordinator } from "@/lib/trade-engine"
 import { SystemLogger } from "@/lib/system-logger"
-import { sql } from "@/lib/db"
+import { withSharedPersistenceLease } from "@/lib/redis-db"
+import { invalidateTradeEngineStatusCache } from "@/lib/trade-engine-status-cache"
+import { executeEmergencyStop, type EmergencyStopReport } from "@/lib/emergency-stop"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
+async function runEmergencyStop(): Promise<EmergencyStopReport> {
+  let entered = false
+  const work = () => {
+    entered = true
+    return executeEmergencyStop(getGlobalTradeEngineCoordinator())
+  }
+  try {
+    return await withSharedPersistenceLease("api:trade-engine:emergency-stop", work, {
+      ttlMs: 180_000,
+      waitMs: 5_000,
+    })
+  } catch (error) {
+    // A busy snapshot lease must not keep the local engines trading.
+    if (entered) throw error
+    const report = await work()
+    report.failures.push(`shared state lease: ${error instanceof Error ? error.message : String(error)}`)
+    return report
+  }
+}
+
 /**
  * POST /api/trade-engine/emergency-stop
- * EMERGENCY STOP: Immediately halts ALL trading operations
- * - Stops all trade engine instances across all connections
- * - Cancels all pending orders (if implemented)
- * - Pauses all active strategies
- * - Logs emergency stop event
+ *
+ * Halts every lane that can open a position: the engines, the Main, Preset and
+ * Signal switches of every connection (which also gate the bots) and
+ * Direct-Trade. Nothing resumes on the next Global Start; each switch has to be
+ * turned on again. Open positions keep the protection orders on the exchange.
+ *
+ * Answers `success: true` only when every step was applied and verified.
  */
 export async function POST() {
+  invalidateTradeEngineStatusCache()
+  console.log("[v0] EMERGENCY STOP INITIATED")
   try {
-    console.log("[v0] 🚨 EMERGENCY STOP INITIATED 🚨")
-    await SystemLogger.logTradeEngine("🚨 EMERGENCY STOP INITIATED - All trading operations halting", "error")
-
-    const coordinator = getTradeEngine()
-
-    // Stop the global coordinator
-    if (coordinator) {
-      await coordinator.stopAllEngines()
-      await coordinator.pause()
-      console.log("[v0] Global Trade Engine Coordinator stopped")
-    }
-
-    // Update all trade engine states to stopped
-    await sql`
-      UPDATE trade_engine_state
-      SET status = 'stopped',
-          error_message = 'Emergency stop activated',
-          updated_at = CURRENT_TIMESTAMP
-    `
-
-    // Disable all live trading on connections
-    await sql`
-      UPDATE exchange_connections
-      SET is_live_trade = FALSE,
-          is_preset_trade = FALSE,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE is_live_trade = TRUE OR is_preset_trade = TRUE
-    `
-
+    const report = await runEmergencyStop()
     const timestamp = new Date().toISOString()
-    
+    const success = report.failures.length === 0
+    const summary = `connections disabled: ${report.connectionsDisabled.join(", ") || "none were on"}; `
+      + `Direct-Trade stopped: ${report.directTradeStopped.join(", ") || "none was on"}`
     await SystemLogger.logTradeEngine(
-      `Emergency stop completed at ${timestamp}. All trading disabled.`,
-      "error"
-    )
+      success
+        ? `Emergency stop completed at ${timestamp}; ${summary}`
+        : `Emergency stop INCOMPLETE at ${timestamp}; ${summary}; failed: ${report.failures.join("; ")}`,
+      "error",
+    ).catch(() => undefined)
 
-    console.log("[v0] ✅ EMERGENCY STOP COMPLETED")
-
+    if (!success) {
+      return NextResponse.json({
+        success: false,
+        error: "Emergency stop incomplete - manual intervention required",
+        details: report.failures.join("; "),
+        timestamp,
+        ...report,
+      }, { status: 500 })
+    }
     return NextResponse.json({
       success: true,
       message: "Emergency stop activated successfully",
       timestamp,
+      ...report,
       actions_taken: [
         "Global trade engine coordinator stopped",
-        "All trade engine instances halted",
-        "All live trading connections disabled",
-        "All preset trading connections disabled"
-      ]
+        `Live, preset and signal trading disabled on ${report.connectionsDisabled.length} connection(s)`,
+        `Direct-Trade stopped on ${report.directTradeStopped.length} connection(s)`,
+      ],
     })
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : "Unknown error"
-    console.error("[v0] 🚨 EMERGENCY STOP FAILED:", error)
-    
-    await SystemLogger.logError(
-      error,
-      "trade-engine",
-      "Emergency Stop API - CRITICAL FAILURE"
-    )
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Emergency stop failed - manual intervention required",
-        details: errorMessage
-      },
-      { status: 500 }
-    )
+    console.error("[v0] EMERGENCY STOP FAILED:", error)
+    await SystemLogger.logError(error, "trade-engine", "Emergency Stop API - CRITICAL FAILURE").catch(() => undefined)
+    return NextResponse.json({
+      success: false,
+      error: "Emergency stop failed - manual intervention required",
+      details: error instanceof Error ? error.message : "Unknown error",
+    }, { status: 500 })
+  } finally {
+    invalidateTradeEngineStatusCache()
   }
 }

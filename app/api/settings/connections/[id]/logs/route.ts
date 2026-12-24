@@ -1,39 +1,22 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { sql } from "@/lib/db"
+import { initRedis } from "@/lib/redis-db"
+import { SystemLogger } from "@/lib/system-logger"
 
-// GET connection logs
 export const dynamic = "force-dynamic"
-export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+
+// GET the newest system log entries written for one connection
+export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
-    const connectionId = id
-
-    console.log("[v0] Fetching logs for connection:", connectionId)
-
-    // Get recent logs from database
-    const logs = await sql`
-      SELECT 
-        timestamp,
-        level,
-        message,
-        metadata
-      FROM site_logs
-      WHERE connection_id = ${connectionId}
-      ORDER BY timestamp DESC
-      LIMIT 100
-    `
-
-    // Format logs for display
-    const formattedLogs = logs.map((log: any) => ({
-      timestamp: log.timestamp,
-      level: log.level,
-      message: log.message,
-    }))
-
-    return NextResponse.json({ logs: formattedLogs })
+    await initRedis()
+    const entries = await SystemLogger.getLogs(undefined, 1000)
+    const logs = entries
+      .filter(({ metadata }) => String(metadata?.connectionId ?? metadata?.connection_id ?? "") === id)
+      .slice(0, 100)
+      .map(({ timestamp, level, message }) => ({ timestamp, level, message }))
+    return NextResponse.json({ logs })
   } catch (error) {
     console.error("[v0] Failed to fetch connection logs:", error)
-    // Return empty logs if database fails
-    return NextResponse.json({ logs: [] })
+    return NextResponse.json({ error: "Failed to fetch connection logs", logs: [] }, { status: 500 })
   }
 }

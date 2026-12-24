@@ -66,7 +66,6 @@ export async function POST(request: Request) {
     const connectionPatch = {
       api_key,
       api_secret,
-      is_testnet: false, // Always mainnet
       is_enabled: "1", // Enable in Settings
       is_inserted: "1", // Marked as inserted
       is_active_inserted: "1", // In Active panel

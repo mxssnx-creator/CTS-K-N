@@ -36,11 +36,14 @@ describe("exhaustive realtime cycle coordination", () => {
     expect(realtimeEnd).toBeGreaterThan(realtimeStart)
     expect(manager.slice(realtimeStart, realtimeEnd)).not.toContain("withCycleDeadline(")
 
-    const strategyStart = manager.indexOf("const strategyResults = await withCycleDiagnostic(")
-    expect(strategyStart).toBeGreaterThan(-1)
-    const strategyEnd = manager.indexOf("const duration = Date.now() - startTime", strategyStart)
-    expect(strategyEnd).toBeGreaterThan(strategyStart)
-    expect(manager.slice(strategyStart, strategyEnd)).not.toContain("withCycleDeadline(")
+    // Strategies run inside that same pipeline; the strategy timer is a heartbeat.
+    expect(manager.slice(manager.indexOf("private startIndicationProcessor("), realtimeStart))
+      .toContain("strategy: this.strategyProcessor,")
+    const heartbeatStart = manager.indexOf("private startStrategyProcessor(")
+    expect(heartbeatStart).toBeGreaterThan(-1)
+    const heartbeatEnd = manager.indexOf("private startRealtimeProcessor(", heartbeatStart)
+    expect(heartbeatEnd).toBeGreaterThan(heartbeatStart)
+    expect(manager.slice(heartbeatStart, heartbeatEnd)).not.toContain("strategyProcessor")
 
     const indicationSets = source("lib/indication-sets-processor.ts")
     const indicationProcessor = source("lib/trade-engine/indication-processor-fixed.ts")

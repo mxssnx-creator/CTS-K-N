@@ -1,6 +1,13 @@
 const SECRET_FIELD = /^(api_?key|api_?secret|api_?passphrase|apiKey|apiSecret|apiPassphrase|secret_?key|secretKey|passphrase)$/i
 const RUNTIME_CONNECTION_FIELD = /^(last_test_|last_error|last_balance|runtime_|health|status$|created_at$|updated_at$)/i
 
+/**
+ * Trading switches and their version stamps. An import restores configuration;
+ * a backup taken while Live was on must not switch real orders back on.
+ */
+const TRADING_SWITCH_FIELD =
+  /^(is_)?(live|preset|signal)_trad(e|ing)($|_(requested|enabled|active|started|changed_at|block))|^(is_(active|enabled|assigned|dashboard|inserted)|paused|state_switch)/i
+
 export const SETTINGS_BACKUP_SCHEMA = "cts-settings-backup"
 export const SETTINGS_BACKUP_VERSION = 1
 
@@ -69,7 +76,7 @@ export function importedConnectionPatch(connection: Record<string, unknown>): Re
   const safe = copyWithoutSecrets(connection) as Record<string, unknown>
   for (const key of Object.keys(safe)) {
     if (["id", "exchange", "environment", "base_url", "is_testnet", "is_predefined"].includes(key) ||
-        RUNTIME_CONNECTION_FIELD.test(key) || key.endsWith("_configured")) {
+        TRADING_SWITCH_FIELD.test(key) || RUNTIME_CONNECTION_FIELD.test(key) || key.endsWith("_configured")) {
       delete safe[key]
     }
   }

@@ -815,9 +815,9 @@ describe("requested regression guardrails", () => {
     expect(source).toMatch(/stage: "main"[\s\S]{0,240}setImmediate/)
     expect(source).toMatch(/stage: "real"[\s\S]{0,240}setImmediate/)
     expect(source).not.toContain("const SYMBOL_CONCURRENCY = 6")
-    expect(engineManager).toContain("function getStrategySymbolConcurrency")
-    expect(engineManager).toContain('["STRATEGY_FLOW_SYMBOL_CONCURRENCY"]')
-    expect(engineManager).toContain("getStrategySymbolConcurrency(symbols.length)")
+    // The knob is read by the coordinator that runs the flow, not by a copy.
+    expect(source).toContain("process.env.STRATEGY_FLOW_SYMBOL_CONCURRENCY")
+    expect(engineManager).not.toContain("STRATEGY_FLOW_SYMBOL_CONCURRENCY")
     expect(migrations).toContain("067-strategy-flow-concurrency-performance-defaults")
     expect(migrations).toContain("system:database:coordination:performance")
     expect(migrations).toContain('strategy_flow_stage_yield_enabled: existing.strategy_flow_stage_yield_enabled || "1"')

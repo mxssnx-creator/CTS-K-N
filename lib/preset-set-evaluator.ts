@@ -3,7 +3,12 @@
  * Hourly re-evaluation of active Sets to auto-disable underperformers
  */
 
-import { initRedis, getRedisClient, getSettings, setSettings } from "@/lib/redis-db"
+import { initRedis, getRedisClient, getSettings } from "@/lib/redis-db"
+import {
+  getPresetConfigurationSet,
+  listPresetConfigurationSets,
+  recordPresetConfigurationSetEvaluation,
+} from "@/lib/preset-configuration-sets"
 import { REALIZED_PROFIT_FACTOR_MIN_DEFAULT } from "@/lib/profit-factor-defaults"
 import { mapWithConcurrency } from "@/lib/bounded-concurrency"
 import { scanRedisSetMembers } from "@/lib/redis-scan"
@@ -44,19 +49,13 @@ export class PresetSetEvaluator {
 
   private async evaluateAllSets() {
     try {
-      await initRedis()
-      const client = getRedisClient()
       console.log("[v0] Starting hourly Set evaluation...")
 
-      const setIds = await scanRedisSetMembers(client, "preset_configuration_sets:active", { count: 250 })
       let evaluated = 0
-
-      for (const setId of setIds) {
-        const set = await getSettings(`preset_config_set:${setId}`)
-        if (set && set.is_active) {
-          await this.evaluateSet(set)
-          evaluated++
-        }
+      for (const set of await listPresetConfigurationSets()) {
+        if (!set.is_active) continue
+        await this.evaluateSet(set)
+        evaluated++
       }
 
       console.log(`[v0] Completed evaluation of ${evaluated} Sets`)
@@ -122,19 +121,9 @@ export class PresetSetEvaluator {
 
     if (shouldDisableSet) {
       console.log(`[v0] Auto-disabling Set ${set.name} due to underperformance`)
-      await setSettings(`preset_config_set:${setId}`, {
-        ...set,
-        is_active: false,
-        last_evaluation_at: new Date().toISOString(),
-        auto_disabled_at: new Date().toISOString(),
-        auto_disabled_reason: "Profit factor below threshold for one or more symbols",
-      })
-      await client.srem("preset_configuration_sets:active", setId)
+      await recordPresetConfigurationSetEvaluation(setId, "Profit factor below threshold for one or more symbols")
     } else {
-      await setSettings(`preset_config_set:${setId}`, {
-        ...set,
-        last_evaluation_at: new Date().toISOString(),
-      })
+      await recordPresetConfigurationSetEvaluation(setId)
     }
 
     return { setId, symbolStats, overallProfitFactor, shouldDisableSet }
@@ -142,8 +131,7 @@ export class PresetSetEvaluator {
 
   async evaluateSetById(setId: string): Promise<SetEvaluationMetrics | null> {
     try {
-      await initRedis()
-      const set = await getSettings(`preset_config_set:${setId}`)
+      const set = await getPresetConfigurationSet(setId)
       if (!set) return null
       return await this.evaluateSet(set)
     } catch (error) {

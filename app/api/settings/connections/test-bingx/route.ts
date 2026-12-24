@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { getAllConnections, initRedis } from "@/lib/redis-db"
+import { isTruthyFlag } from "@/lib/connection-state-utils"
 import { BingXConnector } from "@/lib/exchange-connectors/bingx-connector"
 
 export const runtime = "nodejs"
@@ -20,7 +21,7 @@ export async function GET() {
     // Find BingX connection
     const bingx = allConnections.find((c: any) => {
       const exch = (c.exchange || "").toLowerCase()
-      return exch === "bingx" && (c.is_enabled || c.is_enabled === "1")
+      return exch === "bingx" && isTruthyFlag(c.is_enabled)
     })
     
     if (!bingx) {
@@ -46,7 +47,7 @@ export async function GET() {
         apiKey: bingx.api_key || "",
         apiSecret: bingx.api_secret || "",
         apiType: bingx.api_type || "perpetual_futures",
-        isTestnet: false, // ALWAYS mainnet - no testnet
+        isTestnet: isTruthyFlag(bingx.is_testnet),
       }, "bingx")
       
       const result = await connector.testConnection()
