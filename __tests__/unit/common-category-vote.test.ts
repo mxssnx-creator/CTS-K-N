@@ -119,3 +119,14 @@ describe("Preset selection resolves a position's exact Common type", () => {
     expect(inferIndicationType({ setKey: "indication_set:c1:MATICUSDT:direction:long:range5" })).toBeNull()
   })
 })
+
+describe("indication Base floor", () => {
+  test("uses the saved TP factor", async () => {
+    const processor = new IndicationSetsProcessor("conn-base-floor") as any
+    await processor.settingsReady
+    const candidate = { config: { takeProfitPct: 1 } }
+    expect(processor.baseFloorForCandidate(candidate)).toBeCloseTo(1.2, 9)
+    processor.baseTpPfFactor = 4
+    expect(processor.baseFloorForCandidate(candidate)).toBeCloseTo(1.4, 9)
+  })
+})

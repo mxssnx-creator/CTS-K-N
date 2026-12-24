@@ -34,6 +34,15 @@ describe("best-first ordering under capacity limits", () => {
     expect(selected.map((r) => r.setKey)).toEqual(["a", "c", "b"])
   })
 
+  test("Live selection uses the saved TP factors for a Set's stage minimum", () => {
+    const metrics = { minProfitFactor: 1, maxDrawdownTime: 100 }
+    const keys = (factors?: { baseFactor?: unknown; increaseFactor?: unknown }) =>
+      selectLiveSetsWithActivePriority([row("a", 1.3, { takeProfitMarketPct: 1 })], new Set(), metrics, undefined, factors)
+        .selected.map((r) => r.setKey)
+    expect(keys({ baseFactor: 2, increaseFactor: 1 })).toEqual(["a"])
+    expect(keys({ baseFactor: 4, increaseFactor: 1 })).toEqual([])
+  })
+
   test("coordinator no longer uses raw PF subtraction comparators", () => {
     const source = readFileSync(resolve(__dirname, "../../lib/strategy-coordinator.ts"), "utf8")
     expect(source).not.toMatch(/\.avgProfitFactor - (left|a)\.avgProfitFactor/)

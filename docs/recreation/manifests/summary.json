@@ -1,10 +1,10 @@
 {
   "project": "CTS-K-N",
-  "sourceRevisionBeforeHandoffCommit": "ea8cd11f8be96f3cb3552d3dd25acd0acafe409b",
-  "sourceTreeBeforeHandoffCommit": "0c1a638fefd318d6f89bc7f4b8003808fee51414",
-  "sourceRevisionTimestamp": "2026-12-24T14:51:02+00:00",
+  "sourceRevisionBeforeHandoffCommit": "2b0e6d7bccf0e88b43879fe6c76dc609942b4c5b",
+  "sourceTreeBeforeHandoffCommit": "695bf92a02c87dc68fbccca438c5a99b3a4f4eb0",
+  "sourceRevisionTimestamp": "2026-12-24T15:31:58+00:00",
   "workingTreeChangesIncluded": true,
-  "workingTreeStatusEntryCount": 9,
+  "workingTreeStatusEntryCount": 2,
   "nodeRequirement": ">=20.16",
   "packageManager": "pnpm@10.28.1",
   "framework": {
