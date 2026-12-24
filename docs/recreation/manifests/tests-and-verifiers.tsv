@@ -284,6 +284,7 @@ unit	__tests__/unit/indication-configuration-counts.test.ts
 unit	__tests__/unit/indication-connection-selection.test.ts
 unit	__tests__/unit/indication-lane-identity.test.ts
 unit	__tests__/unit/indication-outcome-cost-basis.test.ts
+unit	__tests__/unit/indication-pause-store.test.ts
 unit	__tests__/unit/indication-results-large-batch.test.ts
 unit	__tests__/unit/indication-set-type-coordination.test.ts
 unit	__tests__/unit/indication-set-write-pressure.test.ts
@@ -622,6 +623,7 @@ unit	__tests__/unit/take-profit-clears-cost.test.ts
 unit	__tests__/unit/technical-indicators.test.ts
 unit	__tests__/unit/theme-tokens-dark-mode.test.ts
 unit	__tests__/unit/top-symbols-high-scale.test.ts
+unit	__tests__/unit/tp-step-status.test.ts
 unit	__tests__/unit/trade-direction.test.ts
 unit	__tests__/unit/trade-engine-auto-start-refresh-queue.test.ts
 unit	__tests__/unit/trade-engine-connection-status-route.test.ts

@@ -68,6 +68,7 @@ import { PageHeader } from "@/components/page-header"
 import { TradeHistoryTable, type TradeHistoryRow } from "@/components/dashboard/trade-history-table"
 import { FamilyPerformancePanel } from "@/components/statistics/family-performance-panel"
 import { StageFloorStats } from "@/components/statistics/stage-floor-stats"
+import { TpStepPanel } from "@/components/statistics/tp-step-panel"
 import { StatisticsSectionNav } from "@/components/statistics/statistics-section-nav"
 import { DeactivatedLiveConfigs } from "@/components/statistics/deactivated-live-configs"
 import {
@@ -2059,6 +2060,7 @@ export default function StatisticsPage() {
               {/* Realised per-family performance, on the same PositionCost
                   coordinate the Historic Test reports its expectation on. */}
               <StageFloorStats settings={settings} />
+              <TpStepPanel />
               <FamilyPerformancePanel />
               <StrategyPerformanceTable strategies={strategyAnalytics} />
             </TabsContent>

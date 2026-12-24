@@ -1,3 +1,15 @@
+## 2026-12-24 — Pauses survive a restart; take-profit steps in Statistics
+
+**Pauses.** `lib/indication-pause-store.ts` keeps each indication lane's pause in Redis (`indication_pause:{connection}:{symbol}`,
+field = lane, 7 days): last validation, price, result, learned pause for won and lost, and the samples behind it. Before,
+a restart cleared all of it. Memory stays the working copy; only changed lanes are written, at most every 15 s per symbol, so
+a crash loses up to 15 s. 1,000 lanes with full history: 1.3 MB, 23 ms to save, 38 ms to load. Pause values are unchanged:
+longer waits after a close (15 to 120 min) and price-distance waits gave no gain that held in every period.
+
+**Statistics > Strategies > Take-profit steps** (`/api/statistics/tp-steps`): for steps 1-18, and wider ones with closes: the
+proof-gate state, PF and closes of Long and Short, stage floors, hold and starting pauses. It uses the engine's own settings,
+floors and close records. The connection-wide guard is separate and can still hold orders back.
+
 ## 2026-12-24 — Hold by target for Main and Signal positions (available, off by default)
 
 **Why off:** it improves the pool of entries in every test, but not the orders the stages let through. Range-signal entries,

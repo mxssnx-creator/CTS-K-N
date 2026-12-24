@@ -291,6 +291,7 @@ __tests__/unit/indication-configuration-counts.test.ts
 __tests__/unit/indication-connection-selection.test.ts
 __tests__/unit/indication-lane-identity.test.ts
 __tests__/unit/indication-outcome-cost-basis.test.ts
+__tests__/unit/indication-pause-store.test.ts
 __tests__/unit/indication-results-large-batch.test.ts
 __tests__/unit/indication-set-type-coordination.test.ts
 __tests__/unit/indication-set-write-pressure.test.ts
@@ -629,6 +630,7 @@ __tests__/unit/take-profit-clears-cost.test.ts
 __tests__/unit/technical-indicators.test.ts
 __tests__/unit/theme-tokens-dark-mode.test.ts
 __tests__/unit/top-symbols-high-scale.test.ts
+__tests__/unit/tp-step-status.test.ts
 __tests__/unit/trade-direction.test.ts
 __tests__/unit/trade-engine-auto-start-refresh-queue.test.ts
 __tests__/unit/trade-engine-connection-status-route.test.ts
@@ -915,6 +917,7 @@ app/api/startup/initialize/route.ts
 app/api/statistics/deactivated-configs/route.ts
 app/api/statistics/families/route.ts
 app/api/statistics/indications/route.ts
+app/api/statistics/tp-steps/route.ts
 app/api/strategies/overview/route.ts
 app/api/strategies/route.ts
 app/api/structure/metrics/route.ts
@@ -1259,6 +1262,7 @@ components/statistics/preset-trade-stats.tsx
 components/statistics/stage-floor-stats.tsx
 components/statistics/statistics-section-nav.tsx
 components/statistics/strategy-performance-table.tsx
+components/statistics/tp-step-panel.tsx
 components/stats/simulated-book-panel.tsx
 components/strategies/strategy-bar.tsx
 components/strategies/strategy-filters-advanced.tsx
@@ -1754,6 +1758,7 @@ lib/indication-families.ts
 lib/indication-lane-identity.ts
 lib/indication-optimal-pause.test.ts
 lib/indication-optimal-pause.ts
+lib/indication-pause-store.ts
 lib/indication-range-calculator.ts
 lib/indication-sets-processor.ts
 lib/indication-state-manager.ts
@@ -2008,6 +2013,7 @@ lib/throttled-refresh.ts
 lib/top-info-layer.ts
 lib/top-symbols.ts
 lib/tp-sl-ratio.ts
+lib/tp-step-status.ts
 lib/trade-direction.ts
 lib/trade-engine-auto-start.ts
 lib/trade-engine-intent.ts
