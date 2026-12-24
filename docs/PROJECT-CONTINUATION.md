@@ -1,28 +1,40 @@
-## 2026-12-24 — Signal positions hold by their target (on by default)
+## 2026-12-24 — Main and Signal positions hold by their target (on by default)
 
 Maximum hold: 4 h for targets up to 0.7 % (TP step 7), 12 h up to 1.2 % (step 12), 24 h above. It replaces the shared 4 h
-for Signals only, as long as the system maximum is at its default (240 min) and no Signals value is saved. Setting:
-System > Position holding time > "Signal hold by target" (`signal_hold_by_target`). Open positions keep the limit they were
-opened with.
+for the Main and Signal ranges, as long as the system maximum is at its default (240 min) and the range has no saved value.
+Range bands, Low-Range, presets and Direct Trade keep their limits. Setting: System > Position holding time > "Hold by
+target" (`hold_by_target`). Open positions keep the limit they were opened with.
 
-20 symbols, 0.15 % cost, engine brackets, one open position per symbol and side, orders @ PF (without the best day) and
-drawdown in summed percent, 2026-11-30 to 12-10 / 12-10 to 12-18:
+20 symbols, 0.15 % cost, orders @ PF (without the best day) and drawdown in summed percent. Tuning 2026-11-30 to 12-10 /
+validation 12-10 to 12-18 / final 12-18 to 12-24. The final week was opened once, after this choice was fixed. Signal rows:
+entries of the engine's eight distinct sources with the brackets it trades, one position per symbol and side. Direct rows:
+one position per type, symbol and side.
 
-| Bracket | 4 h | New hold |
+| | 4 h | By target |
 |---|---|---|
-| Step 8 (0.8 %) | 10,877 @ 0.68 (0.68) dd 1,935 / 4,539 @ 0.69 (0.69) dd 754 | 10,547 @ 0.68 (0.68) dd 1,911 / 4,132 @ 0.70 (0.70) dd 698 |
-| Step 12 (1.2 %) | 6,355 @ 0.73 (0.73) dd 1,309 / 2,834 @ 0.73 (0.72) dd 501 | 5,631 @ 0.74 (0.73) dd 1,208 / 2,058 @ 0.79 (0.78) dd 343 |
-| Step 18 (1.8 %) | 4,002 @ 0.79 (0.79) dd 785 / 2,119 @ 0.76 (0.75) dd 358 | 2,818 @ 0.81 (0.81) dd 620 / 937 @ 0.82 (0.81) dd 199 |
-| Matrix TP 1 %, stop 1 % | 7,724 @ 0.75 (0.75) dd 1,295 / 3,351 @ 0.73 (0.74) dd 556 | 7,188 @ 0.77 (0.76) dd 1,208 / 2,679 @ 0.77 (0.77) dd 464 |
-| Matrix TP 3 %, stop 3 % | 2,953 @ 0.82 (0.82) dd 548 / 1,866 @ 0.76 (0.75) dd 310 | 1,427 @ 0.87 (0.86) dd 301 / 486 @ 0.85 (0.82) dd 115 |
+| Signal TP 1 %, stop 1 % | 8,296 @ 0.79 (0.78) dd 1,184 / 3,481 @ 0.73 (0.73) dd 583 / 2,620 @ 0.72 (0.72) dd 452 | 7,689 @ 0.80 (0.80) dd 1,083 / 2,746 @ 0.76 (0.75) dd 488 / 1,982 @ 0.75 (0.75) dd 356 |
+| Signal TP 3 %, stop 1 % | 3,012 @ 0.87 (0.83) dd 397 / 1,914 @ 0.75 (0.73) dd 314 / 1,476 @ 0.77 (0.75) dd 246 | 1,457 @ 0.93 (0.89) dd 184 / 480 @ 0.85 (0.84) dd 105 / 401 @ 0.87 (0.84) dd 87 |
+| TP step 18 | 4,181 @ 0.82 (0.82) dd 668 / 2,181 @ 0.76 (0.74) dd 356 / 1,711 @ 0.76 (0.75) dd 304 | 2,921 @ 0.86 (0.86) dd 474 / 936 @ 0.84 (0.81) dd 182 / 770 @ 0.85 (0.82) dd 168 |
+| Direct direction | 5,325 @ 0.87 (0.83) dd 535 / 2,727 @ 0.76 (0.74) dd 415 / 2,139 @ 0.77 (0.76) dd 321 | 3,989 @ 0.91 (0.87) dd 350 / 1,322 @ 0.82 (0.81) dd 233 / 1,074 @ 0.80 (0.80) dd 199 |
+| Direct active | 3,940 @ 0.83 (0.80) dd 512 / 1,672 @ 0.72 (0.68) dd 330 / 1,272 @ 0.73 (0.64) dd 269 | 3,235 @ 0.86 (0.83) dd 402 / 1,101 @ 0.80 (0.73) dd 231 / 848 @ 0.77 (0.69) dd 193 |
 
-All 27 matrix brackets gain in both periods; trailing lanes gain 0.00 to 0.03. The price is fewer orders, because a position
-keeps its slot longer, and more positions open at once. PF stays under 1: most of the gain is the fixed cost becoming small
-against a larger move, not a better entry. Steps 1-3 finish within an hour anyway.
+All eight tested brackets, TP steps 8, 12 and 18, all eight sources and all six direct types (direction, move, active,
+optimal, trend, auto) gain in all three periods, with and without the best day, with less drawdown. Direct types overlap
+strongly: direction and move are almost the same orders. Trailing lanes gain 0.00 to 0.03 in tuning and validation. Common
+indicators share the Main range and were not measured on their own.
 
-**Learned hold per Set stays off.** `selectOptimalHoldMs` on each Set's own closes, from the same baselines: step 8 0.65 / 0.76
-becomes 0.57 / 0.65, step 12 0.71 / 0.79 becomes 0.61 / 0.68, step 18 0.73 / 0.86 becomes 0.64 / 0.69. The switch remains; its
-choices now include 720 minutes.
+The price is fewer orders, because a position keeps its slot longer, and more positions open at once. **PF stays under 1
+everywhere**: most of the gain is the fixed cost becoming small against a larger move, not a better entry. Steps 1-7 keep 4 h.
+
+**Learned hold per Set stays off.** `selectOptimalHoldMs` on each Set's own closes, from the same baselines, tuning /
+validation: step 8 0.65 / 0.76 becomes 0.57 / 0.65, step 12 0.71 / 0.79 becomes 0.61 / 0.68, step 18 0.73 / 0.86 becomes
+0.64 / 0.69. The switch remains; its choices now include 720 minutes.
+
+**Tested on the same entries and not adopted:**
+- *Trading only in Bitcoin's 24 h direction.* Step 18: 0.86 / 0.84 becomes 0.93 / 0.96, but without the best day 0.86 / 0.81
+  becomes 0.82 / 0.84. In the final week 0.85 becomes 0.88, without the best day 0.82 becomes 0.79. The gain is one strong day.
+- *Waiting 15, 60 or 120 minutes after a close.* Drawdown falls with the order count, but PF moves both ways in tuning and
+  validation. 60 minutes helped in the final week; that is not used, because that week was only for the fixed choice.
 
 **Simulation:** `replaySignalMatrix` booked the target in the configuration's name, while the engine trades a wider one
 ("TP 1 %, stop 1 %" trades 1.56 %). `sim-25x3d-lastn.mts` now passes the engine's bracket and hold.

@@ -19,7 +19,7 @@ import {
   type SignalIndicationSettings,
 } from "../signal-indication"
 import { ALL_SIGNAL_SOURCE_DEFINITIONS, type SignalSourceDefinition } from "../signal-source-registry"
-import { DEFAULT_POSITION_HOLD_MS, signalTargetHoldMs } from "../position-hold-time"
+import { DEFAULT_POSITION_HOLD_MS, targetHoldMs } from "../position-hold-time"
 import { signalConfigurationTrailingProfile, type SignalTradeConfiguration } from "../signal-config-matrix"
 import { buildSignalTrailingProfile, calculateSignalTrailingTick } from "../signal-trailing"
 
@@ -219,7 +219,7 @@ export function replaySignalMatrix(input: {
   positionCostPct: number
   costPct: number
   rangeStartMs: number
-  /** Default: the engine's hold by target (signalTargetHoldMs). */
+  /** Default: the engine's hold by target (targetHoldMs). */
   maxHoldMinutes?: number
   /** What the engine trades for a configuration (deriveProtectionFromSignalRisk). Default: the configuration's own numbers. */
   bracketOf?: (config: SignalTradeConfiguration) => { takeProfitPct: number; stopLossPct: number }
@@ -229,7 +229,7 @@ export function replaySignalMatrix(input: {
   const brackets = input.configs.map((config) => {
     const { takeProfitPct, stopLossPct } = input.bracketOf?.(config) ?? config
     const holdMs = input.maxHoldMinutes === undefined
-      ? signalTargetHoldMs(takeProfitPct) ?? DEFAULT_POSITION_HOLD_MS
+      ? targetHoldMs(takeProfitPct) ?? DEFAULT_POSITION_HOLD_MS
       : Math.max(1, input.maxHoldMinutes) * 60_000
     return { takeProfitPct, stopLossPct, holdMs }
   })

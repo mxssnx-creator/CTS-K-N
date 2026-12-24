@@ -182,7 +182,7 @@ export async function maybeRunHistoricTest(
 
   const simulate = deps.simulate || createHistoricCandleSimulator({
     loadCandles: (request: HistoricTestSimulationRequest) => loadHistoricTestCandles(request) as Promise<any>,
-    maxHoldMinutesFor: request => positionHoldCapMs(timings, strategyProcessingRange({ indicationType: request.indication })) / HOLD_MINUTE_MS,
+    maxHoldMinutesFor: (request, takeProfitPct) => positionHoldCapMs(timings, strategyProcessingRange({ indicationType: request.indication }), takeProfitPct) / HOLD_MINUTE_MS,
     profile: raw as any,
     positionCostPercent,
     // Only the trailing retrace is a retrace. `trailingMinStep` is a window-gate
