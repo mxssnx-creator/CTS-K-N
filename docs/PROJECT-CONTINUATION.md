@@ -1,9 +1,29 @@
+## 2026-12-24 — Lane evaluation speed, identical results
+
+A lane evaluation rebuilt each policy's identity key as JSON, parsed every result record twice and once more per policy,
+and built window details for lanes that fail. Records are now parsed once per tape, lane policies are frozen so their key
+is built once, policies with the same span share the held auto-PF floor, and `blockState` decides without the details.
+
+| Measured | Before | After |
+|---|---|---|
+| Engine lane evaluation, 1,500 tapes, Base (360 policies) | 3,679 ms | 470 ms |
+| the same, Main / Real / Live (18-24 policies) | 131-160 ms | 65-71 ms |
+| Stage simulation, 4 symbols (50,903 trades) | 23 s | 4 s |
+| Stage simulation, book C (311,984 trades) | 276 s (busy machine) | 19 s |
+
+Checked on 10.2 million random lane decisions (436,945 qualified, broken and legacy records included) and on the full
+output of the B, C and 4-symbol books: no difference. Peak memory of the new code: 2.9 GB on B, 1.0 GB on C; the old code's
+was not recorded. Switching `laneScoreFromJoin` now also drops the held floors and reused lane results of the other ring.
+
 ## 2026-12-24 — Lanes join on the real mark, optional join-price scoring; leak-free simulation
 
 **Engine defects fixed.**
 - *Join check.* An open position joined a lane Set on its stored `profit_factor`, the Set's score when it was opened,
   which never follows the market. Losing positions passed. It now uses the mark of the current price net of the round
   trip (`openPositionMark`).
+- *Bands.* Micro / Minimum / Short need 8-12 closed 15m bars; the 90-minute stage tape has 6. They now read the cycle's
+  Common history. The once-per-bar memory was lost with the per-cycle processor; it now lives outside it and is
+  committed only after the signals are stored.
 - *PF factor.* The indication Base floor ignored the saved `baseTpPfFactor` and always used 20 %.
 
 **Join-price scoring (`laneScoreFromJoin`, off by default).** A close books the whole move since the Base entry to every
@@ -12,9 +32,6 @@ its own move from the join price (`strategy_position_join_marks:*`), cost once, 
 is always booked, so switching back loses nothing. It is off because it did not raise PF. Real stage, distinct orders @
 PF, off / on: Dec 1-6 5,705 @ 1.44 / 3,672 @ 1.42, Dec 6-11 6,069 @ 0.51 / 2,840 @ 0.47, Dec 10-13 180 @ 0.49 /
 36 @ 0.68.
-- *Bands.* Micro / Minimum / Short need 8-12 closed 15m bars; the 90-minute stage tape has 6. They now read the cycle's
-  Common history. The once-per-bar memory was lost with the per-cycle processor; it now lives outside it and is
-  committed only after the signals are stored.
 
 **Simulation corrected; older simulated PF figures are not comparable.** Marks, joins and exits follow 1-minute closes,
 positions end at the 240-minute limit, and a result counts only after that order has closed. Before, guards and the

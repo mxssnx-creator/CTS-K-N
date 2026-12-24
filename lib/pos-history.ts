@@ -1,5 +1,5 @@
 import {AUTO_PF_CALIBRATION,LAST_N_OUTCOME_RING_CAP,blockPolicyKey,blockPrefix,blockRequired,settledBlockProfitFactorFloor,evaluateBlocks,type BlockPolicy} from "@/shared/cts-lastn/blocks";
-import { autoPfFloorFor } from "@/lib/auto-pf-cache";
+import { autoPfFloorFor, clearAutoPfCalibrations } from "@/lib/auto-pf-cache";
 import { scriptedLaneClosedCounts, type LaneCloseHits } from "@/lib/lane-closed-counts"
 /**
  * Position (Pos) History — lifetime, atomic, hot-path-safe.
@@ -699,7 +699,53 @@ export function derivePosWindowStats(
     }
   }
   if (!records || records.length === 0) return EMPTY_WINDOW
-  // records arrive newest-first (lpush head).
+  return outcomeRowsWindowStats(parseOutcomeRows(records.slice(0, Math.ceil(Math.max(1, window)))), window)
+}
+
+/** One parsed ring record. `outcome` is null for a row no window counts. */
+interface OutcomeRow {
+  outcome: number | null
+  /** True when the outcome is a net percent, false for a legacy quote-currency result. */
+  isPct: boolean
+  pnlPct: number
+  positionCostPct: number
+  ddt: number
+  /** `measuredLastNNetPercent` of the record: null unless the row is complete. */
+  measured: number | null
+}
+
+/** Parse a tape once; every window over it then reads numbers (`outcomeRowsWindowStats`). */
+export function parseOutcomeRows(records: readonly string[]): OutcomeRow[] {
+  const rows = new Array<OutcomeRow>(records.length)
+  for (let i = 0; i < records.length; i++) {
+    // CANONICAL FORMAT: "pnl|cost|ddt|pnlPct|positionCostPct"
+    // NEW FORMAT: "pnl|cost|ddt" (cost-adjusted)
+    // LEGACY FORMAT: "pnl|ddt" (backward compat)
+    const parts = records[i].split("|")
+    const pnl = parts.length < 2 ? Number.NaN : Number(parts[0])
+    // An empty field (a row written without a ratio) is absent, not 0 %.
+    const pnlPct = parts.length >= 5 && parts[3] !== "" ? Number(parts[3]) : Number.NaN
+    const isPct = Number.isFinite(pnlPct)
+    const positionCostPct = parts.length >= 5 ? Number(parts[4]) : Number.NaN
+    const ddt = Number(parts.length >= 3 ? parts[2] : parts[1])
+    const complete = isPct && positionCostPct > 0 && Number.isFinite(positionCostPct) && ddt >= 0 && Number.isFinite(ddt) &&
+      Number.isFinite(pnl) && parts[0].trim() !== "" && parts[2].trim() !== "" && parts[3].trim() !== ""
+    rows[i] = {
+      // One unit per window: the signed net percent when the record carries
+      // it (every current writer does), else the legacy quote-currency PnL.
+      outcome: !Number.isFinite(pnl) ? null : isPct ? pnlPct : pnl,
+      isPct,
+      pnlPct,
+      positionCostPct,
+      ddt,
+      measured: complete ? pnlPct : null,
+    }
+  }
+  return rows
+}
+
+/** `derivePosWindowStats` over the newest `window` rows of an already parsed tape (newest first). */
+export function outcomeRowsWindowStats(rows: readonly OutcomeRow[], window: number): PosWindowStats {
   const winN = Math.max(1, window)
   let wins = 0
   let num = 0  // total winning PnL
@@ -709,85 +755,55 @@ export function derivePosWindowStats(
   let n = 0
   let ddtSum = 0
   let ddtCount = 0
+  let pctSum = 0
+  let ratioSum = 0
   const recentPnls: number[] = []
   const recentPnlPcts: number[] = []
   const recentPositionCostPcts: number[] = []
-  for (let i = 0; i < records.length && i < winN; i++) {
-    const rec = records[i]
-    // CANONICAL FORMAT: "pnl|cost|ddt|pnlPct|positionCostPct"
-    // NEW FORMAT: "pnl|cost|ddt" (cost-adjusted)
-    // LEGACY FORMAT: "pnl|ddt" (backward compat)
-    const parts = rec.split("|")
-    if (parts.length < 2) continue
-    
-    const pnl = Number(parts[0])
-    // Detect format: if parts.length === 2, legacy format (pnl|ddt)
-    // if parts.length >= 3, new format (pnl|cost|ddt)
-    const cost = parts.length >= 3 ? Number(parts[1]) : 0
-    const ddt = Number(parts.length >= 3 ? parts[2] : parts[1])
-    // An empty field (a row written without a ratio) is absent, not 0 %.
-    const pnlPct = parts.length >= 5 && parts[3] !== "" ? Number(parts[3]) : Number.NaN
-    const positionCostPct = parts.length >= 5 ? Number(parts[4]) : Number.NaN
-    
-    if (Number.isFinite(pnl)) {
-      n++
-      // One unit per window: the signed net percent when the record carries
-      // it (every current writer does), else the legacy quote-currency PnL.
-      const outcome = Number.isFinite(pnlPct) ? pnlPct : pnl
-      if(Number.isFinite(pnlPct)) pctCount++; else quoteCount++;
-      recentPnls.push(outcome)
-      if (outcome > 0) {
-        wins++
-        num += outcome
-      } else {
-        den += -outcome
-      }
-      // Cost is diagnostic. Both canonical and legacy realised PnL are already net.
-      if (
-        Number.isFinite(pnlPct) &&
-        Number.isFinite(positionCostPct) &&
-        positionCostPct > 0
-      ) {
-        recentPnlPcts.push(pnlPct)
-        recentPositionCostPcts.push(positionCostPct)
-      }
-      // DDT averaged over the SAME window sample as PF — closes that never
-      // went into drawdown count with 0 (9 × 0 min and 1 × 120 min average 12
-      // minutes, not 120).
-      if (Number.isFinite(ddt) && ddt >= 0) {
-        ddtSum += ddt
-        ddtCount++
-      }
+  for (let i = 0; i < rows.length && i < winN; i++) {
+    const { outcome, isPct, pnlPct, positionCostPct, ddt } = rows[i]
+    if (outcome === null) continue
+    n++
+    if (isPct) pctCount++
+    else quoteCount++
+    recentPnls.push(outcome)
+    if (outcome > 0) {
+      wins++
+      num += outcome
+    } else {
+      den += -outcome
+    }
+    // Cost is diagnostic. Both canonical and legacy realised PnL are already net.
+    // Every percentage sample owns its exact PositionCost. Normalise each one
+    // independently before averaging so settings changes during the window do
+    // not distort the result by applying today's cost to old closes.
+    if (isPct && Number.isFinite(positionCostPct) && positionCostPct > 0) {
+      recentPnlPcts.push(pnlPct)
+      recentPositionCostPcts.push(positionCostPct)
+      pctSum += pnlPct
+      ratioSum += movePctToMainTradePfRatio(pnlPct, positionCostPct)
+    }
+    // DDT averaged over the SAME window sample as PF — closes that never
+    // went into drawdown count with 0 (9 × 0 min and 1 × 120 min average 12
+    // minutes, not 120).
+    if (Number.isFinite(ddt) && ddt >= 0) {
+      ddtSum += ddt
+      ddtCount++
     }
   }
   if (n === 0) return EMPTY_WINDOW
-  
+
   // Never subtract fees twice or add quote costs to percentage losses.
   // A mixed-unit window cannot establish a measured PF until canonical rows replace it.
   const unitsKnown = !(pctCount > 0 && quoteCount > 0)
-  const profitFactor = !unitsKnown ? 0 : den > 0 ? num / den : (num > 0 ? 99 : 0)
   const ratioCount = recentPnlPcts.length
-  const averagePnlPct = ratioCount > 0
-    ? recentPnlPcts.reduce((sum, value) => sum + value, 0) / ratioCount
-    : 0
-  // Every percentage sample owns its exact PositionCost. Normalise each one
-  // independently before averaging so settings changes during the window do
-  // not distort the result by applying today's cost to old closes.
-  const positionCostRatio = ratioCount > 0
-    ? recentPnlPcts.reduce(
-        (sum, value, index) =>
-          sum + movePctToMainTradePfRatio(value, recentPositionCostPcts[index]),
-        0,
-      ) / ratioCount
-    : 0
-  
   return {
     count: n,
     successRate: wins / n,
-    profitFactor,
-    positionCostRatio,
+    profitFactor: windowProfitFactor(unitsKnown, num, den),
+    positionCostRatio: ratioCount > 0 ? ratioSum / ratioCount : 0,
     positionCostRatioCount: ratioCount,
-    averagePnlPct,
+    averagePnlPct: ratioCount > 0 ? pctSum / ratioCount : 0,
     avgDDT: ddtCount > 0 ? ddtSum / ddtCount : 0,
     drawdownRatio: drawdownRatioNewestFirst(recentPnls),
     hasSignal: unitsKnown && n >= winN,
@@ -797,6 +813,10 @@ export function derivePosWindowStats(
   }
 }
 
+function windowProfitFactor(unitsKnown: boolean, num: number, den: number): number {
+  return !unitsKnown ? 0 : den > 0 ? num / den : (num > 0 ? 99 : 0)
+}
+
 /** Signed Last-N and its older calibration use only complete net-percent outcomes. */
 /**
  * Classic PF over the positive ranges of a block policy's evaluated window. Records are newest first: Last
@@ -804,13 +824,30 @@ export function derivePosWindowStats(
  * Infinity when the policy has no positive range (nothing to hold at the floor).
  */
 export function positiveRangeClassicPf(records: readonly string[], blocks: BlockPolicy): number {
-  const required = blockRequired(blocks)
-  const negative = (index: number) =>
-    (index < blocks.minimal && blocks.minimalPolarity === "negative") ||
-    (index >= blocks.minimal && index < blocks.minimal + blocks.short && blocks.shortPolarity === "negative")
-  const positive = records.slice(0, required).filter((_, index) => !negative(index))
-  if (positive.length === 0) return Number.POSITIVE_INFINITY
-  return derivePosWindowStats(positive as string[], positive.length).profitFactor
+  return positiveRangeRowsPf(parseOutcomeRows(records.slice(0, blockRequired(blocks))), blocks)
+}
+
+/** `positiveRangeClassicPf` over an already parsed tape. */
+export function positiveRangeRowsPf(rows: readonly OutcomeRow[], blocks: BlockPolicy): number {
+  const end = Math.min(rows.length, blockRequired(blocks))
+  let positive = 0
+  let num = 0
+  let den = 0
+  let pct = false
+  let quote = false
+  for (let i = 0; i < end; i++) {
+    const polarity = i < blocks.minimal ? blocks.minimalPolarity
+      : i < blocks.minimal + blocks.short ? blocks.shortPolarity : "positive"
+    if (polarity === "negative") continue
+    positive++
+    const { outcome, isPct } = rows[i]
+    if (outcome === null) continue
+    if (isPct) pct = true
+    else quote = true
+    if (outcome > 0) num += outcome
+    else den += -outcome
+  }
+  return positive === 0 ? Number.POSITIVE_INFINITY : windowProfitFactor(!(pct && quote), num, den)
 }
 
 export function measuredLastNNetPercent(record: string): number | null {
@@ -1059,6 +1096,8 @@ const joinScoredConnections = new Set<string>()
 export const normalizeLaneScoreFromJoin = (value: unknown): boolean => value === true || value === 1 || value === "true" || value === "1"
 /** Applied from the coordination settings of the connection. */
 export function setLaneScoreFromJoin(connectionId: string, on: boolean): void {
+  // The held auto-PF floors were worked out on the other ring.
+  if (on !== joinScoredConnections.has(connectionId)) clearAutoPfCalibrations()
   if (on) joinScoredConnections.add(connectionId)
   else joinScoredConnections.delete(connectionId)
 }

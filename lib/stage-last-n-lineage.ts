@@ -8,7 +8,7 @@ import {
   type StageBlockPolicies,
 } from "@/lib/disjoint-last-n"
 import { passesDrawdownRatio } from "@/lib/drawdown-ratio"
-import { derivePosWindowStats, measuredLastNNetPercent, positiveRangeClassicPf, type PosWindowStats } from "@/lib/pos-history"
+import { outcomeRowsWindowStats, parseOutcomeRows, positiveRangeRowsPf, type PosWindowStats } from "@/lib/pos-history"
 import { autoPfFloorFor } from "@/lib/auto-pf-cache"
 import {
   AUTO_PF_CALIBRATION,
@@ -16,7 +16,7 @@ import {
   blockPrefix,
   blockRequired,
   settledBlockProfitFactorFloor,
-  evaluateBlocks,
+  blockState,
   type BlockPolicy,
   type BlockPrefix,
 } from "@/shared/cts-lastn/blocks"
@@ -61,6 +61,11 @@ export function baseLastNHistoryDepth(rawPolicies: unknown, autoPfRatio?: unknow
   return stageLastNRetention(stageLastNChoices(policies, "base"))
 }
 
+type Decision = { state: "qualified" | "failed" | "insufficient" | "unknown"; stats?: PosWindowStats }
+const UNDECIDED: Readonly<Record<"failed" | "insufficient" | "unknown", Decision>> = Object.freeze({
+  failed: Object.freeze({ state: "failed" }), insufficient: Object.freeze({ state: "insufficient" }), unknown: Object.freeze({ state: "unknown" }),
+})
+
 /** Parse each exact tape once. Sign alternatives share aggregate window reads. */
 export function prepareStageLastNTape(
   records: string[],
@@ -73,58 +78,68 @@ export function prepareStageLastNTape(
   totalSamples?: number,
 ) {
   const samples = Math.max(records.length, Number.isFinite(totalSamples) ? Number(totalSamples) : 0)
-  const values = records.map(measuredLastNNetPercent)
+  const rows = parseOutcomeRows(records)
+  const values = rows.map(row => row.measured)
   const prefix = blockPrefix(values, values.length)
   const aggregates = new Map<number, PosWindowStats>()
-  type Decision = { state: "qualified" | "failed" | "insufficient" | "unknown"; stats?: PosWindowStats }
+  const floors = new Map<string, number>()
+  const known = prefix.unknown[prefix.n] === 0 && Number.isFinite(prefix.gp[prefix.n]) && Number.isFinite(prefix.gl[prefix.n])
+  const calibrate = (policy: BlockPolicy, numericFloor: number | undefined): number =>
+    typeof stageMinimum === "function" && numericFloor === undefined
+      ? stageMinimum(prefix, policy)
+      : settledBlockProfitFactorFloor(prefix, policy, numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : undefined))
+  // The held floor cannot change within one tape, so policies with the same span share it.
+  const heldFloor = (policy: BlockPolicy, required: number, numericFloor: number | undefined): number => {
+    const key = `${required}:${policy.autoPfRatio}|${numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : "")}`
+    let floor = floors.get(key)
+    if (floor === undefined) {
+      floor = autoPfFloorFor(`${calibrationKey}|${key}`, samples, required + AUTO_PF_CALIBRATION, () => calibrate(policy, numericFloor))
+      floors.set(key, floor)
+    }
+    return floor
+  }
   const evaluate = (policy: BlockPolicy, numericFloor: number | undefined): Decision => {
     const required = blockRequired(policy)
-    const calibrate = () => {
-      if (typeof stageMinimum === "function" && numericFloor === undefined) return stageMinimum(prefix, policy)
-      const baked = typeof stageMinimum === "number" ? stageMinimum : undefined
-      return settledBlockProfitFactorFloor(prefix, policy, numericFloor ?? baked)
-    }
-    const floorToken = numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : "")
+    // Too few closes and too few for a calibration: no floor is worked out or held, so there is nothing to judge.
+    if (known && records.length < required && samples < required + AUTO_PF_CALIBRATION) return UNDECIDED.insufficient
     const minPf = calibrationKey !== undefined && policy.autoPfRatio !== undefined
-      ? autoPfFloorFor(
-          `${calibrationKey}|${required}:${policy.autoPfRatio}|${floorToken}`,
-          samples,
-          required + AUTO_PF_CALIBRATION,
-          calibrate,
-        )
-      : calibrate()
-    const decision = evaluateBlocks(prefix, policy, minPf)
-    if (decision.state !== "qualified") return { state: decision.state }
+      ? heldFloor(policy, required, numericFloor)
+      : calibrate(policy, numericFloor)
+    const state = blockState(prefix, policy, minPf)
+    if (state !== "qualified") return UNDECIDED[state]
     let aggregate = aggregates.get(required)
     if (!aggregate) {
-      aggregate = derivePosWindowStats(records, required)
+      aggregate = outcomeRowsWindowStats(rows, required)
       aggregates.set(required, aggregate)
     }
     // The stage minimum is the PositionCost ratio, and a set whose window is under that minimum does not continue.
     // A valid window is shown with its PF, so the classic PF of its positive ranges must reach the floor too; a
     // negative range is judged on its sign only (the same rule as derivePosWindowStats, lib/pos-history.ts).
     if (aggregate.positionCostRatioCount !== required || !Number.isFinite(aggregate.positionCostRatio)) return { state: "unknown" }
-    if (aggregate.positionCostRatio + 1e-9 < minPf || !(positiveRangeClassicPf(records, policy) + 1e-9 >= minPf)) return { state: "failed" }
+    if (aggregate.positionCostRatio + 1e-9 < minPf || !(positiveRangeRowsPf(rows, policy) + 1e-9 >= minPf)) return { state: "failed" }
     return {
       state: "qualified",
       stats: {
         ...aggregate,
-        count: decision.count,
+        count: required,
         hasSignal: true,
-        blockDecision: { key: decision.key, state: "qualified", required, available: decision.count, minPf },
+        blockDecision: { key: blockPolicyKey(policy), state: "qualified", required, available: required, minPf },
       },
     }
   }
   // Decisions are cached per policy and floor. Sets that share a history ring
   // can carry different take-profits, so one baked floor must not judge them all.
-  const decisions = new Map<string, Decision>()
+  const decisions = new Map<number | string, Map<string, Decision>>()
   return (policy: BlockPolicy, stageMinimumOverride?: number): Decision => {
     const numericFloor = Number.isFinite(stageMinimumOverride) ? Number(stageMinimumOverride) : undefined
-    const cacheKey = `${blockPolicyKey(policy)}|${numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : "fn")}`
-    const cached = decisions.get(cacheKey)
+    const floorKey = numericFloor ?? (typeof stageMinimum === "number" ? stageMinimum : "fn")
+    let byPolicy = decisions.get(floorKey)
+    if (!byPolicy) decisions.set(floorKey, byPolicy = new Map())
+    const cacheKey = blockPolicyKey(policy)
+    const cached = byPolicy.get(cacheKey)
     if (cached) return cached
     const decision = evaluate(policy, numericFloor)
-    decisions.set(cacheKey, decision)
+    byPolicy.set(cacheKey, decision)
     return decision
   }
 }
