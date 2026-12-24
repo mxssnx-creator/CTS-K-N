@@ -551,6 +551,7 @@ unit	__tests__/unit/signal-source-registry.test.ts
 unit	__tests__/unit/signal-source-validation.test.ts
 unit	__tests__/unit/signal-statistics-count-integrity.test.ts
 unit	__tests__/unit/signal-statistics-quorum.test.ts
+unit	__tests__/unit/signal-step-lanes.test.ts
 unit	__tests__/unit/signal-trailing.test.ts
 unit	__tests__/unit/sim-live-divergence-fixes.test.ts
 unit	__tests__/unit/simulated-stats-routes.test.ts

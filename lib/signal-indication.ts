@@ -6,6 +6,7 @@ import {
   DEFAULT_MIN_TRAILING_STOP_DISTANCE_PCT,
   getActiveProtectionFloors,
   resolveProtectionFloors,
+  protectionFloorsForRange,
 } from "@/lib/protection-floors"
 import {
   ALL_SIGNAL_SOURCE_DEFINITIONS as SIGNAL_SOURCE_DEFINITIONS,
@@ -24,6 +25,7 @@ import {
   SIGNAL_TRAILING_MIN_STOP_PCT_FLOOR,
 } from "@/lib/signal-trailing"
 import { signalCoordinationRange, signalDistanceForStop } from "@/lib/signal-range-sets"
+import { normalizeSignalTakeProfitSteps, signalStepStrategyRange } from "@/lib/signal-config-matrix"
 import {
   MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
   normalizeProtectionPercentages,
@@ -134,6 +136,8 @@ export interface SignalIndicationSettings {
   signalAutoPfEnabled: boolean
   signalAutoPfSamples: number
   signalAutoPfPause: number
+  /** Take-profit steps (0.1 % each, 1-18) that run as their own lanes per source, stop and side. Empty: none. */
+  takeProfitSteps: number[]
   performanceCooldownMinutes: number
   circuitFailureThreshold: number
   circuitCooldownSeconds: number
@@ -360,6 +364,7 @@ export const DEFAULT_SIGNAL_INDICATION_SETTINGS: SignalIndicationSettings = {
   signalAutoPfEnabled: true,
   signalAutoPfSamples: 24,
   signalAutoPfPause: 12,
+  takeProfitSteps: [],
   performanceCooldownMinutes: 60,
   circuitFailureThreshold: 3,
   circuitCooldownSeconds: 120,
@@ -583,6 +588,7 @@ export function normalizeSignalIndicationSettings(input: unknown): SignalIndicat
     signalAutoPfEnabled: bool(raw.signalAutoPfEnabled, true),
     signalAutoPfSamples: Math.round(boundedNumber(raw.signalAutoPfSamples, 24, 12, 48)),
     signalAutoPfPause: Math.round(boundedNumber(raw.signalAutoPfPause, 12, 4, 24)),
+    takeProfitSteps: normalizeSignalTakeProfitSteps(raw.takeProfitSteps),
     performanceCooldownMinutes: Math.round(boundedNumber(raw.performanceCooldownMinutes, 60, 1, 24 * 60)),
     circuitFailureThreshold: Math.round(boundedNumber(raw.circuitFailureThreshold, 3, 1, 20)),
     circuitCooldownSeconds: Math.round(boundedNumber(raw.circuitCooldownSeconds, 120, 10, 3600)),
@@ -2047,7 +2053,7 @@ export function normalizeSignalRisk(value: unknown): SignalRisk | undefined {
     minimumTakeProfitPct: 0.01,
     // Persisted/API Signal risk can never carry a stop tighter than the
     // operator stop-loss floor (default 0.5 %).
-    minimumStopLossPct: getActiveProtectionFloors().minStopLossPct,
+    minimumStopLossPct: protectionFloorsForRange(signalStepStrategyRange(raw.configId)).minStopLossPct,
     maxStopLossToTakeProfitRatio: MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
   })
   const stopLossPct = protection.stopLossPct
