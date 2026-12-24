@@ -537,6 +537,7 @@ SIM_BLOCK_PAUSE	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_RATIO	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_STEPS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_BLOCK_STEPS_MAX	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
+SIM_CONFIRMS	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_CONNECTION_ID	test-or-operator-tool	no	no	1	scripts/simulate-trade-window.ts
 SIM_COORD	test-or-operator-tool	no	no	1	scripts/sim-25x3d-lastn.mts
 SIM_COST	test-or-operator-tool	no	no	1	scripts/block-axis-study.mts

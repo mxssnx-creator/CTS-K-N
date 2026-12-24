@@ -31,9 +31,10 @@ export interface LaneOpenPosition {
 
 /**
  * Default confirm time: 300 s, one bar of the shortest stage interval (5m): a position joins a lane Set only if its
- * mark is still above 1 on the next bar. Measured (scripts/sim-tactics.mts, T3 "confirm", 25 symbols, 5m/15m/1h,
- * fresh-order PF at Live): Nov 30-Dec 5 1.377 -> 1.977, Dec 5-10 0.548 -> 0.477, and with the range/direct fixes
- * Dec 1-6 1.30 -> 1.65, Dec 6-11 0.58 -> 0.56, held-out Dec 10-13 0.99 -> 1.19. 0 joins at the first valid mark.
+ * mark is still above 1 on the next bar. The PF gains first quoted for it came from a simulation that used results
+ * before they were known. Replayed on 1-minute prices, fresh orders over 25 symbols at 1 / 5 / 15 / 60 minutes:
+ * Dec 1-6 1.00 / 0.93 / 0.96 / 0.96, Dec 6-11 0.83 / 0.81 / 0.81 / 0.63, Dec 10-13 0.76 / 0.71 / 0.67 / 0.51.
+ * Confirming lowers the order count, it does not raise PF. 0 joins at the first valid mark.
  */
 export const LANE_JOIN_CONFIRM_SECONDS_DEFAULT = 300
 export const LANE_JOIN_CONFIRM_SECONDS_MAX = 86_400

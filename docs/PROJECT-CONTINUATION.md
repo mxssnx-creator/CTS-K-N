@@ -1,3 +1,44 @@
+## 2026-12-24 — Lanes join on the real mark and book from the join price; leak-free simulation
+
+**Engine defects fixed.**
+- *Join check.* An open position joined a lane Set on its stored `profit_factor`, the Set's score when it was opened,
+  which never follows the market. Losing positions passed. It now uses the mark of the current price net of the round
+  trip (`openPositionMark`).
+- *Lane results.* A close booked the whole move since the Base entry to every lane Set, so lanes qualified on profit made
+  before they joined. The mark and time of the first join are stored (`strategy_position_join_marks:*`) and the lane
+  books its own move from there, cost once. A member without a mark is not booked to the lane. Lane rings use a new
+  key generation (`join:`): lanes need new closes before they qualify, so orders are low at first.
+- *Bands.* Micro / Minimum / Short need 8-12 closed 15m bars; the 90-minute stage tape has 6. They now read the cycle's
+  Common history. The once-per-bar memory was lost with the per-cycle processor; it now lives outside it and is
+  committed only after the signals are stored.
+
+**Simulation corrected; older simulated PF figures are not comparable.** Marks, joins and exits follow 1-minute closes,
+positions end at the 240-minute limit, and a result counts only after that order has closed. Before, guards and the
+planned gate read a fresh order's result while it was still open. An independent replay of 19,725 band trades in A, B
+and C matched on entry result, confirm time, fresh order and lane result.
+
+**Fresh orders at the 5-minute join, 25 symbols, distinct orders @ PF (drawdown in summed % points).** A = Dec 1-6,
+B = Dec 6-11, C = Dec 10-13. The gate rows select per family x timeframe x side.
+
+| | A | B | C |
+|---|---|---|---|
+| all | 58,981 @ 0.93 (5,554) | 53,632 @ 0.81 (5,200) | 17,711 @ 0.71 (2,155) |
+| Last-25 PF > 1, scored from entry | 37,388 @ 0.97 (4,909) | 34,113 @ 0.74 (5,255) | 10,633 @ 0.49 (2,415) |
+| Last-25 PF > 1, scored from join | 24,145 @ 1.02 (3,530) | 21,932 @ 0.69 (4,354) | 6,106 @ 0.41 (1,838) |
+| with BTC's 24h move | 33,634 @ 1.22 (3,583) | 27,182 @ 0.65 (5,256) | 9,653 @ 0.63 (1,850) |
+| against BTC's 24h move | 25,347 @ 0.62 (7,453) | 26,450 @ 1.02 (1,602) | 8,058 @ 0.83 (783) |
+
+- The Last-25 execution gate raises PF only in A and lowers it in B and C. Not adopted. The policy in
+  `CTS-WIDE-POST-BASE-EVALUATION-POLICY.md` asks for such a gate; the engine does not have one.
+- The market side decides: BTC fell 26 % in A and only Shorts earned. Neither following nor fading the trend holds in
+  all three windows. Not adopted.
+
+**1-minute bars.** 168 breakout / fade / momentum settings with volatility-sized targets, 8 symbols, chosen on
+Nov 25 - Dec 9, checked on Dec 9-18. Median PF at 0 / 0.04 / 0.08 % round-trip cost: 1.01 / 0.91 / 0.82, then
+1.02 / 0.88 / 0.76. One setting is above 1 in both at the current cost: 60-minute breakout against the 10-hour trend,
+958 orders, 1.03 / 1.00. A cost-cover filter, the trend filter and Last-10 to Last-100 gates do not change that. Nothing
+switched on: the signals have almost no edge before cost.
+
 ## 2026-12-18 — Micro / minimum bands end to end, #617 on the lane path, per-direction guard measured
 
 **#617 on the lane path, negative ranges on sign only.** #617 made a valid window's classic PF reach the floor in
@@ -36,8 +77,10 @@ negative; its edge flips direction day by day, faster than any trailing window c
 1m cycle plus 5m / 15m / 1h, normal strategy, cost 0.08, 405,598 raw trades (PF 0.75).
 - Range bands on 15m are the best family: 5,105 trades, PF 1.23, net +408, drawdown 42. Every band config is
   positive: micro thin 1.32 / intense 1.20, minimum thin 1.28 / intense 1.21, short thin 1.14 / intense 1.12.
-- Engine defaults (confirmed join, pooled guard 200), PF from join: Base 11,654 @ 1.24 +1,149, Main 8,019 @ 1.30
-  +975, Real 5,435 @ 1.22 +494, Live 2,350 @ 0.98 -17. Live is the weak stage (edge persistence 0.16).
+- **Corrected 2026-12-24:** these figures applied a simulated guard to every stage; the engine guards only Live.
+  Base 11,654 @ 1.24 +1,149, Main 8,019 @ 1.30 +975, Real 5,435 @ 1.22 +494, Live 2,350 @ 0.98 -17. Without it the
+  stages were 0.98 / 1.00 / 0.98 / 0.92. Both sets, and every "PF from join" and guard figure in this entry and older
+  ones, also used order results before they were known. See the 2026-12-24 entry.
 - Last-N x0.5 after Base lifts the 20 days (Live 5,113 @ 1.20 +447) and A (4,070 @ 1.95 +1,429), but loses B
   (2,031 @ 0.50 -389) and the held-out C (300 @ 0.39 -81). Not adopted. Last-N x2: Live 1,154 @ 0.77 -128.
 

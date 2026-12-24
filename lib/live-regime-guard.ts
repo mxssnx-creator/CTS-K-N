@@ -6,8 +6,8 @@
  * simulated (paper, same TP/SL from the fill price) instead of sent to the exchange. The simulated orders keep the
  * ring current, so the guard opens again as soon as the market turns.
  *
- * Measured with scripts/sim-tactics.mts (25 symbols, 5m/15m/1h, fresh order at the join): Last-N x0.5 at Live made
- * +916 net in Nov 30-Dec 5 and -485 in Dec 5-10; with this guard (window 200) +779 and -128.
+ * The figures first quoted for it came from a simulation that used results before they were known; see
+ * docs/PROJECT-CONTINUATION.md, 2026-12-24.
  */
 import { getRedisClient } from "@/lib/redis-db"
 
