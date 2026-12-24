@@ -1,4 +1,7 @@
 import type { StrategySetEntry } from "@/lib/strategy-coordinator"
+import { movePctToMainTradePfRatio } from "@/lib/main-trade-profit-factor"
+import { calculatePseudoClosePnl } from "@/lib/pseudo-position-costs"
+import { normalizeTradeDirection } from "@/lib/trade-direction"
 
 /** A position the exchange or the paper book currently holds. Closed history is not an entry. */
 export interface LaneOpenPosition {
@@ -8,7 +11,10 @@ export interface LaneOpenPosition {
   symbol?: string
   direction?: "long" | "short"
   indicationType?: string
+  /** PositionCost ratio of the current mark, net of the round trip. Above 1 the position is ahead. */
   profitFactor?: number
+  /** The market price behind that ratio: where a lane that takes the position now joins it. */
+  markPrice?: number
   /** "open" is active. "closed", "new" and axis rows are not open positions. */
   status?: string
   positionState?: string
@@ -25,9 +31,10 @@ export interface LaneOpenPosition {
 
 /**
  * Default confirm time: 300 s, one bar of the shortest stage interval (5m): a position joins a lane Set only if its
- * mark is still above 1 on the next bar. Measured (scripts/sim-tactics.mts, T3 "confirm", 25 symbols, 5m/15m/1h,
- * fresh-order PF at Live): Nov 30-Dec 5 1.377 -> 1.977, Dec 5-10 0.548 -> 0.477, and with the range/direct fixes
- * Dec 1-6 1.30 -> 1.65, Dec 6-11 0.58 -> 0.56, held-out Dec 10-13 0.99 -> 1.19. 0 joins at the first valid mark.
+ * mark is still above 1 on the next bar. The PF gains first quoted for it came from a simulation that used results
+ * before they were known. Replayed on 1-minute prices, fresh orders over 25 symbols at 1 / 5 / 15 / 60 minutes:
+ * Dec 1-6 1.00 / 0.93 / 0.96 / 0.96, Dec 6-11 0.83 / 0.81 / 0.81 / 0.63, Dec 10-13 0.76 / 0.71 / 0.67 / 0.51.
+ * Confirming lowers the order count, it does not raise PF. 0 joins at the first valid mark.
  */
 export const LANE_JOIN_CONFIRM_SECONDS_DEFAULT = 300
 export const LANE_JOIN_CONFIRM_SECONDS_MAX = 86_400
@@ -65,6 +72,22 @@ export function stampConfirmedJoins(
   }
   for (const id of validSince.keys()) if (!seen.has(id)) validSince.delete(id)
   return positions
+}
+
+/** The current mark of a stored open position. Undefined without a usable entry, price or side. */
+export function openPositionMark(position: Record<string, unknown>): { ratio: number; price: number } | undefined {
+  const entryPrice = Number(position.entry_price ?? position.entryPrice)
+  const price = Number(position.current_price ?? position.currentPrice)
+  const side = normalizeTradeDirection(position.direction ?? position.side)
+  if (!(entryPrice > 0) || !(price > 0) || !side) return undefined
+  const { netPnlPct, positionCostPct } = calculatePseudoClosePnl({
+    entryPrice,
+    currentPrice: price,
+    quantity: 1,
+    side,
+    positionCostPct: Number(position.position_cost_pct ?? position.positionCostPct) || undefined,
+  })
+  return { ratio: movePctToMainTradePfRatio(netPnlPct, positionCostPct), price }
 }
 
 function stateOf(position: LaneOpenPosition): string {

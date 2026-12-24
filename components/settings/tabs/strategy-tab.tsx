@@ -831,6 +831,18 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
                     </div>
                     <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
                       <div>
+                        <Label htmlFor="lane-score-from-join">Score stage Sets from the join price</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Each stage Set counts only what a position earned after it joined, not since its Base entry.
+                          Off by default. When switched on, Sets need new closes before they qualify.
+                        </p>
+                      </div>
+                      <Switch id="lane-score-from-join" checked={settings.laneScoreFromJoin === true}
+                        onCheckedChange={(checked) => handleSettingChange("laneScoreFromJoin", checked)}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 p-4 border rounded-lg">
+                      <div>
                         <Label htmlFor="axis-performing-only">Performing Axis only</Label>
                         <p className="text-xs text-muted-foreground">
                           Only the Axis lanes that passed the trade sim run (prev 4, last 1, after a losing close).

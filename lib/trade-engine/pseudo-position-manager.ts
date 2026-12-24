@@ -118,6 +118,11 @@ async function syncPseudoStrategyEntryLedger(
         ...(Number.isFinite(pnlPct) && { pnlPct }),
         ...(Number.isFinite(positionCostPct) && positionCostPct > 0 && { positionCostPct }),
         drawdownMinutes,
+        direction,
+        ...(Number.isFinite(closedAt) && { closedAt }),
+        exitPrice: Number(position.exit_price ?? position.exitPrice),
+        notional: Number(position.entry_price ?? position.entryPrice) * Number(position.quantity),
+        costPct: Number(position.gross_realized_pnl_pct) - pnlPct,
       })
     }
   } catch (error) {
@@ -1251,6 +1256,8 @@ export class PseudoPositionManager {
           closed_at: closedAtIso,
           realized_pnl: String(pnl),
           realized_pnl_pct: String(netPnlPct),
+          gross_realized_pnl_pct: String(grossPnlPct),
+          exit_price: String(currentPrice),
           position_cost_pct: String(position.position_cost_pct || 0.1),
         },
         false,

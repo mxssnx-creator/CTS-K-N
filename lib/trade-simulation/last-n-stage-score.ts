@@ -55,9 +55,13 @@ export interface LastNScoreTrade {
   validAt?: number | null
   /**
    * A fresh order opened when the position joined (validAt), with the same exits from that price and the cost once.
-   * What a Real/Live order opened at the join earns. Absent: no replay inside the tape.
+   * What a Real/Live order opened at the join earns. Absent: no replay inside the tape. Known only at joinExitTime,
+   * which is usually later than this position's own exitTime.
    */
   joinNetPct?: number
+  joinExitTime?: number
+  /** From the join price to this position's own close, cost once: what a lane Set books. Known at exitTime. */
+  laneNetPct?: number
 }
 
 export interface LastNCellScore {
@@ -593,6 +597,7 @@ export interface LastNAdmittedTrade {
   netPct: number
   /** Fresh order from the join (see LastNScoreTrade.joinNetPct). */
   joinNetPct?: number
+  joinExitTime?: number
   /** When it joined this stage's Set (first valid mark). */
   validAt?: number | null
   lanes: number
@@ -635,6 +640,8 @@ interface ProgressClose {
   /** When the position became active and valid (mark above 1). Null: never. */
   validAt: number | null
   joinNetPct?: number
+  joinExitTime?: number
+  laneNetPct?: number
   /** Volume multiplier of this Set's position (Block 1 + C x ratio x step, Axis the Pos-Count ratio). Booked PnL scales by it; Last-N evaluates the unscaled percent, like the engine's result rings. */
   volume?: number
 }
@@ -695,9 +702,9 @@ export function progressLastNLanes(input: {
   /** Entry time that splits the per-policy books into a selection and a validation half. */
   splitAt?: number
   /**
-   * What a stage Set records for a joined position. "entry": the position's whole move from its Base entry (the
-   * engine's ledger). "join": what an order opened at the join earns (joinNetPct); a position without a replay
-   * inside the tape is not recorded.
+   * What a stage Set records for a joined position. "join": the move from the price it joined at to its own close
+   * (laneNetPct), as the engine's ledger books it; a position without one is not recorded. "entry": the whole move
+   * from the Base entry, the ledger before 24 Dec 2026, which credits a lane with profit made before the join.
    */
   recordFrom?: "entry" | "join"
   /**
@@ -742,6 +749,8 @@ export function progressLastNLanes(input: {
       booked: trade.booked,
       validAt: trade.validAt === undefined ? trade.entryTime : trade.validAt,
       ...(Number.isFinite(trade.joinNetPct) ? { joinNetPct: trade.joinNetPct } : {}),
+      ...(Number.isFinite(trade.joinExitTime) ? { joinExitTime: trade.joinExitTime } : {}),
+      ...(Number.isFinite(trade.laneNetPct) ? { laneNetPct: trade.laneNetPct } : {}),
     }
     const group = groups.get(key)
     if (group) group.closes.push(close)
@@ -909,7 +918,7 @@ export function progressLastNLanes(input: {
           if (stage === "main" && input.variants?.axis) (lane.snaps ??= new Map()).set(trade.id, nets.slice(0, 12))
           if (isOpen) lane.open.push({ ...trade })
           else if (input.recordFrom !== "join") lane.entries.push({ ...trade })
-          else if (Number.isFinite(trade.joinNetPct)) lane.entries.push({ ...trade, netPct: trade.joinNetPct as number })
+          else if (Number.isFinite(trade.laneNetPct)) lane.entries.push({ ...trade, netPct: trade.laneNetPct as number })
         }
       }
       const signatures = new Set<string>()
@@ -977,6 +986,7 @@ export function progressLastNLanes(input: {
             exitTime: trade.exitTime,
             netPct: trade.netPct,
             ...(Number.isFinite(trade.joinNetPct) ? { joinNetPct: trade.joinNetPct } : {}),
+            ...(Number.isFinite(trade.joinExitTime) ? { joinExitTime: trade.joinExitTime } : {}),
             validAt: trade.validAt,
             lanes: 1,
           })

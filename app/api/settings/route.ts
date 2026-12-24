@@ -1,5 +1,6 @@
 import {normalizeLastNMaxChildren,normalizeStageAutoPfRatio,stageBlockPolicies} from "@/lib/disjoint-last-n";
 import { LIVE_REGIME_GUARD_ENABLED_DEFAULT, LIVE_REGIME_GUARD_MIN_PF_DEFAULT, LIVE_REGIME_GUARD_MIN_SAMPLES_DEFAULT, LIVE_REGIME_GUARD_WINDOW_DEFAULT, normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
+import { normalizeLaneScoreFromJoin } from "@/lib/pos-history"
 import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, normalizeLaneJoinConfirmSeconds } from "@/lib/stage-lane-open-entries"
 import {DEFAULT_LIVE_EXPOSURE_CAPS,LIVE_EXPOSURE_CAP_SETTING_KEYS,clampLiveExposureCap} from "@/lib/live-exposure-caps";
 import { normalizeOverallControlOrders } from "@/lib/overall-control-orders"
@@ -214,6 +215,9 @@ function normalizePositionCostSettings<T extends Record<string, any>>(settings: 
   if (normalized.laneJoinConfirmSeconds !== undefined) {
     normalized.laneJoinConfirmSeconds = normalizeLaneJoinConfirmSeconds(normalized.laneJoinConfirmSeconds)
   }
+  if (normalized.laneScoreFromJoin !== undefined) {
+    normalized.laneScoreFromJoin = normalizeLaneScoreFromJoin(normalized.laneScoreFromJoin)
+  }
   if (normalized.axisPerformingOnly !== undefined) {
     normalized.axisPerformingOnly = normalizeAxisPerformingOnly(normalized.axisPerformingOnly)
   }
@@ -307,6 +311,7 @@ function getDefaultSettings(): Record<string, any> {
     autoPfRecalcSamples: DEFAULT_AUTO_PF_RECALC_SAMPLES,
     lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
     laneJoinConfirmSeconds: LANE_JOIN_CONFIRM_SECONDS_DEFAULT,
+    laneScoreFromJoin: false,
     liveRegimeGuardEnabled: LIVE_REGIME_GUARD_ENABLED_DEFAULT,
     liveRegimeGuardWindow: LIVE_REGIME_GUARD_WINDOW_DEFAULT,
     liveRegimeGuardMinPf: LIVE_REGIME_GUARD_MIN_PF_DEFAULT,

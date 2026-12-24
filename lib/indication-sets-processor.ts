@@ -76,7 +76,7 @@ import {
   movePctToMainTradePfRatio,
   netMovePctAfterPositionCost,
   normalizeMainTradeStagePfRatio,
-  stageThresholdsFromTakeProfit,
+  baseMinPfFromTakeProfit,
   takeProfitMarketPercentFromConfig,
 } from "@/lib/main-trade-profit-factor"
 import {
@@ -921,6 +921,9 @@ export interface IndicationSet {
   }
 }
 
+/** Last band bar each Micro/Minimum/Short signal fired on, per connection, mode and symbol. One entry per config. */
+const RANGE_BAND_FIRED_BAR = new Map<string, number>()
+
 export class IndicationSetsProcessor {
   private connectionId: string
   private sets: Map<string, IndicationSet> = new Map()
@@ -1035,6 +1038,7 @@ export class IndicationSetsProcessor {
   private directionPostChangeOnly = true
   private trendPositionCostPct = 0.1
   private baseMinimumPfRatio = MAIN_TRADE_BASE_PF_RATIO_DEFAULT
+  private baseTpPfFactor: unknown
   private trendTpMinMultiplier = DEFAULT_TREND_TP_MIN_MULTIPLIER
   private trendTpMaxFactor = DEFAULT_TREND_TP_MAX_FACTOR
   private trendTpStep = DEFAULT_TREND_TP_STEP
@@ -1351,6 +1355,7 @@ export class IndicationSetsProcessor {
           "base",
           settings.baseProfitFactor,
         )
+        this.baseTpPfFactor = settings.baseTpPfFactor ?? settings.base_tp_pf_factor
         this.trendTpMinMultiplier = this.parsePositiveNumber(
           settings.trendTpMinMultiplier,
           this.trendTpMinMultiplier,
@@ -2125,7 +2130,7 @@ export class IndicationSetsProcessor {
       ?? takeProfitMarketPercentFromConfig(indication?.metadata)
       ?? takeProfitMarketPercentFromConfig(candidate.indication)
     if (marketPercent == null) return this.baseMinimumPfRatio
-    return stageThresholdsFromTakeProfit(marketPercent).base
+    return baseMinPfFromTakeProfit(marketPercent, this.baseTpPfFactor)
   }
 
   private async attachQualifiedCandidates(
@@ -3306,26 +3311,44 @@ export class IndicationSetsProcessor {
    * is hotter than its own baseline.
    */
   /** Last band bar each band signal fired on, so a signal on one closed bar opens once, not on every tick. */
-  private rangeBandFiredBar = new Map<string, number>()
+  private readonly untaggedRangeBandFiredBar = new Map<string, number>()
 
-  private rangeBandSignalsOnBars(symbol: string, marketData: any, rawCloses: number[]): ReturnType<typeof evaluateIndicationFamilies> {
-    const candles = Array.isArray(marketData?.candles) ? marketData.candles : []
+  /**
+   * The engine builds a new processor every cycle, so its realtime and historic memories live outside the instance,
+   * apart from each other. A replay that does not tag its snapshots keeps one processor and its own memory.
+   */
+  private rangeBandMemory(marketData: any): { fired: Map<string, number>; scope: string } {
+    const mode = marketData?.__indicationSnapshotMode
+    return mode === "realtime" || mode === "historical"
+      ? { fired: RANGE_BAND_FIRED_BAR, scope: `${this.connectionId}:${mode}:` }
+      : { fired: this.untaggedRangeBandFiredBar, scope: "" }
+  }
+
+  /** `commit` remembers the returned signals as fired. Call it once they are stored, so a failed cycle fires again. */
+  private rangeBandSignalsOnBars(symbol: string, marketData: any, rawCloses: number[]): {
+    signals: ReturnType<typeof evaluateIndicationFamilies>
+    commit: () => void
+  } {
+    // The stage tape holds 90 minutes, only 6 band bars, and the bands need up to 12. The cycle's Common history holds
+    // at least 30 hours of completed minutes.
+    const common = Array.isArray(marketData?.commonCandles) && marketData.commonCandles.length > 0 ? marketData.commonCandles : null
+    const candles = common ?? (Array.isArray(marketData?.candles) ? marketData.candles : [])
     const timed = candles.some((candle: any) => Number(candle?.timestamp ?? candle?.time ?? candle?.t) > 0)
     // Untimed tapes (tests, synthetic replays) are taken as band bars already.
-    const bars = timed ? closedBars(candles) : { closes: rawCloses, barStartMs: Number.NaN }
+    const bars = timed
+      ? closedBars(candles, undefined, common ? Number(marketData?.__commonCompletedThroughMs) : undefined)
+      : { closes: rawCloses, barStartMs: Number.NaN }
     const rangeOnly = {
       ...this.familySettings,
       pattern: false, fibonacci: false, forecast: false, geometric: false, trendCombo: false, trendBreak: false,
       range: true,
     }
     const signals = evaluateIndicationFamilies(bars.closes, rangeOnly)
-    if (!Number.isFinite(bars.barStartMs)) return signals
-    return signals.filter((signal) => {
-      const key = `${symbol}:${signal.name}:${signal.direction}:${signal.range}`
-      if (this.rangeBandFiredBar.get(key) === bars.barStartMs) return false
-      this.rangeBandFiredBar.set(key, bars.barStartMs)
-      return true
-    })
+    if (!Number.isFinite(bars.barStartMs)) return { signals, commit: () => {} }
+    const { fired, scope } = this.rangeBandMemory(marketData)
+    const keyOf = (signal: (typeof signals)[number]) => `${scope}${symbol}:${signal.name}:${signal.direction}:${signal.range}`
+    const fresh = signals.filter((signal) => fired.get(keyOf(signal)) !== bars.barStartMs)
+    return { signals: fresh, commit: () => { for (const signal of fresh) fired.set(keyOf(signal), bars.barStartMs) } }
   }
 
   private async processStructureFamilies(symbol: string, marketData: any): Promise<any> {
@@ -3333,7 +3356,8 @@ export class IndicationSetsProcessor {
     // Micro / Minimum / Short bands count completed RANGE_BAND_BAR_MINUTES bars (the interval their profiles were
     // tuned on), not the engine's 1s/1m tape; every other family keeps the raw closes.
     const signals = evaluateIndicationFamilies(closes, { ...this.familySettings, range: false })
-    if (this.familySettings.range) signals.push(...this.rangeBandSignalsOnBars(symbol, marketData, closes))
+    const bands = this.familySettings.range ? this.rangeBandSignalsOnBars(symbol, marketData, closes) : null
+    if (bands) signals.push(...bands.signals)
     const volumes = (Array.isArray(marketData?.candles) ? marketData.candles : [])
       .map((candle: any) => Number(candle?.volume ?? candle?.v))
       .filter((value: number) => value > 0)
@@ -3432,6 +3456,7 @@ export class IndicationSetsProcessor {
     for (const [family, group] of byFamily) {
       await this.batchSaveIndications(group, family)
     }
+    bands?.commit()
     return {
       type: "families",
       qualified: pending.length,

@@ -119,7 +119,12 @@ export function dominatedDirection(closes: readonly number[], index: number, nee
 }
 
 /** The config's own exit (stop, take-profit unless trailing-only, trailing) on closes, net of 0.08 % cost. */
-export function signalRangeExitPnl(closes: readonly number[], index: number, direction: "long" | "short", config: SignalRangeConfig): number | null {
+export function signalRangeExitPnl(...args: Parameters<typeof signalRangeExit>): number | null {
+  return signalRangeExit(...args)?.pnl ?? null
+}
+
+/** The same exit with its bar. A tape that ends before the hold does is marked at its last close. */
+export function signalRangeExit(closes: readonly number[], index: number, direction: "long" | "short", config: SignalRangeConfig): { pnl: number; exitIndex: number } | null {
   const entry = closes[index]
   if (!(entry > 0) || index + 2 >= closes.length) return null
   const sign = direction === "long" ? 1 : -1
@@ -128,8 +133,8 @@ export function signalRangeExitPnl(closes: readonly number[], index: number, dir
   let stop = config.stopLossPct
   for (let step = 1; step <= last - index; step++) {
     const move = (closes[index + step] - entry) / entry * 100 * sign
-    if (move <= -stop) return -stop - 0.08
-    if (config.exitMode !== "trailing_only" && move >= config.takeProfitPct) return config.takeProfitPct - 0.08
+    if (move <= -stop) return { pnl: -stop - 0.08, exitIndex: index + step }
+    if (config.exitMode !== "trailing_only" && move >= config.takeProfitPct) return { pnl: config.takeProfitPct - 0.08, exitIndex: index + step }
     if (move > peak) peak = move
     if (config.exitMode !== "bracket" && peak >= config.stopLossPct * 0.5) {
       const gap = config.trailStyle === "fixed"
@@ -139,7 +144,7 @@ export function signalRangeExitPnl(closes: readonly number[], index: number, dir
     }
   }
   const end = (closes[last] - entry) / entry * 100 * sign
-  return end - 0.08
+  return { pnl: end - 0.08, exitIndex: last }
 }
 
 export function scoreSignalConfigs(
