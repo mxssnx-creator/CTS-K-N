@@ -140,6 +140,8 @@ import {
 import {
   buildSignalTradeConfigurations,
   signalConfigurationTrailingProfile,
+  signalStepOfConfig,
+  signalStepStrategyRange,
 } from "@/lib/signal-config-matrix"
 import {
   MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
@@ -2713,6 +2715,8 @@ function minLiveStopLossPct(range?: string): number {
   return Math.max(micro ? .01 : MIN_LIVE_STOP_LOSS_PCT_BASE, protectionFloorsForRange(range).minStopLossPct)
 }
 const MIN_LIVE_TAKE_PROFIT_PCT = 0.2
+/** Take-profit step 1. */
+const STEP_LANE_MIN_TAKE_PROFIT_PCT = 0.1
 
 export function deriveProtectionFromProfitFactor(
   profitFactor: number,
@@ -2802,7 +2806,10 @@ export function deriveProtectionFromSignalRisk(
 ): (DerivedProtection & ProfitFactorProtection) | null {
   const risk = normalizeSignalRisk(value)
   if (!risk) return null
-  const stopLossPct = clampNumber(risk.stopLossPct, minLiveStopLossPct(), 5)
+  // A step lane trades exactly the target it is judged on: no reward/risk minimum and no cost buffer on top.
+  const stepRange = signalStepStrategyRange(risk.configId)
+  const stepLane = signalStepOfConfig(risk.configId) !== null
+  const stopLossPct = clampNumber(risk.stopLossPct, minLiveStopLossPct(stepRange), 5)
   const costBufferPct = (
     (costModel.takerFeeBpsPerSide * 2) +
     costModel.estimatedSpreadBps +
@@ -2816,16 +2823,17 @@ export function deriveProtectionFromSignalRisk(
   )
   const adjustedTakeProfitPct =
     grossTakeProfitPct + Math.max(costBufferPct, LIVE_PROTECTION_FEE_BUFFER_PCT)
+  const minimumTakeProfitPct = stepLane ? STEP_LANE_MIN_TAKE_PROFIT_PCT : MIN_LIVE_TAKE_PROFIT_PCT
   const takeProfitPct = clampNumber(
-    adjustedTakeProfitPct,
-    MIN_LIVE_TAKE_PROFIT_PCT,
+    stepLane ? risk.takeProfitPct : adjustedTakeProfitPct,
+    minimumTakeProfitPct,
     MAX_LIVE_TAKE_PROFIT_PCT,
   )
   const protection = normalizeProtectionPercentages({
     takeProfitPct,
     stopLossPct,
-    minimumTakeProfitPct: MIN_LIVE_TAKE_PROFIT_PCT,
-    minimumStopLossPct: minLiveStopLossPct(),
+    minimumTakeProfitPct,
+    minimumStopLossPct: minLiveStopLossPct(stepRange),
     maxStopLossToTakeProfitRatio: MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
   })
   const effectiveTakeProfitPct = protection.takeProfitPct
@@ -5238,6 +5246,7 @@ export class StrategyCoordinator {
     const signalConfigurations = buildSignalTradeConfigurations({
       trailingEnabled: signalSettings.trailingEnabled,
       trailingOnly: signalSettings.trailingOnly,
+      takeProfitSteps: signalSettings.takeProfitSteps,
     }).filter((configuration) => !configuration.trailing || signalTrailingEnabled)
     const expandedIndicationsUngated = indications.flatMap((indication) => {
       const indicationType =
@@ -5276,8 +5285,10 @@ export class StrategyCoordinator {
           trailing: configuration.trailing,
           trailingStopPct: configuration.trailingStopPct ?? undefined,
         }
+        const stepRange = signalStepStrategyRange(configuration.id)
         return {
           ...indication,
+          ...(stepRange && { strategyRange: stepRange }),
           setKey:
             `${indication?.setKey || `signal:${symbol}:${indication.direction || "unknown"}`}` +
             `:source:${encodeURIComponent(String(sourceId))}:config:${configuration.id}`,

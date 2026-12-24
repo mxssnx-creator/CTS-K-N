@@ -645,6 +645,31 @@ describe("Main Trade Engine Real → Live dispatch", () => {
     expect(result.statusReason).toContain("proof gate: TP step 20 long")
   })
 
+  test("a target below the round-trip cost stays on paper with its exact distances, without asking the gate", async () => {
+    const { executeLivePosition } = await import("@/lib/trade-engine/stages/live-stage")
+    proofGateDecision.mockClear()
+    const result = await executeLivePosition(connection.id, {
+      id: "real-main-step-1",
+      connectionId: connection.id,
+      symbol: "BTCUSDT",
+      direction: "long",
+      quantity: 0,
+      entryPrice: 100,
+      leverage: 2,
+      stopLoss: 0.15,
+      takeProfit: 0.1,
+      strategyRange: "low-range",
+      status: "pending",
+      timestamp: Date.now(),
+    } as any, recordingConnector)
+    expect(proofGateDecision).not.toHaveBeenCalled()
+    expect(placeOrder).not.toHaveBeenCalled()
+    expect(result.status).toBe("simulated")
+    expect(result.statusReason).toContain("does not cover the round-trip cost")
+    expect(result.takeProfit).toBeCloseTo(0.1, 6)
+    expect(result.stopLoss).toBeCloseTo(0.15, 6)
+  })
+
   test("routes a qualifying Main real position to the exchange connector, not simulation", async () => {
     const { executeLivePosition } = await import("@/lib/trade-engine/stages/live-stage")
     // Exclude the one-time Jest/TS module transform from the dispatch budget;

@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
+import { SIGNAL_TAKE_PROFIT_STEP_LANES, normalizeSignalTakeProfitSteps, signalStepRange } from "@/lib/signal-config-matrix"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/lib/simple-toast"
 import {
@@ -101,6 +102,7 @@ interface SignalSettings {
   signalAutoPfEnabled: boolean
   signalAutoPfSamples: number
   signalAutoPfPause: number
+  takeProfitSteps: number[]
   performanceCooldownMinutes: number
   circuitFailureThreshold: number
   circuitCooldownSeconds: number
@@ -113,6 +115,11 @@ interface SignalSettings {
     disabledLanes: string[]
   }>
 }
+
+const SIGNAL_STEP_GROUPS = (["micro", "minimum", "short", "general", "long"] as const).map((range, index) => ({
+  label: ["Micro", "Minimal", "Short", "General", "Long"][index],
+  steps: SIGNAL_TAKE_PROFIT_STEP_LANES.filter((step) => signalStepRange(step) === range),
+}))
 
 function numeric(value: string, fallback: number): number {
   const parsed = Number(value)
@@ -465,6 +472,38 @@ export function SignalIndicationSettings() {
                 }}
               />
             </div>
+          </div>
+
+          <div className="space-y-2 rounded-md border bg-muted/20 p-3">
+            <Label>Take-profit step lanes</Label>
+            <p className="text-xs text-muted-foreground">
+              One step is 0.1 % of price. Every selected step runs as its own lane per source, stop and side, next to the
+              1 % to 5 % matrix, and trades exactly that target. Off by default: no step held PF above 1 in the tests. Steps
+              1 to 3 use the lowest stop distances. A target that does not cover the round-trip cost stays on paper.
+            </p>
+            {SIGNAL_STEP_GROUPS.map(({ label, steps }) => {
+              const selected = settings.takeProfitSteps ?? []
+              const all = steps.every((step) => selected.includes(step))
+              const set = (next: number[]) => update("takeProfitSteps", normalizeSignalTakeProfitSteps(next))
+              return (
+                <div key={label} className="flex flex-wrap items-center gap-1">
+                  <Button type="button" size="sm" className="w-20" variant={all ? "default" : "outline"} aria-pressed={all}
+                    onClick={() => set(all ? selected.filter((step) => !steps.includes(step)) : [...selected, ...steps])}>
+                    {label}
+                  </Button>
+                  {steps.map((step) => {
+                    const active = selected.includes(step)
+                    return (
+                      <Button key={step} type="button" size="sm" variant={active ? "default" : "outline"} aria-pressed={active}
+                        aria-label={`Take-profit step ${step}`} title={`${(step / 10).toFixed(1)} %`}
+                        onClick={() => set(active ? selected.filter((item) => item !== step) : [...selected, step])}>
+                        {step}
+                      </Button>
+                    )
+                  })}
+                </div>
+              )
+            })}
           </div>
 
           <div className="grid gap-5 sm:grid-cols-2">

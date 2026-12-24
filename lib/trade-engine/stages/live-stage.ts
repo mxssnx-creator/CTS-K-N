@@ -482,6 +482,10 @@ function minExchangeStopLossPercent(range?: string): number {
   const micro = /^(micro|low[- ]?range)$/i.test(range ?? "");
   return Math.max(micro ? .01 : MIN_EXCHANGE_STOP_LOSS_PERCENT_BASE, protectionFloorsForRange(range).minStopLossPct)
 }
+/** Low-Range targets start at take-profit step 1 (0.1 %), every other target at 0.2 %. */
+function minExchangeTakeProfitPercent(range?: string): number {
+  return /^(micro|low[- ]?range)$/i.test(range ?? "") ? 0.1 : MIN_EXCHANGE_STOP_LOSS_PERCENT_BASE
+}
 const SIGNAL_ADMISSION_LOCK_TTL_MS = 15_000
 const SIGNAL_ADMISSION_WAIT_MS = 2_000
 const ENTRY_PROTECTION_ADMISSION_LOCK_TTL_MS = 180_000
@@ -1322,7 +1326,7 @@ function computeSetAwareSL(
     takeProfitPct,
     fallbackTakeProfitPct: MIN_EXCHANGE_STOP_LOSS_PERCENT_BASE,
     stopLossPct: candidateSl,
-    minimumTakeProfitPct: MIN_EXCHANGE_STOP_LOSS_PERCENT_BASE,
+    minimumTakeProfitPct: minExchangeTakeProfitPercent(strategyRange),
     minimumStopLossPct: minExchangeStopLossPercent(strategyRange),
     maxStopLossToTakeProfitRatio: MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
   }).stopLossPct
@@ -2603,7 +2607,7 @@ function normalizeLivePositionProtection(
     fallbackTakeProfitPct: MIN_EXCHANGE_STOP_LOSS_PERCENT_BASE,
     stopLossPct: position.stopLoss,
     fallbackStopLossPct: position.capturedMicroProtection?.slPct ?? minExchangeStopLossPercent(position.strategyRange),
-    minimumTakeProfitPct: MIN_EXCHANGE_STOP_LOSS_PERCENT_BASE,
+    minimumTakeProfitPct: minExchangeTakeProfitPercent(position.strategyRange),
     minimumStopLossPct: position.capturedMicroProtection?.slPct ?? minExchangeStopLossPercent(position.strategyRange),
     maxStopLossToTakeProfitRatio: MAX_STOP_LOSS_TO_TAKE_PROFIT_RATIO,
   })
@@ -14550,12 +14554,17 @@ export async function executeLivePosition(
     // keep their stops, exits and reductions; only new quantity stops.
     if (isLiveTradeEnabled && executionIntent !== "direct" && !realPosition.posCountsTargetFlat) {
       const guardSettings = { ...(initialAppSettings as Record<string, unknown> || {}), ...(connSettings as Record<string, unknown> || {}) }
-      const proof = await getLiveProofGateDecision(
-        connectionId,
-        liveProofLane(realPosition.direction, realPosition.takeProfit),
-        normalizeLiveRegimeGuardSettings(guardSettings),
-        normalizeLiveProofGateEnabled(guardSettings),
-      )
+      // A target the round trip eats whole can only lose, so it stays on paper with the gate switched off as well.
+      const roundTripPct = simulatedCloseCostPercent(positionCostPct)
+      const targetPct = Number(realPosition.takeProfit)
+      const proof = targetPct > 0 && targetPct <= roundTripPct
+        ? { paused: true, reason: `target ${targetPct}% does not cover the round-trip cost ${Number(roundTripPct.toFixed(3))}%` }
+        : await getLiveProofGateDecision(
+          connectionId,
+          liveProofLane(realPosition.direction, realPosition.takeProfit),
+          normalizeLiveRegimeGuardSettings(guardSettings),
+          normalizeLiveProofGateEnabled(guardSettings),
+        )
       if (proof.paused) {
         isLiveTradeEnabled = false
         livePosition.executionMode = "simulation"

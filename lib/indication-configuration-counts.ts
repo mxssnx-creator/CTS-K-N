@@ -18,7 +18,7 @@ import {
 import {
   ALL_SIGNAL_SOURCE_DEFINITIONS as SIGNAL_SOURCE_DEFINITIONS,
 } from "@/lib/signal-source-registry"
-import { buildSignalTradeConfigurations } from "@/lib/signal-config-matrix"
+import { buildSignalTradeConfigurations, normalizeSignalTakeProfitSteps } from "@/lib/signal-config-matrix"
 import { MAX_INDICATION_WINDOW, normalizeBaseMinStep } from "@/lib/constants"
 import {
   ACTIVE_MARKET_EXIT_SITUATIONS,
@@ -139,6 +139,7 @@ type SignalConfigurationCountSettings = {
   directExecutionEnabled: boolean
   trailingEnabled: boolean
   trailingOnly: boolean
+  takeProfitSteps: number[]
   maxSourcesPerCycle: number
   minimumSourceSignals: number
   minimumSourceSignalsForex: number
@@ -176,6 +177,7 @@ function normalizeSignalConfigurationCountSettings(
     directExecutionEnabled: bool(raw.directExecutionEnabled, true),
     trailingEnabled: trailingOnly || bool(raw.trailingEnabled, true),
     trailingOnly,
+    takeProfitSteps: normalizeSignalTakeProfitSteps(raw.takeProfitSteps),
     maxSourcesPerCycle,
     minimumSourceSignals,
     minimumSourceSignalsForex,
@@ -371,6 +373,7 @@ export function calculateIndicationConfigurationCounts(
   const signalTradeConfigurations = buildSignalTradeConfigurations({
     trailingEnabled: signalSettings.trailingEnabled,
     trailingOnly: signalSettings.trailingOnly,
+    takeProfitSteps: signalSettings.takeProfitSteps,
   }).length
 
   const setCount = (grid: number, dynamicVariants = 0) => (grid + dynamicVariants) * 2

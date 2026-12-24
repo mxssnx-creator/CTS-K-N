@@ -1,3 +1,28 @@
+## 2026-12-24 — Take-profit steps 1-18 as their own Signal lanes (off by default)
+
+One step is 0.1 % of price. Settings > Indications > Signal has a picker for Micro (1), Minimal (2), Short (3-5), General
+(6-12) and Long (13-18). A selected step runs as its own lane per source, stop and side, next to the 1-5 % matrix.
+
+- **Exact target.** `deriveProtectionFromSignalRisk` raises the target of the matrix to at least 1.1 x the stop plus the cost
+  buffer, so "TP 1 %, stop 1.5 %" trades about 1.85 %. A step lane trades exactly its target; otherwise steps would mix.
+  The matrix is unchanged.
+- **Lowest distances.** A stop may be at most 1.5 x the target. Below step 4 the normal 0.6 % minimum stop does not fit,
+  so steps 1-3 run in the `low-range` range (minimum stop 0.1 %). A step whose minimum stop does not fit gets no lane.
+- **Below cost.** A target that does not cover the round trip (0.15 %: step 1) always stays on paper, also with the proof
+  gate off. Every other step needs its own proof (see below).
+- `rangeClass` put 0.3 % and 0.6 % one class too low (0.3 / 0.1 is 2.9999...); fixed.
+- **Off by default:** no step held PF 1 on 20 symbols in Nov 30 - Dec 10 and Dec 10 - 18; steps 1 and 2 got PF 0.00 and 0.15.
+- **Cost:** all 18 steps grow Signal Base Sets from 1,296 to 2,848 at 8 sources and both sides, and Base time per symbol
+  from 49 to 97 ms.
+
+Measured and not adopted (orders @ PF, distinct, tuning / validation, engine stop limit 1.5 x):
+
+- **Floors from the target after cost:** Real 2,888 @ 0.61 / 1,765 @ 0.65 becomes 4,313 @ 0.65 / 2,762 @ 0.70, Live
+  843 @ 0.59 / 588 @ 0.61 becomes 1,396 @ 0.56 / 1,026 @ 0.62. Drawdown grows at every stage, so it is not a default. The
+  "Base TP PF factor" already gives this lever.
+- **Same config, step and side on other symbols when there are too few own closes:** a passing record there does not predict
+  the next order (step 12: 0.66 / 0.80 when it passes, 0.81 / 0.90 when it fails). Too few own closes stay invalid.
+
 ## 2026-12-24 — Lane evaluation speed, identical results
 
 A lane evaluation rebuilt each policy's identity key as JSON, parsed every result record twice and once more per policy,

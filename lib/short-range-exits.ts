@@ -188,7 +188,8 @@ export function bookResearchCloses(closes: readonly ResearchClose[], costPct: nu
 
 /** Range class of a target distance in PositionCost multiples (report classes). */
 export function rangeClass(takeProfitPct: number, positionCostPct: number): "micro" | "minimum" | "short" | "general" | "long" {
-  const multiple = takeProfitPct / (positionCostPct > 0 ? positionCostPct : 0.1)
+  // Rounded: 0.3 / 0.1 is 2.9999999999999996 and 0.6 / 0.1 is 5.999999999999999, one class too low.
+  const multiple = Math.round(takeProfitPct / (positionCostPct > 0 ? positionCostPct : 0.1) * 1e6) / 1e6
   if (multiple < 2) return "micro"
   if (multiple < 3) return "minimum"
   if (multiple < 6) return "short"

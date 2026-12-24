@@ -558,6 +558,7 @@ __tests__/unit/signal-source-registry.test.ts
 __tests__/unit/signal-source-validation.test.ts
 __tests__/unit/signal-statistics-count-integrity.test.ts
 __tests__/unit/signal-statistics-quorum.test.ts
+__tests__/unit/signal-step-lanes.test.ts
 __tests__/unit/signal-trailing.test.ts
 __tests__/unit/sim-live-divergence-fixes.test.ts
 __tests__/unit/simulated-stats-routes.test.ts
@@ -1934,6 +1935,7 @@ lib/settings-storage.ts
 lib/settings-sync-events.ts
 lib/short-range-exits.ts
 lib/signal-analytics.ts
+lib/signal-config-matrix.test.ts
 lib/signal-config-matrix.ts
 lib/signal-historic-eval.ts
 lib/signal-indication.ts
