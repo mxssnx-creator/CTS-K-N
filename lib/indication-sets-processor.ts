@@ -95,6 +95,7 @@ import {
   type FamilyToggleSettings,
 } from "@/lib/indication-families"
 import { bandForLookback, closedBars, effectiveProfile } from "@/lib/range-indication-grids"
+import { loadPausesOnce, savePauses } from "@/lib/indication-pause-store"
 import { indicationValidatedCooldownKey } from "@/lib/indication-lane-identity"
 import {
   DEFAULT_MAIN_INDICATION_PROFILE,
@@ -2321,6 +2322,7 @@ export class IndicationSetsProcessor {
     if (!lane) return
     noteIndicationValidated({
       lane,
+      scope: { connectionId: this.connectionId, symbol },
       setKey: candidate.setKey,
       at: Date.now(),
       price: this.indicationPrice(candidate.indication),
@@ -2398,6 +2400,7 @@ export class IndicationSetsProcessor {
   ): Promise<IndicationCandidate[]> {
     if (candidates.length === 0) return []
     const client = await getCachedClient()
+    if (this.optimalPause.enabled) await loadPausesOnce(client, this.connectionId, symbol)
     const admitted: IndicationCandidate[] = []
 
     for (let start = 0; start < candidates.length; start += INDICATION_REDIS_BATCH_SIZE) {
@@ -2456,6 +2459,7 @@ export class IndicationSetsProcessor {
       }
       await yieldIndicationScheduler(false, this.currentCycleShouldContinue)
     }
+    if (this.optimalPause.enabled) void savePauses(client, this.connectionId, symbol).catch(() => 0)
     return admitted
   }
 

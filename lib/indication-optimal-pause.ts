@@ -66,6 +66,8 @@ export interface PauseDecision {
 }
 
 interface LaneState {
+  /** Where the lane is saved (`connection|symbol`). Empty: memory only. */
+  scope: string
   setKey: string
   at: number
   price: number
@@ -82,6 +84,7 @@ interface LaneState {
 
 const lanes = new Map<string, LaneState>()
 const bySetKey = new Map<string, string>()
+const changedByScope = new Map<string, Set<string>>()
 
 function finite(value: unknown, fallback: number): number {
   const parsed = Number(value)
@@ -213,10 +216,58 @@ function remember(key: string, state: LaneState): void {
   }
   lanes.delete(key)
   lanes.set(key, state)
+  if (!state.scope) return
+  const changed = changedByScope.get(state.scope)
+  if (changed) changed.add(key)
+  else changedByScope.set(state.scope, new Set([key]))
+}
+
+/** Lanes of one connection and symbol that changed and are not saved yet. The caller removes what it saved. */
+export function changedPauseLanes(connectionId: string, symbol: string): Set<string> {
+  return changedByScope.get(`${connectionId}|${symbol}`) ?? new Set()
+}
+
+export function storedPause(lane: string): string | null {
+  const s = lanes.get(lane)
+  if (!s) return null
+  const code = (outcome: "win" | "loss" | "open" | null) => outcome === "win" ? 1 : outcome === "loss" ? 0 : -1
+  const round = (value: number) => Math.round(value * 1e4) / 1e4
+  return JSON.stringify([1, s.setKey, s.at, s.price, code(s.outcome), code(s.lastResolved),
+    s.pending ? [s.pending.gapMs, round(s.pending.distancePct), code(s.pending.after)] : 0,
+    [s.win.seconds, s.win.distancePct, s.sinceWin], [s.loss.seconds, s.loss.distancePct, s.sinceLoss],
+    s.samples.map((row) => [row.gapMs, round(row.distancePct), row.won ? 1 : 0, code(row.after)])])
+}
+
+/** Puts a saved lane back. A lane already in memory is newer and stays. False: unreadable or older than `oldestMs`. */
+export function applyStoredPause(lane: string, scope: { connectionId: string; symbol: string }, value: string, oldestMs: number): boolean {
+  try {
+    const [version, setKey, at, price, outcome, lastResolved, pending, win, loss, samples] = JSON.parse(value)
+    if (version !== 1 || typeof setKey !== "string" || !(at >= oldestMs) || !(price >= 0)) return false
+    const after = (code: number): "win" | "loss" => code === 0 ? "loss" : "win"
+    const choice = (raw: number[]): PauseChoice => ({ seconds: raw[0], distancePct: raw[1] })
+    if (![...win, ...loss].every((number) => Number.isFinite(number))) return false
+    const state: LaneState = {
+      scope: `${scope.connectionId}|${scope.symbol}`,
+      setKey, at, price,
+      outcome: outcome === -1 ? "open" : after(outcome),
+      lastResolved: lastResolved === -1 ? null : after(lastResolved),
+      pending: pending ? { gapMs: pending[0], distancePct: pending[1], after: after(pending[2]) } : null,
+      win: choice(win), loss: choice(loss), sinceWin: win[2], sinceLoss: loss[2],
+      samples: samples.slice(-MAX_SAMPLES).map((row: number[]) => ({ gapMs: row[0], distancePct: row[1], won: row[2] === 1, after: after(row[3]) })),
+    }
+    if (lanes.has(lane)) return true
+    if (lanes.size >= MAX_LANES) return true
+    lanes.set(lane, state)
+    if (setKey && !bySetKey.has(setKey)) bySetKey.set(setKey, lane)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function clearOptimalPauses(): void {
   lanes.clear()
+  changedByScope.clear()
   bySetKey.clear()
 }
 
@@ -271,6 +322,8 @@ export function indicationPauseDecision(input: {
 
 export function noteIndicationValidated(input: {
   lane: string
+  /** Saves the lane across restarts (lib/indication-pause-store.ts). */
+  scope?: { connectionId: string; symbol: string }
   setKey: string
   at: number
   price: number
@@ -291,6 +344,7 @@ export function noteIndicationValidated(input: {
     : null
   if (previous?.setKey && previous.setKey !== input.setKey) bySetKey.delete(previous.setKey)
   remember(input.lane, {
+    scope: input.scope ? `${input.scope.connectionId}|${input.scope.symbol}` : previous?.scope ?? "",
     setKey: input.setKey,
     at: input.at,
     price: input.price > 0 ? input.price : previous?.price ?? 0,
