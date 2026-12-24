@@ -3,6 +3,7 @@
  * Returns comprehensive health status and performance metrics for connections
  */
 
+import { isTruthyFlag } from "@/lib/boolean-utils"
 import { type NextRequest, NextResponse } from "next/server"
 import { ConnectionCoordinator } from "@/lib/connection-coordinator"
 
@@ -81,15 +82,15 @@ export async function GET(request: NextRequest) {
       name: conn.name,
       exchange: conn.exchange,
       apiType: conn.api_type,
-      enabled: conn.is_enabled,
-      active: conn.is_active,
+      enabled: isTruthyFlag(conn.is_enabled),
+      active: isTruthyFlag(conn.is_active),
       health: coordinator.getConnectionHealth(conn.id),
       metrics: coordinator.getConnectionMetrics(conn.id),
     }))
 
     const summary = {
       totalConnections: allConnections.length,
-      activeConnections: allConnections.filter((c) => c.is_enabled && c.is_active).length,
+      activeConnections: allConnections.filter((c) => isTruthyFlag(c.is_enabled) && isTruthyFlag(c.is_active)).length,
       healthyConnections: allHealth.filter((h) => h.status === "active").length,
       errorConnections: allHealth.filter((h) => h.status === "error").length,
       averageUptime: allHealth.length > 0 ? (allHealth.reduce((sum, h) => sum + h.uptime, 0) / allHealth.length).toFixed(2) : "N/A",

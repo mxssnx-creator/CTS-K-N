@@ -147,7 +147,6 @@ interface Settings {
   maxPositionsShort: number // Max 1 short position per config
   indicationTimeoutMs: number // 50ms to 3000ms; canonical default 250ms
   maxConcurrentOperations: number
-  cyclePauseMs?: number // 10-200ms, step 10, default 50ms — pause between engine cycles
   strategyMaxEntriesPerSet: number
   strategyMainAxisBatchSize: number
   strategyBlockMaterializationBatchSize: number
@@ -625,7 +624,6 @@ const initialSettings: Settings = {
   maxPositionsShort: 1, // Max 1 short position per configuration
   indicationTimeoutMs: 250, // exact type/name/config/direction cooldown
   maxConcurrentOperations: 100, // 10-250, default 100
-  cyclePauseMs: 50, // 10-200ms, step 10, default 50ms — pause between engine cycles
   strategyMaxEntriesPerSet: 250,
   strategyMainAxisBatchSize: 32,
   strategyBlockMaterializationBatchSize: 1024,

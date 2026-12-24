@@ -164,7 +164,8 @@ export function replayAxis(
   options: FamilyReplayOptions,
 ): HistoricTestTrade[] {
   const window = Math.max(1, Math.floor(Number(options.axisWindow) || 4))
-  const minPositive = Math.max(0, Math.floor(Number(options.axisMinPositive) ?? 1))
+  const requestedMinPositive = Number(options.axisMinPositive ?? 1)
+  const minPositive = Number.isFinite(requestedMinPositive) ? Math.max(0, Math.floor(requestedMinPositive)) : 1
   const taken: HistoricTestTrade[] = []
   const outcomes: number[] = []
 

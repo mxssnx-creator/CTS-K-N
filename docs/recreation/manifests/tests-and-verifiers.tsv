@@ -73,6 +73,7 @@ unit	__tests__/unit/aggregate-sibling-close-grace.test.ts
 unit	__tests__/unit/api-stats-fetcher.test.ts
 unit	__tests__/unit/auth-runtime-secret.test.ts
 unit	__tests__/unit/authoritative-snapshot-cache.test.ts
+unit	__tests__/unit/auto-backup.test.ts
 unit	__tests__/unit/auto-indication-settings-route.test.ts
 unit	__tests__/unit/auto-pf-recalc-pause.test.ts
 unit	__tests__/unit/axis-default-engages.test.ts
@@ -82,6 +83,7 @@ unit	__tests__/unit/base-position-batch-coordination.test.ts
 unit	__tests__/unit/base-prehistoric-measured-history.test.ts
 unit	__tests__/unit/base-stage-concurrency.test.ts
 unit	__tests__/unit/best-first-ordering.test.ts
+unit	__tests__/unit/binance-okx-connector-safety.test.ts
 unit	__tests__/unit/bingx-account-hedge-mode.test.ts
 unit	__tests__/unit/bingx-account-snapshot-recovery.test.ts
 unit	__tests__/unit/bingx-instrument-rules.test.ts
@@ -167,6 +169,7 @@ unit	__tests__/unit/dashboard-main-connections.test.ts
 unit	__tests__/unit/dashboard-workflow-keys.test.ts
 unit	__tests__/unit/data-positions-pseudo-marking.test.ts
 unit	__tests__/unit/database-validator-migration-contract.test.ts
+unit	__tests__/unit/db-statement-shim.test.ts
 unit	__tests__/unit/dca-backtest.test.ts
 unit	__tests__/unit/dca-step-outcomes.test.ts
 unit	__tests__/unit/dca-step-recovery-level.test.ts
@@ -213,6 +216,7 @@ unit	__tests__/unit/dispatch-suppression-reasons.test.ts
 unit	__tests__/unit/distributed-engine-runtime.test.ts
 unit	__tests__/unit/drawdown-ratio-and-replay.test.ts
 unit	__tests__/unit/dynamic-venue-max-leverage.test.ts
+unit	__tests__/unit/emergency-stop.test.ts
 unit	__tests__/unit/empty-book-own-fingerprint.test.ts
 unit	__tests__/unit/engine-event-bus-regression.test.ts
 unit	__tests__/unit/engine-processing-dialog-requests.test.ts
@@ -381,6 +385,7 @@ unit	__tests__/unit/no-foreign-quantity-adoption.test.ts
 unit	__tests__/unit/no-market-data-run.test.ts
 unit	__tests__/unit/normal-trailing-switch-matrix.test.ts
 unit	__tests__/unit/observation-report.test.ts
+unit	__tests__/unit/operations-routes.test.ts
 unit	__tests__/unit/operator-defaults-20260929.test.ts
 unit	__tests__/unit/orchestrated-verifier-safety.test.ts
 unit	__tests__/unit/order-quantity.test.ts
@@ -425,7 +430,9 @@ unit	__tests__/unit/prehistoric-range-backfill.test.ts
 unit	__tests__/unit/prehistoric-runtime-stability.test.ts
 unit	__tests__/unit/prehistoric-type-measurement.test.ts
 unit	__tests__/unit/prehistoric-type-replay.test.ts
+unit	__tests__/unit/preset-backtest-run.test.ts
 unit	__tests__/unit/preset-config-display-contract.test.ts
+unit	__tests__/unit/preset-configuration-sets.test.ts
 unit	__tests__/unit/preset-optimizer.test.ts
 unit	__tests__/unit/preset-pseudo-trailing-resilience.test.ts
 unit	__tests__/unit/preset-type-config.test.ts

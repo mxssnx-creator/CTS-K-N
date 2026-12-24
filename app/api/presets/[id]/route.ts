@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { sql } from "@/lib/db"
+import { query, sql } from "@/lib/db"
+import { normalizePresetVolumeFactors, parsePresetRow, PRESET_NUMBER_LIST_DEFAULTS } from "@/lib/preset-rows"
 import {
   PRESET_DEFAULT_INDICATION_RANGES,
   PRESET_DEFAULT_INDICATION_TYPES,
@@ -12,19 +13,14 @@ import { normalizeMainTradeStagePfRatio } from "@/lib/main-trade-profit-factor"
 
 export const dynamic = "force-dynamic"
 
-function normalizePresetVolumeFactors(value: unknown): number[] {
-  let raw = value
-  if (typeof raw === "string") {
-    try { raw = JSON.parse(raw) } catch { raw = [] }
-  }
-  const factors = Array.isArray(raw)
-    ? raw
-        .map(Number)
-        .filter(Number.isFinite)
-        .map((factor) => Math.max(0.1, Math.min(10, factor)))
-    : []
-  return [...new Set(factors.length > 0 ? factors : [1, 1.5, 2])]
-}
+const LISTS = [
+  "takeprofit_steps", "stoploss_ratios", "trail_starts", "trail_stops", "last_positions_counts",
+  "main_positions_count", "block_sizes", "block_adjustment_ratios", "dca_levels",
+] as const
+const SCALARS = [
+  "trailing_enabled", "block_adjustment_enabled", "dca_adjustment_enabled", "min_win_rate",
+  "max_drawdown", "backtest_period_days", "backtest_enabled", "is_active",
+] as const
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -37,17 +33,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: "Preset not found" }, { status: 404 })
     }
 
-    return NextResponse.json({
-      ...preset,
-      indication_types: presetStringList(preset.indication_types, PRESET_DEFAULT_INDICATION_TYPES),
-      indication_ranges: presetNumberList(preset.indication_ranges, PRESET_DEFAULT_INDICATION_RANGES),
-      strategy_types: presetStringList(preset.strategy_types, PRESET_DEFAULT_STRATEGY_TYPES),
-      min_profit_factor: normalizeMainTradeStagePfRatio(
-        "base",
-        preset.min_profit_factor ?? PRESET_DEFAULT_MIN_PF_RATIO,
-      ),
-      volume_factors: normalizePresetVolumeFactors(preset.volume_factors),
-    })
+    return NextResponse.json(parsePresetRow(preset))
   } catch (error) {
     console.error("[v0] Failed to fetch preset:", error)
     return NextResponse.json({ error: "Failed to fetch preset" }, { status: 500 })
@@ -59,45 +45,46 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const { id } = await params
     const body = await request.json()
 
-    const [preset] = await sql`
-      UPDATE presets
-      SET
-        name = ${body.name},
-        description = ${body.description || null},
-        indication_types = ${JSON.stringify(presetStringList(body.indication_types, PRESET_DEFAULT_INDICATION_TYPES))},
-        indication_ranges = ${JSON.stringify(presetNumberList(body.indication_ranges, PRESET_DEFAULT_INDICATION_RANGES))},
-        takeprofit_steps = ${JSON.stringify(body.takeprofit_steps)},
-        stoploss_ratios = ${JSON.stringify(body.stoploss_ratios)},
-        trailing_enabled = ${body.trailing_enabled},
-        trail_starts = ${JSON.stringify(body.trail_starts)},
-        trail_stops = ${JSON.stringify(body.trail_stops)},
-        strategy_types = ${JSON.stringify(presetStringList(body.strategy_types, PRESET_DEFAULT_STRATEGY_TYPES))},
-        last_positions_counts = ${JSON.stringify(body.last_positions_counts)},
-        main_positions_count = ${JSON.stringify(body.main_positions_count)},
-        block_adjustment_enabled = ${body.block_adjustment_enabled},
-        block_sizes = ${JSON.stringify(body.block_sizes)},
-        block_adjustment_ratios = ${JSON.stringify(body.block_adjustment_ratios)},
-        dca_adjustment_enabled = ${body.dca_adjustment_enabled},
-        dca_levels = ${JSON.stringify(body.dca_levels)},
-        volume_factors = ${JSON.stringify(normalizePresetVolumeFactors(body.volume_factors))},
-        min_profit_factor = ${normalizeMainTradeStagePfRatio(
-          "base",
-          body.min_profit_factor ?? PRESET_DEFAULT_MIN_PF_RATIO,
-        )},
-        min_win_rate = ${body.min_win_rate},
-        max_drawdown = ${body.max_drawdown},
-        backtest_period_days = ${body.backtest_period_days},
-        backtest_enabled = ${body.backtest_enabled},
-        is_active = ${body.is_active}
-      WHERE id = ${id}
-      RETURNING *
-    `
+    const name = body.name === undefined ? undefined : String(body.name ?? "").trim()
+    if (name === "") return NextResponse.json({ error: "Name is required" }, { status: 400 })
+
+    // A field the request leaves out keeps its stored value.
+    const changes: Record<string, unknown> = { name }
+    if (body.description !== undefined) changes.description = body.description || null
+    if (body.indication_types !== undefined) {
+      changes.indication_types = JSON.stringify(presetStringList(body.indication_types, PRESET_DEFAULT_INDICATION_TYPES))
+    }
+    if (body.strategy_types !== undefined) {
+      changes.strategy_types = JSON.stringify(presetStringList(body.strategy_types, PRESET_DEFAULT_STRATEGY_TYPES))
+    }
+    if (body.indication_ranges !== undefined) {
+      changes.indication_ranges = JSON.stringify(presetNumberList(body.indication_ranges, PRESET_DEFAULT_INDICATION_RANGES))
+    }
+    for (const field of LISTS) {
+      if (body[field] !== undefined) {
+        changes[field] = JSON.stringify(presetNumberList(body[field], PRESET_NUMBER_LIST_DEFAULTS[field]))
+      }
+    }
+    for (const field of SCALARS) if (body[field] !== undefined) changes[field] = body[field]
+    if (body.volume_factors !== undefined) {
+      changes.volume_factors = JSON.stringify(normalizePresetVolumeFactors(body.volume_factors))
+    }
+    if (body.min_profit_factor !== undefined) {
+      changes.min_profit_factor = normalizeMainTradeStagePfRatio("base", body.min_profit_factor ?? PRESET_DEFAULT_MIN_PF_RATIO)
+    }
+    changes.updated_at = new Date().toISOString()
+
+    const columns = Object.keys(changes)
+    const [preset] = await query(
+      `UPDATE presets SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE id = ? RETURNING *`,
+      [...columns.map((column) => changes[column]), id],
+    )
 
     if (!preset) {
       return NextResponse.json({ error: "Preset not found" }, { status: 404 })
     }
 
-    return NextResponse.json(preset)
+    return NextResponse.json(parsePresetRow(preset))
   } catch (error) {
     console.error("[v0] Failed to update preset:", error)
     return NextResponse.json({ error: "Failed to update preset" }, { status: 500 })

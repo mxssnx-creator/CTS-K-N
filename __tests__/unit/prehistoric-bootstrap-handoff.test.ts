@@ -11,7 +11,7 @@ describe("prehistoric bootstrap generation hand-off", () => {
     )
     const historicCatch = source.slice(
       source.indexOf("private async loadPrehistoricData("),
-      source.indexOf("private async loadMarketDataRange", source.indexOf("private async loadPrehistoricData(")),
+      source.indexOf("private startIndicationProcessor(", source.indexOf("private async loadPrehistoricData(")),
     )
     const historicBootstrap = source.slice(
       source.indexOf("private loadPrehistoricDataInBackground("),

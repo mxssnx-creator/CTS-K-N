@@ -1,5 +1,5 @@
 variable	scope	sensitive	in_env_example	source_count	sources
-ADMIN_SECRET	application-runtime	yes	yes	6	.env.example,__tests__/unit/install-deployment-contract.test.ts,__tests__/unit/requested-regressions.test.ts,lib/admin-auth.ts,scripts/kilo-deploy-preflight.mjs,scripts/production-deploy-init.mjs
+ADMIN_SECRET	application-runtime	yes	yes	7	.env.example,__tests__/unit/install-deployment-contract.test.ts,__tests__/unit/operations-routes.test.ts,__tests__/unit/requested-regressions.test.ts,lib/admin-auth.ts,scripts/kilo-deploy-preflight.mjs,scripts/production-deploy-init.mjs
 ALLOW_API_TRADE_ENGINE_FOREGROUND	application-runtime	no	no	4	FIXES-APPLIED-SESSION-33.md,__tests__/unit/requested-regressions.test.ts,__tests__/unit/trade-engine-start-lock.test.ts,lib/deployment-runtime.ts
 ALLOW_BINGX_LIVE_PROTECTION_CLEANUP	test-or-operator-tool	no	no	1	scripts/cleanup-bingx-cts-protection-orders.ts
 ALLOW_INLINE_REDIS_LIVE_TRADING	application-runtime	no	yes	17	.env.example,LIVE_TRADING_SETUP.md,__tests__/integration/main-engine-live-dispatch.test.ts,__tests__/integration/paper-lifecycle-70-symbols.test.ts,__tests__/unit/inline-local-redis.test.ts,__tests__/unit/live-trade-block-clearance.test.ts,__tests__/unit/main-live-trade-readiness.test.ts,__tests__/unit/requested-regressions.test.ts,custom-worker.ts,lib/production-readiness.ts,lib/real-trade-gates.ts,lib/redis-db.ts,lib/startup-validation.ts,lib/trade-engine-auto-start.ts,lib/trade-engine.ts,scripts/kilo-deploy-preflight.mjs,scripts/run-bingx-vst-live-soak.ts
@@ -12,7 +12,7 @@ ALLOW_REAL_ORDER_TEST	test-or-operator-tool	no	no	2	__tests__/unit/requested-reg
 API_BASE	test-or-operator-tool	no	no	1	scripts/validate-comprehensive.mjs
 AUDIT_HOURS	test-or-operator-tool	no	no	1	scripts/audit-live-results.ts
 AWS_LAMBDA_FUNCTION_NAME	platform-provided	no	no	2	lib/deployment-runtime.ts,lib/redis-persistence.ts
-BACKUP_PATH	application-runtime	no	yes	2	.env.example,lib/auto-backup.ts
+BACKUP_PATH	application-runtime	no	yes	3	.env.example,__tests__/unit/auto-backup.test.ts,lib/auto-backup.ts
 BASE_POSITION_SYMBOL_CONCURRENCY	test-or-operator-tool	no	yes	1	.env.example
 BASE_URL	test-or-operator-tool	no	no	12	__tests__/unit/requested-regressions.test.ts,scripts/bingx-comprehensive-test.mjs,scripts/diagnose-stats.mjs,scripts/init-engine-and-verify.mjs,scripts/smoke-routes-test.mjs,scripts/test-progression-live.mjs,scripts/test-quickstart-3symbols.js,scripts/validate-comprehensive.mjs,scripts/verify-prod-preview.mjs,scripts/verify-prod-soak.mjs,scripts/verify-prod-ui-max.mjs,scripts/verify-runtime-coverage.mjs
 BINGX_API_KEY	test-or-operator-tool	yes	yes	10	.env.example,__tests__/unit/bingx-vst-migration.test.ts,__tests__/unit/env-credential-loading.test.ts,__tests__/unit/main-live-trade-readiness.test.ts,__tests__/unit/mainnet-read-only-migration.test.ts,__tests__/unit/runtime-maintenance.test.ts,__tests__/unit/x02-slot-protection-operator.test.ts,scripts/add-bingx-credentials.js,scripts/inject-bingx-creds.js,scripts/standalone-bingx-live-diagnostic.mjs
@@ -591,7 +591,7 @@ STRATEGY_AXIS_LRU_MAX	application-runtime	no	no	1	lib/strategy-coordinator.ts
 STRATEGY_COOPERATIVE_TIME_SLICE_MS	application-runtime	no	yes	2	.env.example,lib/strategy-coordinator.ts
 STRATEGY_COOPERATIVE_YIELD_EVERY	application-runtime	no	yes	2	.env.example,lib/strategy-coordinator.ts
 STRATEGY_FINGERPRINT_REDIS_MAX_FIELDS	application-runtime	no	no	1	lib/strategy-coordinator.ts
-STRATEGY_FLOW_SYMBOL_CONCURRENCY	application-runtime	no	yes	2	.env.example,lib/strategy-coordinator.ts
+STRATEGY_FLOW_SYMBOL_CONCURRENCY	application-runtime	no	yes	3	.env.example,__tests__/unit/requested-regressions.test.ts,lib/strategy-coordinator.ts
 STRATEGY_LASTN_DEFAULT_GRID	application-runtime	no	no	1	lib/disjoint-last-n.ts
 STRATEGY_LASTN_MAX_CHILDREN	application-runtime	no	no	2	lib/disjoint-last-n.ts,lib/strategy-coordinator.ts
 STRATEGY_LIVE_FASTPATH_MAX_ROWS	application-runtime	no	no	1	lib/strategy-coordinator.ts

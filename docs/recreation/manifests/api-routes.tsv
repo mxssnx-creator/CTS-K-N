@@ -91,7 +91,7 @@ route	methods	group	dynamic	max_duration_seconds	auth_signals	source
 /api/install/backup/create	POST	install	force-dynamic		none-detected	app/api/install/backup/create/route.ts
 /api/install/backup/delete	DELETE	install	force-dynamic		none-detected	app/api/install/backup/delete/route.ts
 /api/install/backup/download	GET	install	force-dynamic		none-detected	app/api/install/backup/download/route.ts
-/api/install/backup/list	GET	install	force-dynamic		none-detected	app/api/install/backup/list/route.ts
+/api/install/backup/list		install	force-dynamic		none-detected	app/api/install/backup/list/route.ts
 /api/install/backup/restore	POST	install	force-dynamic		none-detected	app/api/install/backup/restore/route.ts
 /api/install/configure	POST	install	force-dynamic		none-detected	app/api/install/configure/route.ts
 /api/install/database/flush	POST	install	force-dynamic		admin	app/api/install/database/flush/route.ts
@@ -103,8 +103,8 @@ route	methods	group	dynamic	max_duration_seconds	auth_signals	source
 /api/install/dependencies	POST	install	force-dynamic		none-detected	app/api/install/dependencies/route.ts
 /api/install/diagnostics	POST	install	force-dynamic		none-detected	app/api/install/diagnostics/route.ts
 /api/install/download-deployment	POST	install	force-dynamic		none-detected	app/api/install/download-deployment/route.ts
-/api/install/export	POST	install	force-dynamic		none-detected	app/api/install/export/route.ts
-/api/install/import	POST	install	force-dynamic		none-detected	app/api/install/import/route.ts
+/api/install/export		install	force-dynamic		none-detected	app/api/install/export/route.ts
+/api/install/import		install	force-dynamic		none-detected	app/api/install/import/route.ts
 /api/install/initialize	POST	install	force-dynamic		none-detected	app/api/install/initialize/route.ts
 /api/install/remote	POST	install	force-dynamic	300	admin	app/api/install/remote/route.ts
 /api/install/status	GET	install	force-dynamic		none-detected	app/api/install/status/route.ts
@@ -250,7 +250,7 @@ route	methods	group	dynamic	max_duration_seconds	auth_signals	source
 /api/system/log	POST	system	force-dynamic		none-detected	app/api/system/log/route.ts
 /api/system/migration-status	GET	system	force-dynamic		none-detected	app/api/system/migration-status/route.ts
 /api/system/monitoring	GET	system	force-dynamic		none-detected	app/api/system/monitoring/route.ts
-/api/system/restart-service	POST	system	force-dynamic		none-detected	app/api/system/restart-service/route.ts
+/api/system/restart-service	POST	system	force-dynamic		admin	app/api/system/restart-service/route.ts
 /api/system/startup-diagnostics	GET	system	force-dynamic		none-detected	app/api/system/startup-diagnostics/route.ts
 /api/system/status	GET	system	force-dynamic		session	app/api/system/status/route.ts
 /api/system/verify-apis	GET	system	force-dynamic		none-detected	app/api/system/verify-apis/route.ts
@@ -274,8 +274,6 @@ route	methods	group	dynamic	max_duration_seconds	auth_signals	source
 /api/trade-engine/direct-trade/status	GET	trade-engine	force-dynamic		none-detected	app/api/trade-engine/direct-trade/status/route.ts
 /api/trade-engine/emergency-stop	POST	trade-engine	force-dynamic		none-detected	app/api/trade-engine/emergency-stop/route.ts
 /api/trade-engine/enable-symbols	POST	trade-engine	force-dynamic		none-detected	app/api/trade-engine/enable-symbols/route.ts
-/api/trade-engine/fix-testnet	POST	trade-engine	force-dynamic		none-detected	app/api/trade-engine/fix-testnet/route.ts
-/api/trade-engine/fix-testnet-database	POST	trade-engine	force-dynamic		none-detected	app/api/trade-engine/fix-testnet-database/route.ts
 /api/trade-engine/functional-overview	GET	trade-engine	force-dynamic		none-detected	app/api/trade-engine/functional-overview/route.ts
 /api/trade-engine/generate-indications		trade-engine			none-detected	app/api/trade-engine/generate-indications/route.ts
 /api/trade-engine/health	GET	trade-engine	force-dynamic		none-detected	app/api/trade-engine/health/route.ts

@@ -57,6 +57,8 @@ export function BackupManager() {
       if (response.ok) {
         toast.success(`Auto-backup started (every ${intervalHours} hours)`)
         loadStatus()
+      } else {
+        throw new Error(String((await response.json().catch(() => null))?.error || `Status ${response.status}`))
       }
     } catch (error) {
       console.error("[v0] Failed to start auto-backup:", error)
@@ -75,6 +77,8 @@ export function BackupManager() {
       if (response.ok) {
         toast.success("Auto-backup stopped")
         loadStatus()
+      } else {
+        throw new Error(`Status ${response.status}`)
       }
     } catch (error) {
       console.error("[v0] Failed to stop auto-backup:", error)
@@ -116,13 +120,13 @@ export function BackupManager() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Database className="h-5 w-5" />
-          Automatic Backup System
+          Automatic Settings Backup
         </CardTitle>
         <CardDescription>
           {status?.running ? (
             <span className="text-green-600 font-semibold">Active - Running automatic backups</span>
           ) : (
-            <span className="text-muted-foreground">Configure automatic database backups</span>
+            <span className="text-muted-foreground">Settings, connections (without API keys) and presets. Restore the settings and connections with Settings import.</span>
           )}
         </CardDescription>
       </CardHeader>
@@ -219,8 +223,14 @@ export function BackupManager() {
                         {new Date(backup.created).toLocaleString()} • {backup.sizeKB} KB
                       </p>
                     </div>
-                    <Button variant="ghost" size="sm">
-                      <Download className="h-4 w-4" />
+                    <Button variant="ghost" size="sm" asChild>
+                      <a
+                        href={`/api/backup/auto?download=${encodeURIComponent(backup.filename)}`}
+                        download={backup.filename}
+                        aria-label={`Download ${backup.filename}`}
+                      >
+                        <Download className="h-4 w-4" />
+                      </a>
                     </Button>
                   </div>
                 ))}

@@ -3,6 +3,21 @@ import { initRedis, getRedisClient } from "@/lib/redis-db"
 import { iterateRedisKeys } from "@/lib/redis-scan"
 
 export const dynamic = "force-dynamic"
+
+const TEXT_FIELDS = new Set(["id", "preset_id", "connection_id", "status", "error_message"])
+const LIST_FIELDS = new Set(["symbols", "tested_symbols"])
+
+/** The hash stores text; the page formats numbers and reads the symbol list. */
+function parseResult(row: Record<string, string>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(row).map(([field, value]) => {
+    if (LIST_FIELDS.has(field)) {
+      try { return [field, JSON.parse(value)] } catch { return [field, []] }
+    }
+    const number = Number(value)
+    return [field, TEXT_FIELDS.has(field) || value === "" || !Number.isFinite(number) ? value : number]
+  }))
+}
+
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams
@@ -14,7 +29,7 @@ export async function GET(request: NextRequest) {
     const client = getRedisClient()
 
     // Get all backtest result keys from Redis
-    const results = []
+    const results: Array<Record<string, any>> = []
 
     for await (const key of iterateRedisKeys(client, "backtest_result:*", { count: 250 })) {
       const data = await (client as any).hgetall(key)
@@ -23,7 +38,7 @@ export async function GET(request: NextRequest) {
         if (presetId && data.preset_id !== presetId) continue
         if (connectionId && data.connection_id !== connectionId) continue
         if (status && data.status !== status) continue
-        results.push(data)
+        results.push(parseResult(data))
       }
     }
 
