@@ -104,6 +104,35 @@ export function overallPositivePf(long:BlockResult,short:BlockResult,minimal:Blo
   return {applies:true,count,pf,passed:pf>=1};
 }
 
+/**
+ * The state `evaluateBlocks` gives, without building the window details. Lanes that fail (most of them) need no more.
+ * Same rules, same order: Last, Short, Long, then the overall PF of the positive ranges.
+ */
+export function blockState(pre:BlockPrefix,p:BlockPolicy,minPf:number):BlockResult["state"] {
+  checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');
+  const required=blockRequired(p),end=Math.min(pre.n,required);
+  // An unknown close, or a sum that is not finite, decides before anything else.
+  if(pre.unknown[end]!==0||!Number.isFinite(pre.gp[end])||!Number.isFinite(pre.gl[end]))return 'unknown';
+  if(pre.n<required)return 'insufficient';
+  const shortEnd=p.minimal+p.short;
+  if(!rangeHolds(pre,0,p.minimal,p.minimalPolarity==='negative',minPf,0)||
+    !rangeHolds(pre,p.minimal,shortEnd,p.shortPolarity==='negative',minPf,p.shortMinWins??0)||
+    !rangeHolds(pre,shortEnd,required,false,minPf,0))return 'failed';
+  if(!(p.long>0||p.short>0))return 'qualified';
+  let count=0,gp=0,gl=0;
+  if(p.long>0){ count+=p.long; gp+=pre.gp[required]-pre.gp[shortEnd]; gl+=pre.gl[required]-pre.gl[shortEnd]; }
+  if(p.shortPolarity==='positive'&&p.short>0){ count+=p.short; gp+=pre.gp[shortEnd]-pre.gp[p.minimal]; gl+=pre.gl[shortEnd]-pre.gl[p.minimal]; }
+  if(p.minimalPolarity==='positive'&&p.minimal>0){ count+=p.minimal; gp+=pre.gp[p.minimal]-pre.gp[0]; gl+=pre.gl[p.minimal]-pre.gl[0]; }
+  if(count<overallMinSamples)return 'qualified';
+  return (gl>0?gp/gl:gp>0?Infinity:0)>=1?'qualified':'failed';
+}
+function rangeHolds(pre:BlockPrefix,from:number,to:number,negative:boolean,minPf:number,minWins:number):boolean {
+  if(to===from)return true;
+  const gp=pre.gp[to]-pre.gp[from],gl=pre.gl[to]-pre.gl[from],net=gp-gl;
+  if(!(negative?net<0:net>0&&(gl>0?gp/gl:Infinity)>=minPf))return false;
+  return minWins===0||pre.wins[to]-pre.wins[from]>=minWins;
+}
+
 /** One prefix per exact configuration can evaluate all 1,040 policies without copying position arrays. */
 export function evaluateBlocks(pre:BlockPrefix,p:BlockPolicy,minPf:number) {
   checkBlockPolicy(p);if(!Number.isFinite(minPf)||minPf<=1)throw new Error('Last-N PF floor must exceed one');

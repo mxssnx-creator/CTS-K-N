@@ -457,7 +457,8 @@ export function stageLastNChoices(policies: StageBlockPolicies, stage: LastNStag
       const noRange = long + short === 0
       const laneShort = noRange ? DEFAULT_STAGE_SHORT : short
       const laneShortPolarity: Polarity = noRange ? "positive" : shortPolarity
-      const choice: BlockPolicy = { long, short: laneShort, minimal, shortPolarity: laneShortPolarity, minimalPolarity, autoPfRatio, ...(laneShort > 0 && shortMinWins ? { shortMinWins } : {}) }
+      // Frozen, so its identity key is built once and not on every evaluation.
+      const choice: BlockPolicy = Object.freeze({ long, short: laneShort, minimal, shortPolarity: laneShortPolarity, minimalPolarity, autoPfRatio, ...(laneShort > 0 && shortMinWins ? { shortMinWins } : {}) })
       choices.set(blockPolicyKey(choice), choice)
     }
   }
