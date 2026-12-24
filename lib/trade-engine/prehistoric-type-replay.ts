@@ -236,7 +236,8 @@ export function typeReplayWarmupMinutes(indicationSettings: any): number {
 export async function replayDirectIndicationTypes(input: TypeReplayInput): Promise<TypeReplayResult> {
   const bars = normalizeBars(input.bars)
   const defaultHoldCap = normalizePositionHoldMs(input.maxHoldMs)
-  const holdCap = (range?: string) => input.holdSettings ? positionHoldCapMs(input.holdSettings, range) : defaultHoldCap
+  const holdCap = (range?: string, takeProfitPct?: number) =>
+    input.holdSettings ? positionHoldCapMs(input.holdSettings, range, takeProfitPct) : defaultHoldCap
   const positionCostPct = Number(input.positionCostPct) > 0 ? Number(input.positionCostPct) : 0.1
   const open = new Map<string, TypeReplayOpenPosition>()
   for (const raw of input.initialOpen || []) {
@@ -299,7 +300,7 @@ export async function replayDirectIndicationTypes(input: TypeReplayInput): Promi
       const long = position.direction === "long"
       const stopPrice = position.entryPrice * (1 + (long ? -1 : 1) * position.stopLossPct / 100)
       const targetPrice = position.entryPrice * (1 + (long ? 1 : -1) * position.takeProfitPct / 100)
-      const cap = effectiveHoldLimitMs(holdCap(position.strategyRange), position.holdLimitMs)
+      const cap = effectiveHoldLimitMs(holdCap(position.strategyRange, position.takeProfitPct), position.holdLimitMs)
       const deadline = cap > 0 ? position.entryTime + cap : Infinity
       if (bar.timestamp >= deadline) settle(position, bar.timestamp, bar.open, "max_hold")
       else if (long ? bar.open <= stopPrice : bar.open >= stopPrice) settle(position, bar.timestamp, bar.open, "stop_loss")
@@ -376,7 +377,7 @@ export async function replayDirectIndicationTypes(input: TypeReplayInput): Promi
         takeProfitPct: protection.takeProfitPct,
         stopLossPct: protection.stopLossPct,
         strategyRange,
-        holdLimitMs: holdCap(strategyRange),
+        holdLimitMs: holdCap(strategyRange, protection.takeProfitPct),
       })
     }
   }

@@ -8232,7 +8232,7 @@ function expiredLiveHold(position: LivePosition, connectionId: string, now = Dat
   const openedAt = positionTimestampMs(position.fills?.[0]?.timestamp) || positionTimestampMs(position.createdAt) ||
     positionTimestampMs(position.timestamp)
   const range = position.strategyRange ?? (position.executionIntent === "signal" ? "signals" : position.executionIntent)
-  const capMs = position.executionIntent === "direct" ? directTradeHoldLimitMs(timings, position.holdLimitMs) : positionHoldCapMs(timings, range)
+  const capMs = position.executionIntent === "direct" ? directTradeHoldLimitMs(timings, position.holdLimitMs) : positionHoldCapMs(timings, range, position.takeProfit)
   const expiry = positionHoldExpiry({ openedAt, now, committedCapMs: position.holdLimitMs, currentCapMs: capMs })
   return expiry && isSystemTrackedLivePosition(position, connectionId) ? expiry : null
 }
@@ -14252,7 +14252,7 @@ export async function executeLivePosition(
   const timings = getEngineTimings()
   const holdRange = livePosition.strategyRange ?? (isSignalPosition ? "signals" : executionIntent)
   const capMs = isDirectPosition ? directTradeHoldLimitMs(timings, realPosition.holdLimitMs)
-    : effectiveHoldLimitMs(positionHoldCapMs(timings, holdRange), realPosition.holdLimitMs)
+    : effectiveHoldLimitMs(positionHoldCapMs(timings, holdRange, livePosition.takeProfit), realPosition.holdLimitMs)
   const trialKey = timings.autoHoldTimeEnabled && executionIntent === "main" && !isSpecialPosition &&
     !livePosition.trailingProfile
     ? holdEvidenceKey({ connectionId, setKey: livePosition.setKey, symbol: livePosition.symbol, direction: realPosition.direction,

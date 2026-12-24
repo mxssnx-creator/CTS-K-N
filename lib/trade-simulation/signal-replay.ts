@@ -19,6 +19,7 @@ import {
   type SignalIndicationSettings,
 } from "../signal-indication"
 import { ALL_SIGNAL_SOURCE_DEFINITIONS, type SignalSourceDefinition } from "../signal-source-registry"
+import { DEFAULT_POSITION_HOLD_MS, signalTargetHoldMs } from "../position-hold-time"
 import { signalConfigurationTrailingProfile, type SignalTradeConfiguration } from "../signal-config-matrix"
 import { buildSignalTrailingProfile, calculateSignalTrailingTick } from "../signal-trailing"
 
@@ -218,11 +219,20 @@ export function replaySignalMatrix(input: {
   positionCostPct: number
   costPct: number
   rangeStartMs: number
+  /** Default: the engine's hold by target (signalTargetHoldMs). */
   maxHoldMinutes?: number
+  /** What the engine trades for a configuration (deriveProtectionFromSignalRisk). Default: the configuration's own numbers. */
+  bracketOf?: (config: SignalTradeConfiguration) => { takeProfitPct: number; stopLossPct: number }
   settings?: Partial<SignalIndicationSettings>
 }): SignalMatrixClose[] {
   const settings = normalizeSignalIndicationSettings({ ...DEFAULT_SIGNAL_INDICATION_SETTINGS, ...(input.settings ?? {}) })
-  const holdMs = Math.max(1, input.maxHoldMinutes ?? 240) * 60_000
+  const brackets = input.configs.map((config) => {
+    const { takeProfitPct, stopLossPct } = input.bracketOf?.(config) ?? config
+    const holdMs = input.maxHoldMinutes === undefined
+      ? signalTargetHoldMs(takeProfitPct) ?? DEFAULT_POSITION_HOLD_MS
+      : Math.max(1, input.maxHoldMinutes) * 60_000
+    return { takeProfitPct, stopLossPct, holdMs }
+  })
   const limit = Math.max(20, settings.candleLimit)
   const candles = input.candles as SignalCandle[]
   const profiles = input.configs.map((config) => signalConfigurationTrailingProfile(config, {
@@ -291,16 +301,16 @@ export function replaySignalMatrix(input: {
       for (let c = 0; c < input.configs.length; c++) {
         const key = `${source.id}|${c}|${evaluation.direction}`
         if (open.has(key)) continue
-        const config = input.configs[c]
+        const bracket = brackets[c]
         open.set(key, {
           source: source.id,
           config: c,
           direction: evaluation.direction,
           entryTime: barEnd,
           entryPrice: bar.close,
-          stopPrice: bar.close * (1 + (long ? -1 : 1) * config.stopLossPct / 100),
-          targetPrice: bar.close * (1 + (long ? 1 : -1) * config.takeProfitPct / 100),
-          deadline: barEnd + holdMs,
+          stopPrice: bar.close * (1 + (long ? -1 : 1) * bracket.stopLossPct / 100),
+          targetPrice: bar.close * (1 + (long ? 1 : -1) * bracket.takeProfitPct / 100),
+          deadline: barEnd + bracket.holdMs,
           trail: { active: false, anchor: 0, stopRangeRatio: 0 },
           trailed: false,
         })

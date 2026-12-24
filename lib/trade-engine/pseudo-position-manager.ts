@@ -605,7 +605,7 @@ export class PseudoPositionManager {
       const positionCost = (finalVolume * params.entryPrice) / volumeCalc.leverage
       const timings = getEngineTimings()
       const range = strategyProcessingRange(params)
-      const capMs = effectiveHoldLimitMs(positionHoldCapMs(timings, range), params.holdLimitMs)
+      const capMs = effectiveHoldLimitMs(positionHoldCapMs(timings, range, takeProfitFactor), params.holdLimitMs)
       const trialKey = timings.autoHoldTimeEnabled && params.autoHoldComparable && !effectiveTrailing && !specialPositionPlan
         ? holdEvidenceKey({ connectionId: this.connectionId, setKey: params.strategySetKey,
           symbol: params.symbol, direction: params.side, range, takeProfitPct: takeProfitFactor,

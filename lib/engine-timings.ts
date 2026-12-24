@@ -24,7 +24,7 @@
  */
 
 import { initRedis, getRedisClient } from "@/lib/redis-db"
-import { MAX_POSITION_HOLD_MS, normalizeAutoHoldTimeEnabled, normalizeHoldTimeByRange, normalizePositionHoldMs, type PositionHoldTimeSettings } from "@/lib/position-hold-time"
+import { MAX_POSITION_HOLD_MS, normalizeAutoHoldTimeEnabled, normalizeSignalHoldByTarget, normalizeHoldTimeByRange, normalizePositionHoldMs, type PositionHoldTimeSettings } from "@/lib/position-hold-time"
 
 export interface EngineTimings extends PositionHoldTimeSettings {
   // ── Long-lived-server recovery cadence ────────────────────────────────
@@ -169,6 +169,7 @@ export const DEFAULT_ENGINE_TIMINGS: EngineTimings = {
   maxPositionHoldMs:    normalizePositionHoldMs(process.env.MAX_POSITION_HOLD_MS),
   autoHoldTimeEnabled: false,
   positionHoldByRange: {},
+  signalHoldByTargetEnabled: true,
   progressionBufferFlushMs:  3_000,
   // ── API/Exchange operation timeout defaults ────────────────────────────
   apiTimeoutMs:            40_000,  // 40s general timeout for BingX API
@@ -199,7 +200,7 @@ export const DEFAULT_ENGINE_TIMINGS: EngineTimings = {
 // Hard min/max bounds — UI + API normalise to these to avoid pathological
 // values (a 1ms tick rate would lock the event loop; a 1h heartbeat
 // would silence the dashboard's "engine alive" indicator).
-type TimingKey = Exclude<keyof EngineTimings, "autoHoldTimeEnabled" | "positionHoldByRange">
+type TimingKey = Exclude<keyof EngineTimings, "autoHoldTimeEnabled" | "positionHoldByRange" | "signalHoldByTargetEnabled">
 
 export const ENGINE_TIMING_BOUNDS: Record<TimingKey, { min: number; max: number }> = {
   cronSyncIntervalSeconds:   { min: 5,           max: 60                  },
@@ -306,6 +307,7 @@ function parseTimingsFromHash(hash: Record<string, any> | null | undefined): Eng
       out[k] = clamp(k, parseFloat(String(raw)))
     }
   })
+  out.signalHoldByTargetEnabled = normalizeSignalHoldByTarget(hash.signal_hold_by_target ?? hash.signalHoldByTargetEnabled)
   out.autoHoldTimeEnabled = normalizeAutoHoldTimeEnabled(hash.auto_hold_time_enabled ?? hash.autoHoldTimeEnabled)
   out.positionHoldByRange = normalizeHoldTimeByRange(hash.position_hold_by_range ?? hash.positionHoldByRange)
   return out

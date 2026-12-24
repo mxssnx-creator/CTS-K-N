@@ -1,3 +1,32 @@
+## 2026-12-24 — Signal positions hold by their target (on by default)
+
+Maximum hold: 4 h for targets up to 0.7 % (TP step 7), 12 h up to 1.2 % (step 12), 24 h above. It replaces the shared 4 h
+for Signals only, as long as the system maximum is at its default (240 min) and no Signals value is saved. Setting:
+System > Position holding time > "Signal hold by target" (`signal_hold_by_target`). Open positions keep the limit they were
+opened with.
+
+20 symbols, 0.15 % cost, engine brackets, one open position per symbol and side, orders @ PF (without the best day) and
+drawdown in summed percent, 2026-11-30 to 12-10 / 12-10 to 12-18:
+
+| Bracket | 4 h | New hold |
+|---|---|---|
+| Step 8 (0.8 %) | 10,877 @ 0.68 (0.68) dd 1,935 / 4,539 @ 0.69 (0.69) dd 754 | 10,547 @ 0.68 (0.68) dd 1,911 / 4,132 @ 0.70 (0.70) dd 698 |
+| Step 12 (1.2 %) | 6,355 @ 0.73 (0.73) dd 1,309 / 2,834 @ 0.73 (0.72) dd 501 | 5,631 @ 0.74 (0.73) dd 1,208 / 2,058 @ 0.79 (0.78) dd 343 |
+| Step 18 (1.8 %) | 4,002 @ 0.79 (0.79) dd 785 / 2,119 @ 0.76 (0.75) dd 358 | 2,818 @ 0.81 (0.81) dd 620 / 937 @ 0.82 (0.81) dd 199 |
+| Matrix TP 1 %, stop 1 % | 7,724 @ 0.75 (0.75) dd 1,295 / 3,351 @ 0.73 (0.74) dd 556 | 7,188 @ 0.77 (0.76) dd 1,208 / 2,679 @ 0.77 (0.77) dd 464 |
+| Matrix TP 3 %, stop 3 % | 2,953 @ 0.82 (0.82) dd 548 / 1,866 @ 0.76 (0.75) dd 310 | 1,427 @ 0.87 (0.86) dd 301 / 486 @ 0.85 (0.82) dd 115 |
+
+All 27 matrix brackets gain in both periods; trailing lanes gain 0.00 to 0.03. The price is fewer orders, because a position
+keeps its slot longer, and more positions open at once. PF stays under 1: most of the gain is the fixed cost becoming small
+against a larger move, not a better entry. Steps 1-3 finish within an hour anyway.
+
+**Learned hold per Set stays off.** `selectOptimalHoldMs` on each Set's own closes, from the same baselines: step 8 0.65 / 0.76
+becomes 0.57 / 0.65, step 12 0.71 / 0.79 becomes 0.61 / 0.68, step 18 0.73 / 0.86 becomes 0.64 / 0.69. The switch remains; its
+choices now include 720 minutes.
+
+**Simulation:** `replaySignalMatrix` booked the target in the configuration's name, while the engine trades a wider one
+("TP 1 %, stop 1 %" trades 1.56 %). `sim-25x3d-lastn.mts` now passes the engine's bracket and hold.
+
 ## 2026-12-24 — Take-profit steps 1-18 as their own Signal lanes (off by default)
 
 One step is 0.1 % of price. Settings > Indications > Signal has a picker for Micro (1), Minimal (2), Short (3-5), General

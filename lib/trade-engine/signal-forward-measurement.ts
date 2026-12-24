@@ -218,7 +218,7 @@ export async function noteSignalForwardEntries(input: {
         direction,
         sourceId,
         entryTime: nowMs,
-        holdLimitMs: positionHoldCapMs(getEngineTimings(), "signals"),
+        holdLimitMs: positionHoldCapMs(getEngineTimings(), "signals", protection.takeProfitPct),
         entryPrice: price,
         takeProfitPct: protection.takeProfitPct,
         stopLossPct: protection.stopLossPct,
@@ -261,7 +261,6 @@ export async function resolveSignalForwardMeasurements(input: {
     if (!pending || Object.keys(pending).length === 0) return []
     const newestEndMs = Math.max(...input.bars.map((bar) => bar.timestamp)) + MINUTE_MS
     const closes: SignalForwardClose[] = []
-    const capMs = positionHoldCapMs(getEngineTimings(), "signals")
     let expired = 0
     for (const [field, raw] of Object.entries(pending)) {
       let entry: SignalForwardEntry
@@ -271,6 +270,7 @@ export async function resolveSignalForwardMeasurements(input: {
         await client.hdel(key, field).catch(() => 0)
         continue
       }
+      const capMs = positionHoldCapMs(getEngineTimings(), "signals", entry.takeProfitPct)
       const advanced = advanceSignalForwardEntry(entry, input.bars, capMs)
       if (advanced.close) {
         const removed = Number(await client.hdel(key, field).catch(() => 0))

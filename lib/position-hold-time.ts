@@ -10,6 +10,24 @@ export interface PositionHoldTimeSettings {
   maxPositionHoldMs: number
   autoHoldTimeEnabled: boolean
   positionHoldByRange: HoldTimeByRange
+  /** Signal positions hold by their target (`signalTargetHoldMs`). Missing means on. */
+  signalHoldByTargetEnabled?: boolean
+}
+
+/** On unless it was switched off explicitly. */
+export function normalizeSignalHoldByTarget(raw: unknown): boolean {
+  return !(raw === false || raw === 0 || ["0", "false", "off"].includes(String(raw ?? "").trim().toLowerCase()))
+}
+
+/**
+ * Maximum hold of a Signal position by its target: 4 h up to 0.7 % (take-profit step 7), 12 h up to 1.2 % (step 12), 24 h
+ * above. A target that far away is rarely reached in 4 h, and a time exit pays the round trip for a small move. Undefined
+ * without a target.
+ */
+export function signalTargetHoldMs(takeProfitPct: unknown): number | undefined {
+  const target = Math.round(Number(takeProfitPct) * 1e6) / 1e6
+  if (!(target > 0)) return undefined
+  return (target <= 0.7 ? 4 : target <= 1.2 ? 12 : 24) * 60 * HOLD_MINUTE_MS
 }
 
 export function normalizePositionHoldMs(raw: unknown, fallback = DEFAULT_POSITION_HOLD_MS): number {
@@ -48,13 +66,22 @@ export function holdTimeRangeKey(range: string): HoldTimeRange | string {
   return HOLD_RANGE_ALIASES[range] ?? range
 }
 
-export function positionHoldCapMs(settings: PositionHoldTimeSettings, range?: string): number {
-  const rangeMinutes = range ? settings.positionHoldByRange?.[holdTimeRangeKey(range) as HoldTimeRange] : undefined
-  return rangeMinutes ? Math.min(settings.maxPositionHoldMs, rangeMinutes * HOLD_MINUTE_MS) : settings.maxPositionHoldMs
+/**
+ * The hold cap of a range. A saved range value or a changed system maximum always decides. While both are at their
+ * defaults, a Signal position with a known target holds by that target; a saved Signal value may then be longer than the
+ * default system maximum as well.
+ */
+export function positionHoldCapMs(settings: PositionHoldTimeSettings, range?: string, takeProfitPct?: unknown): number {
+  const key = range ? holdTimeRangeKey(range) : undefined
+  const rangeMinutes = settings.positionHoldByRange?.[key as HoldTimeRange]
+  const byTarget = settings.signalHoldByTargetEnabled !== false && settings.maxPositionHoldMs === DEFAULT_POSITION_HOLD_MS &&
+    /^signal(s|-short|-medium|-long)$/.test(key ?? "")
+  if (rangeMinutes) return Math.min(byTarget ? MAX_POSITION_HOLD_MS : settings.maxPositionHoldMs, rangeMinutes * HOLD_MINUTE_MS)
+  return (byTarget ? signalTargetHoldMs(takeProfitPct) : undefined) ?? settings.maxPositionHoldMs
 }
 
 export function holdLimitsSignature(settings: PositionHoldTimeSettings): string {
-  return ["hold-v1", settings.maxPositionHoldMs, ...HOLD_TIME_RANGES.map(range => positionHoldCapMs(settings, range))].join(":")
+  return ["hold-v2", settings.signalHoldByTargetEnabled !== false ? 1 : 0, settings.maxPositionHoldMs, ...HOLD_TIME_RANGES.map(range => positionHoldCapMs(settings, range))].join(":")
 }
 
 /** Open timestamps may be ISO strings, epoch milliseconds or legacy epoch seconds. */
@@ -88,7 +115,7 @@ export function directTradeHoldLimitMs(settings: PositionHoldTimeSettings, reque
   return cap > 0 ? effectiveHoldLimitMs(cap, requestedMs) : normalizePositionHoldMs(requestedMs, 0)
 }
 
-export const AUTO_HOLD_MINUTES = [5, 15, 30, 60, 90, 120, 240, 480] as const
+export const AUTO_HOLD_MINUTES = [5, 15, 30, 60, 90, 120, 240, 480, 720] as const
 export const AUTO_HOLD_PROOF_WINDOW = 24
 /** Smaller window used when 24 closes are not in yet. Both halves still have to agree. */
 export const AUTO_HOLD_EARLY_WINDOW = 12

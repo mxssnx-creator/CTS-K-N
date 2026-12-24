@@ -22,11 +22,19 @@ import { buildSignalRangeConfigs, dominatedDirection, signalRangeExit } from "..
 import { defaultSignalReplayConfig, distinctSignalSources, replaySignalConfigs, replaySignalMatrix, signalReplayGrid } from "../lib/trade-simulation/signal-replay.ts"
 import { DEFAULT_SIGNAL_INDICATION_SETTINGS } from "../lib/signal-indication.ts"
 import { buildSignalTradeConfigurations } from "../lib/signal-config-matrix.ts"
+import { deriveProtectionFromSignalRisk } from "../lib/strategy-coordinator.ts"
+import type { SignalTradeConfiguration } from "../lib/signal-config-matrix.ts"
 import { replayDirectIndicationTypes, typeReplayWarmupMinutes } from "../lib/trade-engine/prehistoric-type-replay.ts"
 import { loadDirectIndicationSettings } from "../lib/trade-engine/indication-processor-fixed.ts"
 import { StepBasedIndicators } from "../lib/step-based-indicators.ts"
 import { deriveAdaptiveTrendProtection, deriveDirectTypeProtection, deriveProtectionFromProfitFactor } from "../lib/strategy-coordinator.ts"
 import { progressLastNLanes, type LastNAdmittedTrade, type LastNStage } from "../lib/trade-simulation/last-n-stage-score.ts"
+
+/** The bracket the engine really places for a Signal configuration. */
+const signalBracket = (config: SignalTradeConfiguration) => deriveProtectionFromSignalRisk({
+  sourceIds: ["sim"], sourceId: "sim", configId: config.id, takeProfitPct: config.takeProfitPct, stopLossPct: config.stopLossPct,
+  rewardRisk: config.takeProfitPct / config.stopLossPct, agreement: 1, confidence: 1, generatedAt: 0,
+}) ?? config
 
 const SYMBOLS = [
   "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "LINK", "DOT",
@@ -641,7 +649,7 @@ async function main() {
         if (bars.length < 200) { missed.push(`${symbol} 1m direct: ${bars.length} bars`); return }
         const candles = bars.map((bar) => ({ timestamp: bar.t, open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v ?? 0 }))
         if (STUDY === "signal-matrix") {
-          for (const close of replaySignalMatrix({ candles, configs: buildSignalTradeConfigurations(), sources: distinctSignalSources(), positionCostPct, costPct: COST, rangeStartMs: start })) {
+          for (const close of replaySignalMatrix({ candles, configs: buildSignalTradeConfigurations(), bracketOf: signalBracket, sources: distinctSignalSources(), positionCostPct, costPct: COST, rangeStartMs: start })) {
             const key = `${close.source}|${close.config}|${close.direction}`
             let list = matrixStudy.get(key)
             if (!list) matrixStudy.set(key, list = [])
