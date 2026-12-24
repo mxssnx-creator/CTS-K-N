@@ -1,5 +1,5 @@
 import {relationalVolumeFactor,type VolumeContext} from "../../../shared/cts-volume/ratios.ts";
-import { getLiveRegimeGuardDecision, normalizeLiveRegimeGuardSettings, recordLiveRegimeOutcome } from "@/lib/live-regime-guard"
+import { getLiveProofGateDecision, getLiveRegimeGuardDecision, liveProofLane, normalizeLiveProofGateEnabled, normalizeLiveRegimeGuardSettings, recordLiveRegimeOutcome } from "@/lib/live-regime-guard"
 import { isStrategySetExecutionEnabled, normalizeStrategyExecutionPolicy, strategyProcessingRange } from "@/lib/strategy-execution-policy"
 import { maxNewNotionalForRiskBudget, openStopRiskUsd, riskBudgetPercentSetting, rowStopPercent } from "@/lib/portfolio-risk-budget"
 import { allowedStopLossPrice } from "@/lib/protection-allowed-range"
@@ -4183,14 +4183,18 @@ async function savePosition(position: LivePosition, retries: number = 0): Promis
       // Only settled exchange outcomes feed the permanent per-Set loss gate.
       // Accounting corrections/replayed closes are idempotent in the ledger.
       await recordLiveConfigOutcome(position)
-      // Live regime guard book: every settled fresh Main Live order, exchange or simulated, once.
-      if (String(position.status).toLowerCase() === "closed" && verifiedOutcome &&
-          (position.executionIntent ?? "main") === "main" &&
-          position.setVariant !== "block" && position.setVariant !== "dca" && !position.combinedPosCounts) {
+      // Every settled strategy order, exchange or simulated, once: on its TP step and side, and on the connection's book
+      // when it is a fresh Main order.
+      if (String(position.status).toLowerCase() === "closed" && verifiedOutcome && position.executionIntent !== "direct") {
         await recordLiveRegimeOutcome(
           position.connectionId,
           position.id,
           simulatedOutcome ? netMovePctAfterPositionCost(grossPnlPct, simulatedCloseCostPercent(positionCostPct)) : grossPnlPct,
+          {
+            lane: liveProofLane(position.direction, position.takeProfit),
+            connectionBook: (position.executionIntent ?? "main") === "main" &&
+              position.setVariant !== "block" && position.setVariant !== "dca" && !position.combinedPosCounts,
+          },
         ).catch(() => undefined)
       }
       if (position.relateRelationKeys?.length && position.status === "closed" && simulatedOutcome && verifiedOutcome &&
@@ -14541,6 +14545,26 @@ export async function executeLivePosition(
       return livePosition
     }
 
+    // Proof gate: a strategy order goes to the exchange only while closed orders of its own TP step and side hold the
+    // minimum PF. Otherwise it is simulated with the same protection, whatever its variant. Open exchange positions
+    // keep their stops, exits and reductions; only new quantity stops.
+    if (isLiveTradeEnabled && executionIntent !== "direct" && !realPosition.posCountsTargetFlat) {
+      const guardSettings = { ...(initialAppSettings as Record<string, unknown> || {}), ...(connSettings as Record<string, unknown> || {}) }
+      const proof = await getLiveProofGateDecision(
+        connectionId,
+        liveProofLane(realPosition.direction, realPosition.takeProfit),
+        normalizeLiveRegimeGuardSettings(guardSettings),
+        normalizeLiveProofGateEnabled(guardSettings),
+      )
+      if (proof.paused) {
+        isLiveTradeEnabled = false
+        livePosition.executionMode = "simulation"
+        simulationReason = `proof gate: ${proof.reason} — simulated, no exchange execution`
+        pushStep(livePosition, "live_proof_gate", true, proof.reason)
+        await incrementExecutionMetric("live_orders_proof_gated_count")
+      }
+    }
+
     // Position-count Sets own one physical target per exact Base parent and
     // direction. Every cycle reconciles that lane's quantity to the sum of its
     // independently validated member ratios. The opposite direction is a
@@ -14559,7 +14583,8 @@ export async function executeLivePosition(
       // normal fresh-entry path, which creates and protects the physical order.
     }
 
-    if (isLiveTradeEnabled) {
+    // A deactivated Set is refused whether or not the proof gate sent the order to paper.
+    if (liveReadiness.canPlaceRealOrders) {
       const disabled = await findDeactivatedLiveConfig(connectionId, livePosition, initialAppSettings)
       if (disabled) {
         livePosition.status = "rejected"
@@ -14573,7 +14598,7 @@ export async function executeLivePosition(
       }
       // Live regime guard: while the recent Live closes do not hold PF >= 1 (or are too few), a fresh Main entry is
       // simulated with the same protection instead of sent to the exchange. Its close keeps the guard current.
-      if ((executionIntent ?? "main") === "main" && realPosition.setVariant !== "block" &&
+      if (isLiveTradeEnabled && (executionIntent ?? "main") === "main" && realPosition.setVariant !== "block" &&
           realPosition.setVariant !== "dca" && !realPosition.combinedPosCounts) {
         const guard = await getLiveRegimeGuardDecision(
           connectionId,
@@ -14901,7 +14926,8 @@ export async function executeLivePosition(
         executionSlot,
       )
       if (existingSimulatedSlot) {
-        if (isSpecialPosition) {
+        // A guarded entry can meet an open exchange position here; that one never takes simulated quantity.
+        if (isSpecialPosition && existingSimulatedSlot.status === "simulated") {
           const accumulationPrice = realPosition.entryPrice > 0
             ? realPosition.entryPrice
             : await fetchCurrentPrice(realPosition.symbol, connectionId)
@@ -15254,11 +15280,11 @@ export async function executeLivePosition(
           connectionId,
           "live_trading",
           "info",
-          `Simulated live order (live_trade disabled by operator) ${realPosition.symbol}`,
+          `Simulated live order (${simulationReason}) ${realPosition.symbol}`,
           { direction: realPosition.direction, quantity: simQty, entryPrice: simEntryPrice }
         ),
       ])
-      console.log(`${LOG_PREFIX} SIMULATION: ${realPosition.symbol} ${realPosition.direction} qty=${simQty} @ ${simEntryPrice} (live_trade disabled by operator)`)
+      console.log(`${LOG_PREFIX} SIMULATION: ${realPosition.symbol} ${realPosition.direction} qty=${simQty} @ ${simEntryPrice} (${simulationReason})`)
       return livePosition
     }
 

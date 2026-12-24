@@ -1,5 +1,5 @@
 import {normalizeLastNMaxChildren,normalizeStageAutoPfRatio,stageBlockPolicies} from "@/lib/disjoint-last-n";
-import { LIVE_REGIME_GUARD_ENABLED_DEFAULT, LIVE_REGIME_GUARD_MIN_PF_DEFAULT, LIVE_REGIME_GUARD_MIN_SAMPLES_DEFAULT, LIVE_REGIME_GUARD_WINDOW_DEFAULT, normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
+import { LIVE_PROOF_GATE_ENABLED_DEFAULT, normalizeLiveProofGateEnabled, LIVE_REGIME_GUARD_ENABLED_DEFAULT, LIVE_REGIME_GUARD_MIN_PF_DEFAULT, LIVE_REGIME_GUARD_MIN_SAMPLES_DEFAULT, LIVE_REGIME_GUARD_WINDOW_DEFAULT, normalizeLiveRegimeGuardSettings } from "@/lib/live-regime-guard-settings"
 import { normalizeLaneScoreFromJoin } from "@/lib/pos-history"
 import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, normalizeLaneJoinConfirmSeconds } from "@/lib/stage-lane-open-entries"
 import {DEFAULT_LIVE_EXPOSURE_CAPS,LIVE_EXPOSURE_CAP_SETTING_KEYS,clampLiveExposureCap} from "@/lib/live-exposure-caps";
@@ -204,6 +204,9 @@ function normalizePositionCostSettings<T extends Record<string, any>>(settings: 
   if (normalized.lastNOverallMinSamples !== undefined) {
     normalized.lastNOverallMinSamples = normalizeOverallPfMinSamples(normalized.lastNOverallMinSamples)
   }
+  if (normalized.liveProofGateEnabled !== undefined) {
+    normalized.liveProofGateEnabled = normalizeLiveProofGateEnabled(normalized)
+  }
   if (normalized.liveRegimeGuardEnabled !== undefined || normalized.liveRegimeGuardWindow !== undefined ||
       normalized.liveRegimeGuardMinPf !== undefined || normalized.liveRegimeGuardMinSamples !== undefined) {
     const guard = normalizeLiveRegimeGuardSettings(normalized)
@@ -312,6 +315,7 @@ function getDefaultSettings(): Record<string, any> {
     lastNOverallMinSamples: DEFAULT_OVERALL_PF_MIN_SAMPLES,
     laneJoinConfirmSeconds: LANE_JOIN_CONFIRM_SECONDS_DEFAULT,
     laneScoreFromJoin: false,
+    liveProofGateEnabled: LIVE_PROOF_GATE_ENABLED_DEFAULT,
     liveRegimeGuardEnabled: LIVE_REGIME_GUARD_ENABLED_DEFAULT,
     liveRegimeGuardWindow: LIVE_REGIME_GUARD_WINDOW_DEFAULT,
     liveRegimeGuardMinPf: LIVE_REGIME_GUARD_MIN_PF_DEFAULT,
