@@ -15,6 +15,17 @@ import {
 import { marketDataKey } from "@/lib/market-data-keys"
 import { simulatedCloseCostPercent } from "@/lib/trading-round-trip-cost"
 
+interface TesterSignal {
+  index: number
+  direction: "long" | "short"
+}
+
+/** Overlapping trades can close out of entry order; a step back adds no time. */
+function hoursBetween(from: Date, to: Date): number {
+  const hours = (to.getTime() - from.getTime()) / (1000 * 60 * 60)
+  return Number.isFinite(hours) ? Math.max(0, hours) : 0
+}
+
 export interface TestResult {
   configId: string
   profitFactor: number
@@ -77,14 +88,33 @@ export class PresetTester {
       // Preserve the full configuration matrix (the legacy guard checks the
       // former mapWithConcurrency(configurations, 8 call shape); the actual
       // lane is now runtime-bounded and env-tunable below).
+      const prices = marketData.map((candle) => parseFloat(candle.close))
+      const signals = new Map<string, TesterSignal[]>()
+      const outcomes = new Map<string, Omit<TestResult, "configId">>()
       const results = await mapWithConcurrency(
         configurations,
         concurrencyFromEnv(["PRESET_CONFIG_CONCURRENCY"], 1, 8, configurations.length),
         async (config) => {
-        const result = await this.testConfiguration(config, marketData)
-        return { config, result }
+        // Configurations differ mostly in their exits, so each indicator is read
+        // once per candle; timeframe is a label the simulation does not use.
+        const indicatorKey = JSON.stringify(config.indicator)
+        let entries = signals.get(indicatorKey)
+        if (!entries) {
+          entries = this.readSignals(config, prices)
+          signals.set(indicatorKey, entries)
+        }
+        const outcomeKey = JSON.stringify([
+          indicatorKey, config.position_cost, config.takeprofit_factor, config.stoploss_ratio,
+          config.trailing_enabled ? [config.trail_start, config.trail_stop] : null,
+        ])
+        let outcome = outcomes.get(outcomeKey)
+        if (!outcome) {
+          outcome = this.testConfiguration(config, marketData, prices, entries)
+          outcomes.set(outcomeKey, outcome)
+        }
+        return { config, result: { configId: config.id, ...outcome } }
         },
-        { yieldEvery: 1 },
+        { yieldEvery: 16 },
       )
       for (const { config, result } of results) {
         this.testResults.set(config.id, result)
@@ -137,25 +167,40 @@ export class PresetTester {
     }
   }
 
-  private async testConfiguration(config: PresetConfiguration, marketData: any[]): Promise<TestResult> {
+  /** The indicator's reading at every candle from the 21st, on closes up to it. */
+  private readSignals(config: PresetConfiguration, prices: number[]): TesterSignal[] {
+    const signals: TesterSignal[] = []
+    for (let index = 20; index < prices.length; index++) {
+      const signal = TechnicalIndicators.generateSignal(config.indicator, prices.slice(0, index + 1))
+      if (signal.strength >= 0.5 && signal.direction !== "neutral") {
+        signals.push({ index, direction: signal.direction })
+      }
+    }
+    return signals
+  }
+
+  private testConfiguration(
+    config: PresetConfiguration,
+    marketData: any[],
+    prices: number[],
+    signals: TesterSignal[],
+  ): Omit<TestResult, "configId"> {
     const trades: any[] = []
     let balance = 10000
     let equity = balance
     let maxEquity = balance
     let maxDrawdown = 0
+    // Drawdown time runs on the candles' clock, not on the test's own runtime.
     let drawdownStart: Date | null = null
+    let lastExitTime: Date | null = null
     let totalDrawdownHours = 0
 
-    const prices = marketData.map((d) => parseFloat(d.close))
+    const timeAt = (index: number) => new Date(marketData[index].timestamp ?? marketData[index].time)
 
-    for (let i = 20; i < marketData.length; i++) {
-      const historicalPrices = prices.slice(0, i + 1)
-      const signal = TechnicalIndicators.generateSignal(config.indicator, historicalPrices)
-
-      if (signal.strength < 0.5) continue
-
+    for (const signal of signals) {
+      const i = signal.index
       const entryPrice = prices[i]
-      const entryTime = new Date(marketData[i].timestamp)
+      const entryTime = timeAt(i)
 
       const positionCostPct = normalizePositionCostPercent(config.position_cost)
       const takeProfitPercent = takeProfitPositionCostRatioToPercent(
@@ -175,20 +220,36 @@ export class PresetTester {
         ? entryPrice * (1 - stopLossPercent / 100)
         : entryPrice * (1 + stopLossPercent / 100)
 
+      // A trade that reaches neither level closes at the last price it saw.
       let exitPrice = entryPrice
       let exitTime = entryTime
       let exitReason = "timeout"
+      const isLong = signal.direction === "long"
+      let stopPrice = slPrice
+      let bestPrice = entryPrice
 
       for (let j = i + 1; j < Math.min(i + 50, marketData.length); j++) {
         const currentPrice = prices[j]
-        const currentTime = new Date(marketData[j].timestamp)
+        exitPrice = currentPrice
+        exitTime = timeAt(j)
 
-        if (signal.direction === "long") {
-          if (currentPrice >= tpPrice) { exitPrice = tpPrice; exitTime = currentTime; exitReason = "takeprofit"; break }
-          if (currentPrice <= slPrice) { exitPrice = slPrice; exitTime = currentTime; exitReason = "stoploss"; break }
-        } else {
-          if (currentPrice <= tpPrice) { exitPrice = tpPrice; exitTime = currentTime; exitReason = "takeprofit"; break }
-          if (currentPrice >= slPrice) { exitPrice = slPrice; exitTime = currentTime; exitReason = "stoploss"; break }
+        if (isLong ? currentPrice >= tpPrice : currentPrice <= tpPrice) { exitPrice = tpPrice; exitReason = "takeprofit"; break }
+        if (isLong ? currentPrice <= stopPrice : currentPrice >= stopPrice) {
+          exitReason = stopPrice === slPrice ? "stoploss" : "trailing"
+          exitPrice = stopPrice
+          break
+        }
+        // Trail start and distance are percent of price, as in the position
+        // managers. The new stop applies from the next candle.
+        if (config.trailing_enabled && (isLong ? currentPrice > bestPrice : currentPrice < bestPrice)) {
+          bestPrice = currentPrice
+          const profitPercent = (Math.abs(currentPrice - entryPrice) / entryPrice) * 100
+          if (profitPercent >= Number(config.trail_start ?? 0)) {
+            const distance = Number(config.trail_stop ?? 0) / 100
+            stopPrice = isLong
+              ? Math.max(stopPrice, currentPrice * (1 - distance))
+              : Math.min(stopPrice, currentPrice * (1 + distance))
+          }
         }
       }
 
@@ -221,15 +282,18 @@ export class PresetTester {
       if (equity > maxEquity) {
         maxEquity = equity
         if (drawdownStart) {
-          totalDrawdownHours += (new Date().getTime() - drawdownStart.getTime()) / (1000 * 60 * 60)
+          totalDrawdownHours += hoursBetween(drawdownStart, exitTime)
           drawdownStart = null
         }
       } else {
         const currentDrawdown = ((maxEquity - equity) / maxEquity) * 100
         maxDrawdown = Math.max(maxDrawdown, currentDrawdown)
-        if (!drawdownStart) drawdownStart = new Date()
+        if (!drawdownStart) drawdownStart = exitTime
       }
+      lastExitTime = exitTime
     }
+    // A drawdown still open at the end counts up to the last close.
+    if (drawdownStart && lastExitTime) totalDrawdownHours += hoursBetween(drawdownStart, lastExitTime)
 
     const winningTrades = trades.filter((t) => t.pnl > 0)
     const losingTrades = trades.filter((t) => t.pnl < 0)
@@ -246,7 +310,7 @@ export class PresetTester {
     const sharpeRatio = variance > 0 ? avgReturn / Math.sqrt(variance) : 0
 
     return {
-      configId: config.id, profitFactor, winRate,
+      profitFactor, winRate,
       totalTrades: trades.length, winningTrades: winningTrades.length, losingTrades: losingTrades.length,
       avgProfit, avgLoss, maxDrawdown, drawdownHours: totalDrawdownHours, sharpeRatio,
     }

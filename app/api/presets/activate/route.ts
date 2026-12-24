@@ -3,17 +3,7 @@ import { query } from "@/lib/db"
 import { getConnection, setSettings } from "@/lib/redis-db"
 import { getWebSocketManager } from "@/lib/websocket-server"
 import { SystemLogger } from "@/lib/system-logger"
-import { isTruthyFlag } from "@/lib/boolean-utils"
-import {
-  PRESET_DEFAULT_INDICATION_RANGES,
-  PRESET_DEFAULT_INDICATION_TYPES,
-  PRESET_DEFAULT_MIN_PF_RATIO,
-  PRESET_DEFAULT_STRATEGY_TYPES,
-  PRESET_DEFAULT_TAKE_PROFIT_STEPS,
-  presetNumberList,
-  presetStringList,
-} from "@/lib/preset-crud-defaults"
-import { normalizeMainTradeStagePfRatio } from "@/lib/main-trade-profit-factor"
+import { parsePresetRow } from "@/lib/preset-rows"
 
 export const dynamic = "force-dynamic"
 export async function POST(request: Request) {
@@ -38,7 +28,7 @@ export async function POST(request: Request) {
     await SystemLogger.logAPI(`Activating preset: ${presetId}`, "info", "POST /api/presets/activate")
 
     const presetResult = await query("SELECT * FROM presets WHERE id = $1", [presetId])
-    const preset = presetResult[0]
+    const preset = presetResult[0] ? parsePresetRow(presetResult[0]) : null
 
     if (!preset) {
       return NextResponse.json({ error: "Preset not found" }, { status: 404 })
@@ -55,20 +45,17 @@ export async function POST(request: Request) {
       id: presetId,
       name: preset.name,
       description: preset.description,
-      indication_types: presetStringList(preset.indication_types, PRESET_DEFAULT_INDICATION_TYPES),
-      indication_ranges: presetNumberList(preset.indication_ranges, PRESET_DEFAULT_INDICATION_RANGES),
-      takeprofit_steps: preset.takeprofit_steps ? JSON.parse(preset.takeprofit_steps) : [...PRESET_DEFAULT_TAKE_PROFIT_STEPS],
-      stoploss_ratios: preset.stoploss_ratios ? JSON.parse(preset.stoploss_ratios) : [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5],
-      trailing_enabled: isTruthyFlag(preset.trailing_enabled),
-      trail_starts: preset.trail_starts ? JSON.parse(preset.trail_starts) : [0.3, 0.6, 1.0],
-      trail_stops: preset.trail_stops ? JSON.parse(preset.trail_stops) : [0.1, 0.2, 0.3],
-      strategy_types: presetStringList(preset.strategy_types, PRESET_DEFAULT_STRATEGY_TYPES),
-      min_profit_factor: normalizeMainTradeStagePfRatio(
-        "base",
-        preset.min_profit_factor ?? PRESET_DEFAULT_MIN_PF_RATIO,
-      ),
-      min_win_rate: preset.min_win_rate || 0.0,
-      max_drawdown: preset.max_drawdown || 50.0,
+      indication_types: preset.indication_types,
+      indication_ranges: preset.indication_ranges,
+      takeprofit_steps: preset.takeprofit_steps,
+      stoploss_ratios: preset.stoploss_ratios,
+      trailing_enabled: preset.trailing_enabled,
+      trail_starts: preset.trail_starts,
+      trail_stops: preset.trail_stops,
+      strategy_types: preset.strategy_types,
+      min_profit_factor: preset.min_profit_factor,
+      min_win_rate: preset.min_win_rate,
+      max_drawdown: preset.max_drawdown,
     }
 
     const wsManager = getWebSocketManager()

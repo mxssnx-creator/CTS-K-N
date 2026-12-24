@@ -3,7 +3,7 @@ import { query, execute } from "@/lib/db"
 import { nanoid } from "nanoid"
 import { SystemLogger } from "@/lib/system-logger"
 import { getSettings } from "@/lib/redis-db"
-import { isTruthyFlag } from "@/lib/boolean-utils"
+import { normalizePresetVolumeFactors, parsePresetRow } from "@/lib/preset-rows"
 import {
   PRESET_DEFAULT_INDICATION_RANGES,
   PRESET_DEFAULT_INDICATION_TYPES,
@@ -17,20 +17,6 @@ import { normalizeMainTradeStagePfRatio } from "@/lib/main-trade-profit-factor"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
-
-function normalizePresetVolumeFactors(value: unknown): number[] {
-  let raw = value
-  if (typeof raw === "string") {
-    try { raw = JSON.parse(raw) } catch { raw = [] }
-  }
-  const factors = Array.isArray(raw)
-    ? raw
-        .map(Number)
-        .filter(Number.isFinite)
-        .map((factor) => Math.max(0.1, Math.min(10, factor)))
-    : []
-  return [...new Set(factors.length > 0 ? factors : [1, 1.5, 2])]
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -61,42 +47,12 @@ export async function GET(request: NextRequest) {
       : null
     const activePresetId = String(activePreset?.id || "")
     const validatedPresets = presets.map((preset: any) => ({
-      ...preset,
-      indication_types: presetStringList(preset.indication_types, PRESET_DEFAULT_INDICATION_TYPES),
-      indication_ranges: presetNumberList(preset.indication_ranges, PRESET_DEFAULT_INDICATION_RANGES),
-      takeprofit_steps: preset.takeprofit_steps ? JSON.parse(preset.takeprofit_steps) : [...PRESET_DEFAULT_TAKE_PROFIT_STEPS],
-      stoploss_ratios: preset.stoploss_ratios
-        ? JSON.parse(preset.stoploss_ratios)
-        : [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5],
-      trail_starts: preset.trail_starts ? JSON.parse(preset.trail_starts) : [0.3, 0.6, 1.0],
-      trail_stops: preset.trail_stops ? JSON.parse(preset.trail_stops) : [0.1, 0.2, 0.3],
-      strategy_types: presetStringList(preset.strategy_types, PRESET_DEFAULT_STRATEGY_TYPES),
-      last_positions_counts: preset.last_positions_counts
-        ? JSON.parse(preset.last_positions_counts)
-        : [3, 4, 5, 6, 8, 12, 25],
-      main_positions_count: preset.main_positions_count
-        ? JSON.parse(preset.main_positions_count)
-        : [1, 2, 3, 4, 5],
-      block_sizes: preset.block_sizes ? JSON.parse(preset.block_sizes) : [2, 4, 6, 8],
-      block_adjustment_ratios: preset.block_adjustment_ratios
-        ? JSON.parse(preset.block_adjustment_ratios)
-        : [0.5, 1.0, 1.5, 2.0],
-      dca_levels: preset.dca_levels ? JSON.parse(preset.dca_levels) : [3, 5, 7],
-      volume_factors: normalizePresetVolumeFactors(preset.volume_factors),
-      // The Redis SQL shim stores every column as a string ("true"/"false"),
-      // so a strict `=== true` turned every stored flag into false.
-      trailing_enabled: isTruthyFlag(preset.trailing_enabled),
-      block_adjustment_enabled: isTruthyFlag(preset.block_adjustment_enabled),
-      dca_adjustment_enabled: isTruthyFlag(preset.dca_adjustment_enabled),
-      backtest_enabled: isTruthyFlag(preset.backtest_enabled),
+      ...parsePresetRow(preset),
       is_active: requestedConnectionId
         ? String(preset.id) === activePresetId
-        : isTruthyFlag(preset.is_active),
-      is_predefined: isTruthyFlag(preset.is_predefined),
+        : parsePresetRow(preset).is_active,
     }))
 
-    // The shim ignores the WHERE clause of the list query, so the active-only
-    // filter is applied to the parsed flags for both scopes.
     return NextResponse.json(activeOnly
       ? validatedPresets.filter((preset) => preset.is_active)
       : validatedPresets)
@@ -169,11 +125,12 @@ export async function POST(request: NextRequest) {
 
     const result = await query("SELECT * FROM presets WHERE id = $1", [presetId])
     const preset = result[0]
+    if (!preset) throw new Error("The preset was not stored")
 
     console.log("[v0] Preset created successfully:", presetId)
     await SystemLogger.logAPI(`Preset created: ${presetId}`, "info", "POST /api/presets")
 
-    return NextResponse.json(preset, { status: 201 })
+    return NextResponse.json(parsePresetRow(preset), { status: 201 })
   } catch (error) {
     console.error("[v0] Failed to create preset:", error)
     await SystemLogger.logError(error, "api", "POST /api/presets")

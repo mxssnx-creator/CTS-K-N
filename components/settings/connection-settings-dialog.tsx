@@ -457,7 +457,7 @@ export function ConnectionSettingsDialog({
     } finally {
       setPresetSaving(false)
     }
-  }, [connectionId, presetName, overview, symbolsCfg, indMain, indPreset, stratMain, stratPreset, coordination, fetchPresets])
+  }, [connectionId, presetName, overview, symbolsCfg, indMain, indPreset, stratMain, stratPreset, coordination, historicTest, fetchPresets])
 
   const loadPreset = useCallback(async (preset: SettingsPreset) => {
     setPresetLoading(preset.name)
@@ -989,7 +989,7 @@ export function ConnectionSettingsDialog({
       }
       if (saveSequence === saveSequenceRef.current) setSaving(false)
     }
-  }, [connectionId, connectionName, overview, symbolsCfg, symbolResolutionSource, stratMain, stratPreset, indMain, indPreset, coordination, onOpenChange])
+  }, [connectionId, connectionName, overview, symbolsCfg, symbolResolutionSource, stratMain, stratPreset, indMain, indPreset, coordination, historicTest, onOpenChange])
 
   const testStoredConnection = useCallback(async () => {
     if (testingConnection) return

@@ -72,6 +72,8 @@ export default function SetsPage() {
       if (response.ok) {
         const data = await response.json()
         setSets(data)
+      } else {
+        throw new Error(`Loading failed with status ${response.status}`)
       }
     } catch (error) {
       console.error("[v0] Failed to load sets:", error)
@@ -138,11 +140,11 @@ export default function SetsPage() {
         setIsDialogOpen(false)
         loadSets()
       } else {
-        throw new Error("Failed to save set")
+        throw new Error(String((await response.json().catch(() => null))?.error || "Failed to save configuration set"))
       }
     } catch (error) {
       console.error("[v0] Failed to save set:", error)
-      toast.error("Failed to save configuration set")
+      toast.error(error instanceof Error ? error.message : "Failed to save configuration set")
     }
   }
 
@@ -154,6 +156,8 @@ export default function SetsPage() {
       if (response.ok) {
         toast.success("Set deleted successfully")
         loadSets()
+      } else {
+        throw new Error(`Delete failed with status ${response.status}`)
       }
     } catch (error) {
       console.error("[v0] Failed to delete set:", error)

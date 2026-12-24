@@ -2,7 +2,7 @@
 
 
 export const dynamic = "force-dynamic"
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { ConnectionSimulatedBook } from "@/components/stats/simulated-book-panel"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -358,6 +358,9 @@ export default function StatisticsPage() {
     minProfitFactor: undefined,
     maxDrawdown: undefined,
   })
+  // A load that finishes after the operator changed the filter uses the new one.
+  const filterRef = useRef(filter)
+  filterRef.current = filter
 
   const [strategyAnalytics, setStrategyAnalytics] = useState<StrategyAnalytics[]>([])
   const [symbolAnalytics, setSymbolAnalytics] = useState<SymbolAnalytics[]>([])
@@ -418,7 +421,7 @@ export default function StatisticsPage() {
           setPerformanceConnectionCount(0)
           setArchiveCoverage(null)
           setAnalyticsEngine(engine)
-          updateAnalytics(engine, filter)
+          updateAnalytics(engine, filterRef.current)
         } else {
           // Merge the live/open position view with the dedicated, exchange-
           // backed closed-trade history. The old page read only active pseudo
@@ -722,7 +725,7 @@ export default function StatisticsPage() {
             }
             const engine = new AnalyticsEngine(merged)
             setAnalyticsEngine(engine)
-            updateAnalytics(engine, filter)
+            updateAnalytics(engine, filterRef.current)
           } catch (err) {
             if (cancelled) return
             console.error("[v0] [Statistics] Failed to load real positions:", err)
@@ -736,7 +739,7 @@ export default function StatisticsPage() {
             setRuntimeTelemetry(null)
             setArchiveCoverage(null)
             setAnalyticsEngine(engine)
-            updateAnalytics(engine, filter)
+            updateAnalytics(engine, filterRef.current)
           }
         }
       } catch (error) {
@@ -753,7 +756,7 @@ export default function StatisticsPage() {
         setRuntimeTelemetry(null)
         setArchiveCoverage(null)
         setAnalyticsEngine(engine)
-        updateAnalytics(engine, filter)
+        updateAnalytics(engine, filterRef.current)
       } finally {
         if (!cancelled) setIsLoading(false)
       }

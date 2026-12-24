@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useRef } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -73,7 +73,7 @@ export function QuickstartFullSystemTestDialog() {
   ])
   const [overallProgress, setOverallProgress] = useState(0)
   const [testDuration, setTestDuration] = useState<string | null>(null)
-  const logId = { current: 0 }
+  const logId = useRef(0)
 
   const addLog = useCallback((type: TestLogEntry["type"], message: string, data?: any) => {
     const entry: TestLogEntry = {

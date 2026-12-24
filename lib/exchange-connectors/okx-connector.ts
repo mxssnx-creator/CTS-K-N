@@ -11,8 +11,70 @@ export class OKXConnector extends BaseExchangeConnector {
   constructor(credentials: ExchangeCredentials, exchange: string = "okx") {
     super(credentials, exchange)
   }
+  // An empty list after a failed request must not read as "nothing is open".
+  private positionsSnapshot = { ok: false, at: 0, error: "not_requested" }
+  private openOrdersSnapshot = { ok: false, at: 0, error: "not_requested" }
+
+  getLastPositionsSnapshotStatus(): { ok: boolean; at: number; error: string } {
+    return { ...this.positionsSnapshot }
+  }
+
+  getLastOpenOrdersSnapshotStatus(): { ok: boolean; at: number; error: string } {
+    return { ...this.openOrdersSnapshot }
+  }
+
   private getBaseUrl(): string {
-    return this.credentials.isTestnet ? "https://www.okx.com" : "https://www.okx.com"
+    return "https://www.okx.com"
+  }
+
+  /**
+   * OKX demo trading uses the same host as real trading; only this header
+   * separates them, so a testnet connection must always send it.
+   */
+  private signedHeaders(timestamp: string, signature: string): Record<string, string> {
+    return {
+      "OK-ACCESS-KEY": this.credentials.apiKey,
+      "OK-ACCESS-SIGN": signature,
+      "OK-ACCESS-TIMESTAMP": timestamp,
+      "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
+      "Content-Type": "application/json",
+      ...(this.credentials.isTestnet ? { "x-simulated-trading": "1" } : {}),
+    }
+  }
+
+  private async signedPost(requestPath: string, body: Record<string, unknown>): Promise<any> {
+    const timestamp = new Date().toISOString()
+    const bodyStr = JSON.stringify(body)
+    const signature = crypto
+      .createHmac("sha256", this.credentials.apiSecret)
+      .update(timestamp + "POST" + requestPath + bodyStr)
+      .digest("base64")
+    const response = await this.rateLimitedFetch(`${this.getBaseUrl()}${requestPath}`, {
+      method: "POST",
+      headers: this.signedHeaders(timestamp, signature),
+      body: bodyStr,
+    })
+    const data = await response.json()
+    // Trading endpoints answer code "0" or "1" and put the reason per row.
+    const row = data.data?.[0]
+    if (data.code !== "0" || (row?.sCode != null && String(row.sCode) !== "0")) {
+      throw new Error(`OKX API error: ${row?.sMsg || data.msg || "Unknown error"}`)
+    }
+    return data
+  }
+
+  /** The app names symbols BTCUSDT; OKX names them BTC-USDT-SWAP / BTC-USDT. */
+  private instId(symbol: string): string {
+    const raw = String(symbol || "").trim().toUpperCase().replace(/[/_]/g, "-")
+    const spot = this.credentials.apiType === "spot"
+    if (raw.includes("-")) return raw
+    const quote = ["USDT", "USDC", "USD"].find((candidate) => raw.endsWith(candidate) && raw.length > candidate.length)
+    if (!quote) return raw
+    return `${raw.slice(0, -quote.length)}-${quote}${spot ? "" : "-SWAP"}`
+  }
+
+  private configuredMarginMode(): "cross" | "isolated" {
+    return String(this.credentials.marginType || "cross").toLowerCase().includes("isol") ? "isolated" : "cross"
   }
 
   getCapabilities(): string[] {
@@ -75,13 +137,7 @@ export class OKXConnector extends BaseExchangeConnector {
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
         method: "GET",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -136,6 +192,12 @@ export class OKXConnector extends BaseExchangeConnector {
     try {
       this.log(`Placing ${orderType} ${side} order: ${quantity} ${symbol}`)
 
+      // `sz` is a number of contracts, not coins. An app symbol comes with a
+      // coin quantity, so only an exact OKX instrument id is accepted here.
+      if (!symbol.includes("-")) {
+        throw new Error(`OKX orders need an instrument id such as ${this.instId(symbol)} and a size in contracts`)
+      }
+
       const timestamp = new Date().toISOString()
       const baseUrl = this.getBaseUrl()
       const method = "POST"
@@ -167,13 +229,7 @@ export class OKXConnector extends BaseExchangeConnector {
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
         method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
+        headers: this.signedHeaders(timestamp, signature),
         body: bodyStr,
       })
 
@@ -197,39 +253,7 @@ export class OKXConnector extends BaseExchangeConnector {
   async cancelOrder(symbol: string, orderId: string): Promise<{ success: boolean; error?: string }> {
     try {
       this.log(`Cancelling order ${orderId} for ${symbol}`)
-
-      const timestamp = new Date().toISOString()
-      const baseUrl = this.getBaseUrl()
-      const method = "POST"
-      const requestPath = "/api/v5/trade/cancel-order"
-      
-      const body = {
-        instId: symbol,
-        ordId: orderId,
-      }
-
-      const bodyStr = JSON.stringify(body)
-      const prehash = timestamp + method + requestPath + bodyStr
-      const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
-
-      const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
-        body: bodyStr,
-      })
-
-      const data = await response.json()
-
-      if (data.code !== "0") {
-        throw new Error(`OKX API error: ${data.msg || "Unknown error"}`)
-      }
-
+      await this.signedPost("/api/v5/trade/cancel-order", { instId: this.instId(symbol), ordId: orderId })
       this.log(`✓ Order cancelled successfully`)
       return { success: true }
     } catch (error) {
@@ -246,18 +270,13 @@ export class OKXConnector extends BaseExchangeConnector {
       const timestamp = new Date().toISOString()
       const baseUrl = this.getBaseUrl()
       const method = "GET"
-      const requestPath = `/api/v5/trade/order?instId=${symbol}&ordId=${orderId}`
+      const requestPath = `/api/v5/trade/order?instId=${this.instId(symbol)}&ordId=${orderId}`
       const body = ""
       const prehash = timestamp + method + requestPath + body
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -283,30 +302,26 @@ export class OKXConnector extends BaseExchangeConnector {
       const method = "GET"
       let requestPath = "/api/v5/trade/orders-pending"
       if (symbol) {
-        requestPath += `?instId=${symbol}`
+        requestPath += `?instId=${this.instId(symbol)}`
       }
       const body = ""
       const prehash = timestamp + method + requestPath + body
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
 
-      if (data.code !== "0") {
-        return []
+      if (data.code !== "0" || !Array.isArray(data.data)) {
+        throw new Error(`OKX API error: ${data.msg || data.code || "invalid list"}`)
       }
-
-      return data.data || []
+      this.openOrdersSnapshot = { ok: true, at: Date.now(), error: "" }
+      return data.data
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error)
+      this.openOrdersSnapshot = { ok: false, at: Date.now(), error: errorMsg }
       this.logError(`✗ Failed to fetch open orders: ${errorMsg}`)
       return []
     }
@@ -321,19 +336,14 @@ export class OKXConnector extends BaseExchangeConnector {
       const method = "GET"
       let requestPath = `/api/v5/trade/orders-history?limit=${limit}`
       if (symbol) {
-        requestPath += `&instId=${symbol}`
+        requestPath += `&instId=${this.instId(symbol)}`
       }
       const body = ""
       const prehash = timestamp + method + requestPath + body
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -359,38 +369,46 @@ export class OKXConnector extends BaseExchangeConnector {
       const method = "GET"
       let requestPath = "/api/v5/account/positions"
       if (symbol) {
-        requestPath += `?instId=${symbol}`
+        requestPath += `?instId=${this.instId(symbol)}`
       }
       const body = ""
       const prehash = timestamp + method + requestPath + body
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
 
-      if (data.code !== "0") {
-        return []
+      if (data.code !== "0" || !Array.isArray(data.data)) {
+        throw new Error(`OKX API error: ${data.msg || data.code || "invalid list"}`)
       }
-
-      return data.data || []
+      this.positionsSnapshot = { ok: true, at: Date.now(), error: "" }
+      return data.data
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error)
+      this.positionsSnapshot = { ok: false, at: Date.now(), error: errorMsg }
       this.logError(`✗ Failed to fetch positions: ${errorMsg}`)
       return []
     }
   }
 
-  async getPosition(symbol: string, _direction?: "long" | "short"): Promise<any> {
+  async getPosition(symbol: string, direction?: "long" | "short"): Promise<any> {
     const positions = await this.getPositions(symbol)
-    return positions.length > 0 ? positions[0] : null
+    return positions.find((position) => {
+      const side = this.positionDirection(position)
+      return side !== null && (!direction || side === direction)
+    }) || null
+  }
+
+  /** Side of an open row: the hedge leg, or the sign of the net amount. */
+  private positionDirection(position: any): "long" | "short" | null {
+    const amount = Number(position?.pos)
+    if (!Number.isFinite(amount) || amount === 0) return null
+    const side = String(position?.posSide || "").toLowerCase()
+    if (side === "long" || side === "short") return side
+    return amount > 0 ? "long" : "short"
   }
 
   async modifyPosition(
@@ -398,69 +416,34 @@ export class OKXConnector extends BaseExchangeConnector {
     leverage?: number,
     marginType?: "cross" | "isolated"
   ): Promise<{ success: boolean; error?: string }> {
-    try {
-      this.log(`Modifying position ${symbol}${leverage ? ` leverage=${leverage}` : ""}${marginType ? ` marginType=${marginType}` : ""}`)
-
-      const timestamp = new Date().toISOString()
-      const baseUrl = this.getBaseUrl()
-      const method = "POST"
-      const requestPath = "/api/v5/account/set-leverage"
-      
-      const body: any = {
-        instId: symbol,
-      }
-
-      if (leverage) {
-        body.lever = String(leverage)
-        body.mgnMode = marginType === "cross" ? "cross" : "isolated"
-      }
-
-      const bodyStr = JSON.stringify(body)
-      const prehash = timestamp + method + requestPath + bodyStr
-      const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
-
-      const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
-        body: bodyStr,
-      })
-
-      const data = await response.json()
-
-      if (data.code !== "0") {
-        throw new Error(`OKX API error: ${data.msg || "Unknown error"}`)
-      }
-
-      this.log(`✓ Position modified successfully`)
-      return { success: true }
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error)
-      this.logError(`✗ Failed to modify position: ${errorMsg}`)
-      return { success: false, error: errorMsg }
+    if (marginType) {
+      const result = await this.setMarginType(symbol, marginType)
+      if (!result.success) return result
     }
+    if (leverage) return this.setLeverage(symbol, leverage)
+    return { success: true }
   }
 
   async closePosition(symbol: string, positionSide?: "long" | "short"): Promise<{ success: boolean; error?: string }> {
     try {
       this.log(`Closing position ${symbol}${positionSide ? ` (${positionSide})` : ""}`)
 
-      const position = await this.getPosition(symbol)
-      if (!position) {
+      const position = await this.getPosition(symbol, positionSide)
+      const direction = this.positionDirection(position)
+      if (!direction) {
         return { success: false, error: "Position not found" }
       }
 
-      const side = position.posSide === "long" ? "sell" : "buy"
-      const result = await this.placeOrder(symbol, side as "buy" | "sell", Math.abs(parseFloat(position.pos)), undefined, "market")
-
-      if (!result.success) {
-        return result
-      }
+      // The venue's own close endpoint can only flatten; it never opens the
+      // opposite side, whatever the account's position mode.
+      const side = String(position.posSide || "").toLowerCase()
+      await this.signedPost("/api/v5/trade/close-position", {
+        instId: this.instId(symbol),
+        mgnMode: position.mgnMode === "isolated" || position.mgnMode === "cross"
+          ? position.mgnMode
+          : this.configuredMarginMode(),
+        ...(side === "long" || side === "short" ? { posSide: side } : {}),
+      })
 
       this.log(`✓ Position closed successfully`)
       return { success: true }
@@ -484,12 +467,7 @@ export class OKXConnector extends BaseExchangeConnector {
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -531,13 +509,7 @@ export class OKXConnector extends BaseExchangeConnector {
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
         method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
+        headers: this.signedHeaders(timestamp, signature),
         body: bodyStr,
       })
 
@@ -571,12 +543,7 @@ export class OKXConnector extends BaseExchangeConnector {
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -596,39 +563,17 @@ export class OKXConnector extends BaseExchangeConnector {
   async setLeverage(symbol: string, leverage: number): Promise<{ success: boolean; error?: string }> {
     try {
       this.log(`Setting leverage to ${leverage}x for ${symbol}`)
-
-      const timestamp = new Date().toISOString()
-      const baseUrl = this.getBaseUrl()
-      const method = "POST"
-      const requestPath = "/api/v5/account/set-leverage"
-      
-      const body = {
-        instId: symbol,
-        lever: String(leverage),
+      const mgnMode = this.configuredMarginMode()
+      const body = { instId: this.instId(symbol), lever: String(leverage), mgnMode }
+      const hedge = /hedge|dual|long_short/.test(String(this.credentials.positionMode || "").toLowerCase())
+      // Isolated margin in hedge mode keeps one leverage per side.
+      if (mgnMode === "isolated" && hedge) {
+        for (const posSide of ["long", "short"]) {
+          await this.signedPost("/api/v5/account/set-leverage", { ...body, posSide })
+        }
+      } else {
+        await this.signedPost("/api/v5/account/set-leverage", body)
       }
-
-      const bodyStr = JSON.stringify(body)
-      const prehash = timestamp + method + requestPath + bodyStr
-      const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
-
-      const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
-        body: bodyStr,
-      })
-
-      const data = await response.json()
-
-      if (data.code !== "0") {
-        throw new Error(`OKX API error: ${data.msg || "Unknown error"}`)
-      }
-
       this.log(`✓ Leverage set to ${leverage}x`)
       return { success: true }
     } catch (error) {
@@ -638,49 +583,16 @@ export class OKXConnector extends BaseExchangeConnector {
     }
   }
 
+  /**
+   * OKX has no margin setting per symbol: the mode travels with each order
+   * (`tdMode`), taken from the connection. Nothing is sent here.
+   */
   async setMarginType(symbol: string, marginType: "cross" | "isolated"): Promise<{ success: boolean; error?: string }> {
-    try {
-      this.log(`Setting margin type to ${marginType} for ${symbol}`)
-
-      const timestamp = new Date().toISOString()
-      const baseUrl = this.getBaseUrl()
-      const method = "POST"
-      const requestPath = "/api/v5/account/set-leverage"
-      
-      const body = {
-        instId: symbol,
-        mgnMode: marginType === "cross" ? "cross" : "isolated",
-      }
-
-      const bodyStr = JSON.stringify(body)
-      const prehash = timestamp + method + requestPath + bodyStr
-      const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
-
-      const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
-        body: bodyStr,
-      })
-
-      const data = await response.json()
-
-      if (data.code !== "0") {
-        throw new Error(`OKX API error: ${data.msg || "Unknown error"}`)
-      }
-
-      this.log(`✓ Margin type set to ${marginType}`)
-      return { success: true }
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error)
-      this.logError(`✗ Failed to set margin type: ${errorMsg}`)
-      return { success: false, error: errorMsg }
-    }
+    const configured = this.configuredMarginMode()
+    if (marginType === configured) return { success: true }
+    const error = `OKX orders for ${symbol} use the connection's margin mode (${configured}); change it on the connection`
+    this.logError(`✗ ${error}`)
+    return { success: false, error }
   }
 
   async setPositionMode(hedgeMode: boolean): Promise<{ success: boolean; error?: string }> {
@@ -702,13 +614,7 @@ export class OKXConnector extends BaseExchangeConnector {
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
         method: "POST",
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-          "Content-Type": "application/json",
-        },
+        headers: this.signedHeaders(timestamp, signature),
         body: bodyStr,
       })
 
@@ -734,18 +640,13 @@ export class OKXConnector extends BaseExchangeConnector {
       const timestamp = new Date().toISOString()
       const baseUrl = this.getBaseUrl()
       const method = "GET"
-      const requestPath = `/api/v5/market/ticker?instId=${symbol}`
+      const requestPath = `/api/v5/market/ticker?instId=${this.instId(symbol)}`
       const body = ""
       const prehash = timestamp + method + requestPath + body
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -793,18 +694,13 @@ export class OKXConnector extends BaseExchangeConnector {
       const bar = intervalMap[timeframe] || "1m"
 
       const method = "GET"
-      const requestPath = `/api/v5/market/candles?instId=${symbol}&bar=${bar}&limit=${limit}`
+      const requestPath = `/api/v5/market/candles?instId=${this.instId(symbol)}&bar=${bar}&limit=${limit}`
       const body = ""
       const prehash = timestamp + method + requestPath + body
       const signature = crypto.createHmac("sha256", this.credentials.apiSecret).update(prehash).digest("base64")
 
       const response = await this.rateLimitedFetch(`${baseUrl}${requestPath}`, {
-        headers: {
-          "OK-ACCESS-KEY": this.credentials.apiKey,
-          "OK-ACCESS-SIGN": signature,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": this.credentials.apiPassphrase || "",
-        },
+        headers: this.signedHeaders(timestamp, signature),
       })
 
       const data = await response.json()
@@ -849,7 +745,7 @@ export class OKXConnector extends BaseExchangeConnector {
     try {
       const baseUrl = this.getBaseUrl()
       const { aggregateTradesTo1sOHLCV } = await import("./aggregate-1s")
-      const url = `${baseUrl}/api/v5/market/trades?instId=${symbol}&limit=500`
+      const url = `${baseUrl}/api/v5/market/trades?instId=${this.instId(symbol)}&limit=500`
       const resp = await this.rateLimitedFetch(url)
       if (!resp.ok) return null
       const data = await resp.json()

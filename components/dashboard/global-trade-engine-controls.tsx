@@ -217,29 +217,25 @@ export function GlobalTradeEngineControls() {
     if (!selectedConnectionId) {
       throw new Error("Select an active connection before activating a preset")
     }
-    try {
-      const response = await fetch("/api/presets/activate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ presetId, connectionId: selectedConnectionId }),
-      })
+    const response = await fetch("/api/presets/activate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ presetId, connectionId: selectedConnectionId }),
+    })
 
-      if (response.ok) {
-        const data = await response.json()
-        toast.success(`Preset activated: ${data.name || "Preset"}`)
-        
-        // Dispatch event to refresh all UI components
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("preset-activated", {
-            detail: { presetId, connectionId: selectedConnectionId },
-          }))
-        }
-      } else {
-        const data = await response.json()
-        throw new Error(data.error || "Failed to activate preset")
+    if (response.ok) {
+      const data = await response.json()
+      toast.success(`Preset activated: ${data.name || "Preset"}`)
+      
+      // Dispatch event to refresh all UI components
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("preset-activated", {
+          detail: { presetId, connectionId: selectedConnectionId },
+        }))
       }
-    } catch (error) {
-      throw error
+    } else {
+      const data = await response.json()
+      throw new Error(data.error || "Failed to activate preset")
     }
   }
 

@@ -1,3 +1,13 @@
+## 2026-12-24 — Full audit and fixes
+
+Checkout `/home/user/CTS-K-N`, branch `claude/confident-hawking-15arbi` from main `5b0ccbd`; the containing pull request gives the exact revision. The canonical checkout `/workspace/CTS-K-N` was not present. No exchange key, no order, no deploy; X01/X02 untouched.
+
+Main fixes: emergency stop really stops trading; two open testnet-to-mainnet routes removed; settings import never switches trading on; OKX demo header, one-way closes and side selection on OKX/Binance, Binance success replies; stop-loss is never sent as a plain limit; new entries on Binance/OKX are refused because no stop-loss order is implemented there; UPDATE/DELETE in the `lib/db.ts` shim; presets, preset sets, backtests, backups and logs use the real stores; preset test 60 configurations 15.2 s -> 4.4 s. Full list, measurements and open points: `docs/verification/full-audit-20261224.md`.
+
+Gates: tsc 0, ESLint 0 errors (rules are new, runs in CI), Jest 604 suites / 4,136 tests, 153 node tests (`pnpm run test:node`, new in CI), production build, isolated dev preview smoke, secret scan 0 findings, recreation manifests verified. Verified checkpoints: `/var/backups/cts-kn/20261224T141044Z-audit-20261224` (before the edits) and `/var/backups/cts-kn/20261224T145013Z-audit-20261224-before-commit`; both live in a temporary cloud container, so the pushed branch is the durable copy.
+
+Owner decisions pending: login on the state-changing API routes and a login rate limit; native stop-loss orders for Binance/OKX; 216 never-imported modules. The profitability gate is unchanged and open. Open pull requests by other sessions (631, 599, 597, 591, 589, 588, 585, 584, 573) were not touched.
+
 ## 2026-12-03 — Operator rule: Last none or 1-4 negative only at every stage
 
 Default Base grid is now 200 lanes per Set (Long 5 x Short 8 x Last none/1n-4n), same Last range as Main/Real/Exec; `legacy` keeps the old 400. All qualified lanes pass on, no caps (exposure caps 0/0/0/0). Pooled study: PF 0.571 vs 0.589 previous default, PF holds Base->Exec (0.567->0.571), every configuration still loses after costs. 30-symbol soak unchanged (5.2 s pass). X01 "Axis only" = Normal/Trailing entries off, Axis Sets that qualified; operator-applied. Details: docs/verification/last-n-ongoing-lanes-20261203.md section 9.

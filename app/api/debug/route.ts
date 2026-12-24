@@ -17,28 +17,16 @@ export async function GET(request: NextRequest) {
   switch (action) {
     case 'status':
       return NextResponse.json({
-        enabled: true,
+        enabled: getDebugConfig().enabled,
         config: getDebugConfig(),
         timestamp: new Date().toISOString(),
-      })
-
-    case 'enable':
-      enableDebugMode()
-      return NextResponse.json({
-        message: 'Debug mode enabled',
-        config: getDebugConfig(),
-      })
-
-    case 'disable':
-      disableDebugMode()
-      return NextResponse.json({
-        message: 'Debug mode disabled',
       })
 
     default:
       return NextResponse.json({
         error: 'Invalid action',
-        available: ['status', 'enable', 'disable', 'toggle'],
+        available: ['status'],
+        note: 'POST enable, disable, set-option or toggle-verbose to change the debug mode',
       }, { status: 400 })
   }
 }
@@ -55,6 +43,13 @@ export async function POST(request: NextRequest) {
         enableDebugMode({ verbose: verbose ?? true })
         return NextResponse.json({
           message: 'Debug mode enabled',
+          config: getDebugConfig(),
+        })
+
+      case 'disable':
+        disableDebugMode()
+        return NextResponse.json({
+          message: 'Debug mode disabled',
           config: getDebugConfig(),
         })
 

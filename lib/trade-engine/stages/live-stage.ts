@@ -22090,7 +22090,7 @@ export async function syncWithExchange(connectionId: string, exchangeConnector: 
     const exchangePositions = exchangePositionsForAdoption
     let adoptedCount = 0
     if (exchangeConnector && Array.isArray(exchangePositionsForAdoption) && exchangePositionsForAdoption.length > 0) {
-      if (true) { // guard already applied above
+      { // guard already applied above
           // Build a set of (symbol|direction) keys we already track in any
           // status — including terminal ones — so we don't re-adopt a
           // position that was just closed but the exchange hasn't yet

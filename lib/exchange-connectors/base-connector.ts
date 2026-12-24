@@ -478,11 +478,10 @@ export abstract class BaseExchangeConnector {
    * conditional order family (BingX `STOP_MARKET` / `TAKE_PROFIT_MARKET`,
    * Bybit `triggerPrice` + `triggerDirection`, etc.).
    *
-   * The default implementation here delegates to `placeOrder` with a
-   * limit at the trigger price — which is the legacy behaviour, kept as
-   * a fallback so connectors without native conditional-order support
-   * continue to compile and operate without code changes. Connectors
-   * that DO support conditional orders MUST override this method.
+   * Connectors that support conditional orders MUST override this method.
+   * The default places a take-profit as a resting limit, which is what a
+   * target is. A stop-loss is refused: a limit at the stop price is already
+   * marketable, so the venue would close the position on arrival.
    *
    * @param closeSide       Order side that CLOSES the position
    *                        (sell for a long, buy for a short).
@@ -500,15 +499,24 @@ export abstract class BaseExchangeConnector {
     kind: "stop_loss" | "take_profit",
     options: PlaceOrderOptions = {},
   ): Promise<{ success: boolean; orderId?: string; error?: string }> {
-    // Mark `kind` as intentionally consumed — base impl is exchange-agnostic.
-    void kind
     if (options.closePosition) {
       return {
         success: false,
         error: "closePosition stop orders require a connector with native full-position protection",
       }
     }
+    if (kind === "stop_loss") {
+      return {
+        success: false,
+        error: `No native stop-loss order is implemented for ${this.constructor.name}; nothing was sent`,
+      }
+    }
     return this.placeOrder(symbol, closeSide, quantity, triggerPrice, "limit", options)
+  }
+
+  /** True when this connector has its own answer for conditional orders. */
+  hasOwnStopOrderPath(): boolean {
+    return this.placeStopOrder !== BaseExchangeConnector.prototype.placeStopOrder
   }
 
   abstract cancelOrder(symbol: string, orderId: string): Promise<{ success: boolean; error?: string }>

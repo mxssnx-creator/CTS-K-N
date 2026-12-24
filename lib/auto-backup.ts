@@ -1,211 +1,147 @@
-import * as fs from "fs"
-import * as path from "path"
+import { promises as fs } from "node:fs"
+import * as path from "node:path"
+
+import { listPresetConfigurationSets } from "@/lib/preset-configuration-sets"
+import { query } from "@/lib/db"
+import { parsePresetRow } from "@/lib/preset-rows"
+import { getAllConnections, getAppSettings, initRedis } from "@/lib/redis-db"
+import { buildSettingsBackup } from "@/lib/settings-backup"
+
+const BACKUP_FILE = /^(cts-settings-)?backup-[\dTZ-]+\.json$/
+const OWN_BACKUP_FILE = /^cts-settings-backup-[\dTZ-]+\.json$/
+const KEEP_BACKUPS = 10
+
+export const BACKUP_INTERVAL_HOURS = { min: 1, max: 168, default: 6 } as const
+
+export interface BackupResult {
+  success: boolean
+  filename?: string
+  size?: number
+  records?: { settings: number; connections: number; presets: number; presetSets: number }
+  error?: string
+}
 
 /**
- * AutoBackupManager
- * Handles automatic database backups on a schedule
+ * Scheduled configuration backups: application settings, connections (without
+ * credentials), presets and preset sets, in the document that
+ * `/api/settings/import` accepts. The complete Redis state (positions, history,
+ * credentials) is covered by `scripts/backup-local-redis.mjs`.
  */
 export class AutoBackupManager {
   private backupInterval?: NodeJS.Timeout
-  private isRunning = false
-  private backupPath: string
+  private running?: Promise<BackupResult>
+  private lastResult: (BackupResult & { at: string }) | null = null
+  readonly backupPath = process.env.BACKUP_PATH || "/tmp/backups"
 
-  constructor() {
-    // Use /tmp for serverless or backups/ for local
-    this.backupPath = process.env.BACKUP_PATH || "/tmp/backups"
-    this.ensureBackupDirectory()
-  }
-
-  private ensureBackupDirectory() {
-    try {
-      if (!fs.existsSync(this.backupPath)) {
-        fs.mkdirSync(this.backupPath, { recursive: true })
-        console.log(`[v0] Backup directory created: ${this.backupPath}`)
-      }
-    } catch (error) {
-      console.error("[v0] Failed to create backup directory:", error)
+  /** Returns false when the schedule is already running. */
+  start(intervalHours: number = BACKUP_INTERVAL_HOURS.default): boolean {
+    if (this.backupInterval) return false
+    if (
+      !Number.isFinite(intervalHours)
+      || intervalHours < BACKUP_INTERVAL_HOURS.min
+      || intervalHours > BACKUP_INTERVAL_HOURS.max
+    ) {
+      throw new RangeError(`The interval must be ${BACKUP_INTERVAL_HOURS.min} to ${BACKUP_INTERVAL_HOURS.max} hours`)
     }
+    // performBackup reports failures in its result and never rejects.
+    void this.performBackup()
+    this.backupInterval = setInterval(() => void this.performBackup(), intervalHours * 60 * 60 * 1000)
+    this.backupInterval.unref?.()
+    return true
   }
 
-  /**
-   * Start automatic backups
-   * @param intervalHours - Hours between backups (default: 6)
-   */
-  start(intervalHours: number = 6) {
-    if (this.isRunning) {
-      console.log("[v0] Auto-backup already running")
-      return
-    }
-
-    console.log(`[v0] Starting auto-backup system (every ${intervalHours} hours)`)
-    
-    // Run initial backup
-    this.performBackup()
-
-    // Schedule recurring backups
-    const intervalMs = intervalHours * 60 * 60 * 1000
-    this.backupInterval = setInterval(() => {
-      this.performBackup()
-    }, intervalMs)
-
-    this.isRunning = true
-  }
-
-  /**
-   * Stop automatic backups
-   */
   stop() {
-    if (this.backupInterval) {
-      clearInterval(this.backupInterval)
-      this.backupInterval = undefined
-    }
-    this.isRunning = false
-    console.log("[v0] Auto-backup system stopped")
+    if (this.backupInterval) clearInterval(this.backupInterval)
+    this.backupInterval = undefined
   }
 
-  /**
-   * Perform a database backup
-   */
-  async performBackup(): Promise<{ success: boolean; filename?: string; size?: number; error?: string }> {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
-    const filename = `backup-${timestamp}.json`
-    const filepath = path.join(this.backupPath, filename)
+  /** Overlapping requests share the backup that is already being written. */
+  performBackup(): Promise<BackupResult> {
+    this.running ??= this.writeBackup().finally(() => { this.running = undefined })
+    return this.running
+  }
 
-    console.log(`[v0] Performing database backup: ${filename}`)
-
+  private async writeBackup(): Promise<BackupResult> {
+    let result: BackupResult
     try {
-      // Backup critical tables
-      const backupData: Record<string, any[]> = {}
+      await initRedis()
+      const [settings, connections, presetRows, presetSets] = await Promise.all([
+        getAppSettings({ bypassCache: true }),
+        getAllConnections(),
+        query("SELECT * FROM presets ORDER BY created_at"),
+        listPresetConfigurationSets(),
+      ])
+      const presets = presetRows.map(parsePresetRow)
+      const document = { ...buildSettingsBackup(settings || {}, connections || []), presets, presetSets }
+      const body = JSON.stringify(document, null, 2)
+      const filename = `cts-settings-backup-${document.exportedAt.replace(/[:.]/g, "-")}.json`
+      const target = path.join(this.backupPath, filename)
 
-      const criticalTables = [
-        "exchange_connections",
-        "system_settings",
-        "trade_engine_state",
-        "preset_types",
-        "preset_configurations",
-        "preset_strategies",
-        "indications",
-        "indications_direction",
-        "indications_move",
-        "indications_active",
-        "strategies_trailing",
-        "orders",
-        "trades"
-      ]
+      await fs.mkdir(this.backupPath, { recursive: true, mode: 0o700 })
+      // A crash while writing must not leave a truncated file that looks complete.
+      await fs.writeFile(`${target}.partial`, body, { mode: 0o600 })
+      await fs.rename(`${target}.partial`, target)
 
-      for (const table of criticalTables) {
-        try {
-          const { query } = await import("./db")
-          const data = await query(`SELECT * FROM ${table}`, [])
-          backupData[table] = data
-          console.log(`[v0] Backed up ${table}: ${data.length} records`)
-        } catch (error) {
-          console.warn(`[v0] Failed to backup ${table}:`, error)
-          // Continue with other tables
-        }
-      }
-
-      // Write backup file
-      const backupJson = JSON.stringify({
-        timestamp: new Date().toISOString(),
-        version: "3.1",
-        tables: backupData,
-        metadata: {
-          recordCount: Object.values(backupData).reduce((sum, arr) => sum + arr.length, 0),
-          tableCount: Object.keys(backupData).length
-        }
-      }, null, 2)
-
-      fs.writeFileSync(filepath, backupJson)
-      const stats = fs.statSync(filepath)
-
-      console.log(`[v0] ✅ Backup completed: ${filename} (${(stats.size / 1024).toFixed(2)} KB)`)
-
-      // Clean old backups (keep last 10)
-      this.cleanOldBackups(10)
-
-      return {
+      result = {
         success: true,
         filename,
-        size: stats.size
+        size: Buffer.byteLength(body),
+        records: {
+          settings: Object.keys(document.settings).length,
+          connections: document.connections.length,
+          presets: presets.length,
+          presetSets: presetSets.length,
+        },
       }
-
+      await this.cleanOldBackups()
     } catch (error) {
-      console.error("[v0] ❌ Backup failed:", error)
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : "Unknown error"
-      }
+      console.error("[v0] Settings backup failed:", error)
+      result = { success: false, error: error instanceof Error ? error.message : "Unknown error" }
     }
+    this.lastResult = { ...result, at: new Date().toISOString() }
+    return result
   }
 
-  /**
-   * Clean old backup files
-   */
-  private cleanOldBackups(keepCount: number) {
-    try {
-      const files = fs.readdirSync(this.backupPath)
-        .filter(f => f.startsWith("backup-") && f.endsWith(".json"))
-        .map(f => ({
-          name: f,
-          path: path.join(this.backupPath, f),
-          time: fs.statSync(path.join(this.backupPath, f)).mtime.getTime()
-        }))
-        .sort((a, b) => b.time - a.time)
-
-      // Delete old backups
-      files.slice(keepCount).forEach(file => {
-        fs.unlinkSync(file.path)
-        console.log(`[v0] Deleted old backup: ${file.name}`)
-      })
-    } catch (error) {
-      console.error("[v0] Failed to clean old backups:", error)
-    }
+  private async cleanOldBackups() {
+    const expired = (await this.listBackups()).filter((file) => OWN_BACKUP_FILE.test(file.filename)).slice(KEEP_BACKUPS)
+    await Promise.all(expired.map((file) =>
+      fs.unlink(path.join(this.backupPath, file.filename)).catch((error) => {
+        console.warn(`[v0] Could not remove old backup ${file.filename}:`, error)
+      })))
   }
 
-  /**
-   * List available backups
-   */
-  listBackups(): Array<{ filename: string; size: number; created: Date }> {
-    try {
-      const files = fs.readdirSync(this.backupPath)
-        .filter(f => f.startsWith("backup-") && f.endsWith(".json"))
-        .map(f => {
-          const filepath = path.join(this.backupPath, f)
-          const stats = fs.statSync(filepath)
-          return {
-            filename: f,
-            size: stats.size,
-            created: stats.mtime
-          }
-        })
-        .sort((a, b) => b.created.getTime() - a.created.getTime())
-
-      return files
-    } catch (error) {
-      console.error("[v0] Failed to list backups:", error)
-      return []
-    }
+  /** Newest first. */
+  async listBackups(): Promise<Array<{ filename: string; size: number; created: Date }>> {
+    const names = await fs.readdir(this.backupPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [] as string[]
+      throw error
+    })
+    const files = await Promise.all(names.filter((name) => BACKUP_FILE.test(name)).map(async (filename) => {
+      const stats = await fs.stat(path.join(this.backupPath, filename)).catch(() => null)
+      return stats ? { filename, size: stats.size, created: stats.mtime } : null
+    }))
+    return files
+      .filter((file) => file !== null)
+      .sort((a, b) => b.created.getTime() - a.created.getTime() || b.filename.localeCompare(a.filename))
   }
 
-  /**
-   * Get status of auto-backup system
-   */
+  /** The file's text, or null for a name that is not one of the listed backups. */
+  async readBackup(filename: string): Promise<string | null> {
+    if (!BACKUP_FILE.test(filename)) return null
+    return fs.readFile(path.join(this.backupPath, filename), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null
+      throw error
+    })
+  }
+
   getStatus() {
-    return {
-      running: this.isRunning,
-      backupPath: this.backupPath,
-      backupCount: this.listBackups().length
-    }
+    return { running: this.backupInterval !== undefined, backupPath: this.backupPath, lastResult: this.lastResult }
   }
 }
 
-// Global instance
 let autoBackupManager: AutoBackupManager | null = null
 
 export function getAutoBackupManager(): AutoBackupManager {
-  if (!autoBackupManager) {
-    autoBackupManager = new AutoBackupManager()
-  }
+  autoBackupManager ??= new AutoBackupManager()
   return autoBackupManager
 }

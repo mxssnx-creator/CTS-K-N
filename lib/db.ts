@@ -34,6 +34,17 @@ export {
 
 import { getRedisClient, initRedis as initRedisDb, getAllConnections as redisGetAll, getSettings as redisGetSettings, setSettings as redisSetSettings, getConnection as redisGetConnection, getMarketData as redisGetMarketData, saveMarketData as redisSetMarketData } from "./redis-db"
 import { scanRedisKeys } from "./redis-scan"
+import { mapWithConcurrency } from "./bounded-concurrency"
+import {
+  encodeSqlValue,
+  idsFromWhere,
+  orderAndLimit,
+  parseSqlInsert,
+  parseSqlStatement,
+  rowMatches,
+  type SqlStatement,
+  type SqlValue,
+} from "./db-statement"
 import { nanoid } from "nanoid"
 
 // These former SQL event tables are intentionally aggregate-only. Routing
@@ -41,6 +52,74 @@ import { nanoid } from "nanoid"
 // 67k permanent keys in a two-minute 15-symbol production soak. Callers must
 // use statistics-tracker's bounded hourly rollups instead.
 const HIGH_FREQUENCY_ROLLUP_ONLY_TABLES = new Set(["indications", "strategies_real"])
+
+// Owned by the Redis-native modules (redis-db, the engine, the settings store).
+// Their live keys do not follow the shim's `table` + `table:{id}` layout, so a
+// legacy SQL write must never be translated onto them: it is refused, loudly.
+const NATIVE_STORE_TABLES = new Set([
+  "connections", "connection", "exchange_connections",
+  "settings", "config", "system_settings", "trade_engine_state",
+  "market_data", "candles", "ohlcv",
+])
+
+// Written by the engine under its own key schemes; readable and insertable here,
+// but an UPDATE or DELETE would only touch a stray copy.
+const ENGINE_OWNED_TABLES = new Set(["trades", "positions", "orders", "indications", "strategies_real"])
+
+const refusedStatements = new Set<string>()
+
+/** Report a write that changed nothing. Once per table and kind: callers poll. */
+function refuseWrite(upper: string): { rows: any[]; rowCount: number } {
+  const label = upper.match(/^(UPDATE\s+\w+|DELETE\s+FROM\s+\w+|\w+)/)?.[1] || "statement"
+  if (!refusedStatements.has(label)) {
+    refusedStatements.add(label)
+    console.warn(`[v0] [DB Shim] ${label} is not supported on Redis; no rows were changed`)
+  }
+  return { rows: [], rowCount: 0 }
+}
+
+async function readTableRows(client: any, statement: SqlStatement): Promise<any[]> {
+  const { table } = statement
+  const ids = idsFromWhere(statement.where) ?? await client.smembers(table)
+  const rows = await mapWithConcurrency(ids as string[], 32, async (id) => {
+    const row = await client.hgetall(`${table}:${id}`)
+    return row && Object.keys(row).length > 0 ? { ...row, id } : null
+  })
+  return rows.filter((row) => row && rowMatches(row, statement.where))
+}
+
+async function runTableStatement(statement: SqlStatement): Promise<{ rows: any[]; rowCount: number }> {
+  const client = getRedisClient() as any
+  const { table } = statement
+  const rows = await readTableRows(client, statement)
+  if (statement.kind === "select") {
+    const selected = orderAndLimit(rows, statement)
+    return { rows: selected, rowCount: selected.length }
+  }
+  if (statement.kind === "delete") {
+    await mapWithConcurrency(rows, 32, async (row) => {
+      await client.del(`${table}:${row.id}`)
+      await client.srem(table, row.id)
+    })
+    return { rows, rowCount: rows.length }
+  }
+  const assigned = statement.assignments.filter(({ column, value }) => column !== "id" && value !== undefined)
+  const patch: Record<string, string> = {}
+  const cleared: string[] = []
+  for (const { column, value } of assigned) {
+    if (value === null) cleared.push(column)
+    else patch[column] = encodeSqlValue(value)
+  }
+  const updated = await mapWithConcurrency(rows, 32, async (row) => {
+    const key = `${table}:${row.id}`
+    if (Object.keys(patch).length > 0) await client.hset(key, patch)
+    if (cleared.length > 0) await client.hdel(key, ...cleared)
+    const next = { ...row, ...patch }
+    for (const column of cleared) delete next[column]
+    return next
+  })
+  return { rows: updated, rowCount: updated.length }
+}
 
 /** Always returns "redis" */
 export function getDatabaseType(): string {
@@ -54,13 +133,11 @@ export async function getClient(): Promise<any> {
 export function resetDatabaseClients(): void {}
 
 /**
- * Parse a SQL-like query and route to Redis.
- * Supports common patterns:
- *   SELECT * FROM connections WHERE ...
- *   SELECT * FROM settings WHERE key = ...
- *   INSERT INTO <table> ...
- *   UPDATE <table> SET ... WHERE ...
- *   DELETE FROM <table> WHERE ...
+ * Parse a SQL-like query and route to Redis. Connections, settings, market data,
+ * orders, positions and logs map to their native stores (read only); every other
+ * single-table statement runs on `<table>` (id set) + `<table>:{id}` (hash), see
+ * lib/db-statement.ts for the supported subset. A write that cannot be carried
+ * out returns `rowCount: 0` and warns: it never claims a change.
  */
 async function routeQuery(queryText: string, params: any[] = []): Promise<{ rows: any[], rowCount: number }> {
   await initRedisDb()
@@ -68,6 +145,15 @@ async function routeQuery(queryText: string, params: any[] = []): Promise<{ rows
   const upper = q.toUpperCase()
 
   try {
+    const statement = parseSqlStatement(queryText, params as SqlValue[])
+
+    // ---- UPDATE / DELETE ----
+    if (upper.startsWith("UPDATE") || upper.startsWith("DELETE")) {
+      return statement && !NATIVE_STORE_TABLES.has(statement.table) && !ENGINE_OWNED_TABLES.has(statement.table)
+        ? await runTableStatement(statement)
+        : refuseWrite(upper)
+    }
+
     // ---- SELECT FROM connections ----
     if (upper.includes("FROM CONNECTIONS") || upper.includes("FROM CONNECTION")) {
       if (upper.includes("WHERE") && params.length > 0) {
@@ -151,28 +237,20 @@ async function routeQuery(queryText: string, params: any[] = []): Promise<{ rows
       return { rows: [], rowCount: 0 }
     }
 
-    // ---- SELECT FROM preset_types / presets / strategies ----
-    if (upper.includes("FROM PRESET_TYPES") || upper.includes("FROM PRESETS") || upper.includes("FROM STRATEGIES")) {
-      const client = getRedisClient()
-      const table = upper.includes("FROM PRESET_TYPES") ? "preset_types" : upper.includes("FROM PRESETS") ? "presets" : "strategies"
-      
-      if (upper.includes("WHERE") && params.length > 0) {
-        const item = await client.hgetall(`${table}:${params[0]}`)
-        if (item && Object.keys(item).length > 0) {
-          return { rows: [{ ...item, id: params[0] }], rowCount: 1 }
-        }
-        return { rows: [], rowCount: 0 }
-      }
-      
-      const keys = await client.smembers(table)
-      const items: any[] = []
-      for (const k of keys.slice(0, 100)) {
-        const item = await client.hgetall(`${table}:${k}`)
-        if (item && Object.keys(item).length > 0) {
-          items.push({ ...item, id: k })
-        }
-      }
-      return { rows: items, rowCount: items.length }
+    // ---- Single-table SELECT ----
+    if (
+      statement?.kind === "select"
+      && !NATIVE_STORE_TABLES.has(statement.table)
+      && !["logs", "error_logs", "monitoring"].includes(statement.table)
+    ) {
+      const result = await runTableStatement(statement)
+      if (result.rows.length > 0) return result
+      // Rows written through the settings store keep their id lookup.
+      const ids = idsFromWhere(statement.where)
+      const settingsValue = ids?.length === 1 ? await redisGetSettings(`${statement.table}:${ids[0]}`) : null
+      if (!settingsValue) return result
+      const row = typeof settingsValue === "object" ? settingsValue : { key: ids![0], value: settingsValue }
+      return rowMatches({ id: ids![0], ...row }, statement.where) ? { rows: [row], rowCount: 1 } : result
     }
 
     // ---- SELECT FROM logs / errors / monitoring ----
@@ -319,62 +397,40 @@ async function routeQuery(queryText: string, params: any[] = []): Promise<{ rows
           }
         }
         const client = getRedisClient()
-        // Extract column names from INSERT statement
-        const columnsMatch = q.match(/\(([^)]+)\)/i)
-        const columns = columnsMatch
-          ? columnsMatch[1].split(',').map(c => c.trim().toLowerCase())
-          : []
+        const insert = parseSqlInsert(queryText, params as SqlValue[])
+        const data: Record<string, SqlValue> = {}
+        insert?.columns.forEach((column, index) => { data[column] = insert.values[index] })
         // A caller that supplies the primary key reads the row back by it
         // (`SELECT ... WHERE id = $1`); storing it under a generated key made
-        // that read empty, e.g. POST /api/presets answered with no body.
-        const idIndex = columns.indexOf("id")
-        const suppliedId = idIndex >= 0 && idIndex < params.length
-          ? String(params[idIndex] ?? "").trim()
+        // that read empty, e.g. POST /api/presets answered with no body. A row
+        // keyed by ON CONFLICT columns gets a stable id, so writing it again
+        // updates it instead of adding a duplicate.
+        const conflictKey = insert && insert.conflictColumns.length > 0
+          && insert.conflictColumns.every((column) => data[column] !== null && data[column] !== undefined)
+          ? insert.conflictColumns.map((column) => encodeURIComponent(encodeSqlValue(data[column]))).join(":")
           : ""
-        const id = suppliedId || nanoid()
+        const id = String(data.id ?? "").trim() || conflictKey || nanoid()
 
         if (table === "settings" || table === "config") {
           if (params.length >= 2) {
             await redisSetSettings(String(params[0]), params[1])
           }
-        } else {
-          await client.sadd(table, String(id))
-
-          if (columnsMatch && params.length > 0) {
-            const data: Record<string, any> = { id }
-            
-            // Map params to columns (skip VALUES placeholder positions)
-            params.forEach((value, index) => {
-              if (index < columns.length) {
-                const col = columns[index]
-                // Handle datetime('now')
-                if (typeof value === 'string' && value.includes('datetime')) {
-                  data[col] = new Date().toISOString()
-                } else {
-                  data[col] = value
-                }
-              }
-            })
-            
-            // Store all fields as hash
-            await client.hset(`${table}:${id}`, Object.fromEntries(
-              Object.entries(data).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)])
-            ))
-          }
+          return { rows: [{ id, created_at: new Date().toISOString() }], rowCount: 1 }
         }
-        return { rows: [{ id, created_at: new Date().toISOString() }], rowCount: 1 }
+        if (!insert || NATIVE_STORE_TABLES.has(table)) return refuseWrite(upper)
+
+        const key = `${table}:${id}`
+        if (insert.onExisting === "ignore" && Number(await client.exists(key)) > 0) return { rows: [], rowCount: 0 }
+        const row: Record<string, string> = { id }
+        for (const [column, value] of Object.entries(data)) {
+          if (column !== "id" && value !== null && value !== undefined) row[column] = encodeSqlValue(value)
+        }
+        if (!row.created_at) row.created_at = String((await client.hget(key, "created_at")) || new Date().toISOString())
+        await client.hset(key, row)
+        await client.sadd(table, id)
+        return { rows: [row], rowCount: 1 }
       }
       return { rows: [], rowCount: 0 }
-    }
-
-    // ---- UPDATE ----
-    if (upper.startsWith("UPDATE")) {
-      return { rows: [], rowCount: 1 }
-    }
-
-    // ---- DELETE ----
-    if (upper.startsWith("DELETE")) {
-      return { rows: [], rowCount: 1 }
     }
 
     // ---- CREATE TABLE / ALTER TABLE / DROP ----
@@ -382,75 +438,12 @@ async function routeQuery(queryText: string, params: any[] = []): Promise<{ rows
       return { rows: [], rowCount: 0 }
     }
 
-    // ---- GENERIC TABLE FALLBACK ----
-    // Catch any SELECT/INSERT/UPDATE/DELETE on tables not explicitly handled above
-    const tableMatch = upper.match(/(?:FROM|INTO|UPDATE)\s+(\w+)/i)
-    if (tableMatch) {
-      const table = tableMatch[1].toLowerCase()
-      const client = getRedisClient()
-
-      if (upper.startsWith("SELECT")) {
-        if (upper.includes("WHERE") && params.length > 0) {
-          // Single item lookup by first param (assumed to be id)
-          const item = await client.hgetall(`${table}:${params[0]}`)
-          if (item && Object.keys(item).length > 0) {
-            return { rows: [{ ...item, id: params[0] }], rowCount: 1 }
-          }
-          // Try settings-style lookup
-          const settingsVal = await redisGetSettings(`${table}:${params[0]}`)
-          if (settingsVal) {
-            const row = typeof settingsVal === "object" ? settingsVal : { key: params[0], value: settingsVal }
-            return { rows: [row], rowCount: 1 }
-          }
-          return { rows: [], rowCount: 0 }
-        }
-        // List all items in the table
-        const ids = await client.smembers(table)
-        const items: any[] = []
-        for (const id of ids.slice(0, 200)) {
-          const item = await client.hgetall(`${table}:${id}`)
-          if (item && Object.keys(item).length > 0) {
-            items.push({ ...item, id })
-          }
-        }
-        return { rows: items, rowCount: items.length }
-      }
-
-      if (upper.startsWith("INSERT")) {
-        const id = params[0] || nanoid()
-        await client.sadd(table, String(id))
-        // If params provide key-value pairs, store them
-        if (params.length >= 2 && typeof params[1] === "object") {
-          const data = params[1]
-          await client.hset(`${table}:${id}`, Object.fromEntries(
-            Object.entries(data).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])
-          ))
-        }
-        return { rows: [{ id, created_at: new Date().toISOString() }], rowCount: 1 }
-      }
-
-      if (upper.startsWith("UPDATE")) {
-        // UPDATE table SET ... WHERE id = params[last]
-        if (params.length > 0) {
-          const id = String(params[params.length - 1])
-          // Store update as settings
-          await redisSetSettings(`${table}:${id}:updated_at`, new Date().toISOString())
-        }
-        return { rows: [], rowCount: 1 }
-      }
-
-      if (upper.startsWith("DELETE")) {
-        if (params.length > 0) {
-          const id = String(params[0])
-          await client.srem(table, id)
-          await client.del(`${table}:${id}`)
-        }
-        return { rows: [], rowCount: 1 }
-      }
-    }
-
+    // Joins, aggregates over expressions and other SQL the shim cannot run.
+    return { rows: [], rowCount: 0 }
   } catch (error) {
     console.error("[v0] [DB Shim] Error routing query:", error instanceof Error ? error.message : String(error))
+    // A failed write must reach the caller; an empty read keeps the UI usable.
+    if (/^(UPDATE|DELETE)/.test(upper)) throw error
   }
 
   return { rows: [], rowCount: 0 }
