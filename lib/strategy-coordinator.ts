@@ -109,6 +109,7 @@ import {
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
   baseMeasuredHistoryRejection,
+  laneScoreFromJoin,
   normalizeLaneScoreFromJoin,
   setLaneScoreFromJoin,
   type StrategyLedgerTotals,
@@ -3652,6 +3653,7 @@ export class StrategyCoordinator {
       stage, venue ? "venue" : "paper", venueMinimum, this._pfBaseFactor, this._pfIncreaseFactor,
       metrics.minProfitFactor, metrics.maxDrawdownTime, metrics.maxDrawdownRatio ?? 0,
       this._coordinationSettings.lastNOverallMinSamples,
+      laneScoreFromJoin(this.connectionId) ? "join" : "entry",
       choices.map(policy => blockPolicyKey(policy)).join(";"), JSON.stringify(this._coordinationSettings.lastNBlocks ?? {}),
     ].join("|")
     const now = Date.now()
@@ -3774,7 +3776,7 @@ export class StrategyCoordinator {
   ): Promise<void> {
     const pending = memberships.filter(({ positionId, setKey }) => !this._laneMembers.has(`${positionId}\u0000${setKey}`))
     if (pending.length === 0) return
-    const { laneMemberEntryId, laneScoreFromJoin, recordLaneJoinMark, recordStrategyPositionEntry } = await import("@/lib/pos-history")
+    const { laneMemberEntryId, recordLaneJoinMark, recordStrategyPositionEntry } = await import("@/lib/pos-history")
     for (let start = 0; start < pending.length; start += 64) {
       await Promise.all(pending.slice(start, start + 64).map(async ({ positionId, setKey, parentSetKey }) => {
         const position = openById.get(positionId)

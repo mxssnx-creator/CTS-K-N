@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {calibratedBlockFloor,blockPolicies,blockPrefix,evaluateBlocks,blockPolicyKey,DEFAULT_BLOCK_POLICY,LONG_COUNTS,SHORT_COUNTS,MINIMAL_COUNTS} from './blocks.ts';
+import {blockState,calibratedBlockFloor,blockPolicies,blockPrefix,evaluateBlocks,blockPolicyKey,DEFAULT_BLOCK_POLICY,LONG_COUNTS,SHORT_COUNTS,MINIMAL_COUNTS} from './blocks.ts';
 test('20/10/3 uses 33 disjoint closes and a negative tail cannot contaminate the long PF',()=>{
   const v=[-1,-1,-1,...Array(10).fill(-2),...Array(20).fill(3)];
   const p={...DEFAULT_BLOCK_POLICY,shortPolarity:'negative' as const,minimalPolarity:'negative' as const};
@@ -72,4 +72,21 @@ test('a Short window needs its minimum wins on top of its PF floor',()=>{
   assert.equal(evaluateBlocks(blockPrefix(twoWins),{...p,shortMinWins:2},1.1).state,'qualified');
   assert.equal(evaluateBlocks(blockPrefix(twoWins),{...p,shortMinWins:2},1.1).short.wins,2);
   assert.notEqual(blockPolicyKey(p),blockPolicyKey({...p,shortMinWins:2}));
+});
+
+test('blockState gives the state of evaluateBlocks for every policy and tape',()=>{
+  let seed=11;const next=()=>(seed=(seed*1103515245+12345)&0x7fffffff)/0x7fffffff;
+  const policies=[...blockPolicies()].filter((_,i)=>i%7===0);
+  for(const p of [...policies])if(p.short>=6)policies.push({...p,long:0,shortMinWins:2},{...p,short:0});
+  const seen=new Set<string>();
+  for(let tape=0;tape<120;tape++){
+    const values=Array.from({length:Math.floor(next()*110)},()=>next()<.004?NaN:(next()-.4)*2);
+    const pre=blockPrefix(values);
+    for(const p of policies){
+      const minPf=1.000001+next()*.3,expected=evaluateBlocks(pre,p,minPf).state;
+      assert.equal(blockState(pre,p,minPf),expected,JSON.stringify([tape,p]));
+      seen.add(expected);
+    }
+  }
+  assert.deepEqual([...seen].sort(),['failed','insufficient','qualified','unknown']);
 });
