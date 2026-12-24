@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { AlertCircle, Loader2, Zap, Clock } from "lucide-react"
 import { toast } from "@/lib/simple-toast"
 import { Switch } from "@/components/ui/switch"
-import { DEFAULT_POSITION_HOLD_MS, HOLD_TIME_RANGES, normalizeAutoHoldTimeEnabled, normalizeHoldTimeByRange, type HoldTimeByRange } from "@/lib/position-hold-time"
+import { DEFAULT_POSITION_HOLD_MS, HOLD_TIME_RANGES, normalizeAutoHoldTimeEnabled, normalizeHoldByTarget, normalizeHoldTimeByRange, type HoldTimeByRange } from "@/lib/position-hold-time"
 
 interface RiskSettings {
   enabled: boolean
@@ -245,6 +245,7 @@ export function SystemSettings() {
   const [engineSettings, setEngineSettings] = useState<EngineSettings | null>(null)
   const [timings, setTimings] = useState<EngineTimings>(DEFAULT_TIMINGS)
   const [autoHoldTime, setAutoHoldTime] = useState(false)
+  const [holdByTarget, setHoldByTarget] = useState(false)
   const [holdTimeByRange, setHoldTimeByRange] = useState<HoldTimeByRange>({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -277,6 +278,7 @@ export function SystemSettings() {
         // (e.g. a fresh deploy where nobody has saved yet).
         if (sys) {
           setAutoHoldTime(normalizeAutoHoldTimeEnabled(sys.auto_hold_time_enabled ?? sys.autoHoldTimeEnabled))
+          setHoldByTarget(normalizeHoldByTarget(sys.hold_by_target ?? sys.holdByTargetEnabled))
           setHoldTimeByRange(normalizeHoldTimeByRange(sys.position_hold_by_range ?? sys.positionHoldByRange))
           const next: EngineTimings = { ...DEFAULT_TIMINGS }
           const readNum = (snake: string, camel: keyof EngineTimings) => {
@@ -375,6 +377,7 @@ export function SystemSettings() {
             lock_extend_interval_ms:       timings.lockExtendIntervalMs,
             max_position_hold_ms:          timings.maxPositionHoldMs,
             auto_hold_time_enabled:        autoHoldTime,
+            hold_by_target:         holdByTarget,
             position_hold_by_range:        holdTimeByRange,
             progression_buffer_flush_ms:   timings.progressionBufferFlushMs,
             api_timeout_ms:                timings.apiTimeoutMs,
@@ -920,6 +923,11 @@ value={timings.normalizeMaxPerDirection}
           <CardDescription>Leave a range empty to inherit the system maximum. Range values are in minutes.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <label className="flex items-center justify-between gap-4 text-sm">
+            Hold by target
+            <Switch checked={holdByTarget} onCheckedChange={setHoldByTarget} />
+          </label>
+          <p className="text-xs text-muted-foreground">Off by default. Main and Signal positions hold 4 h for targets up to 0.7 %, 12 h up to 1.2 % and 24 h above. A Main or Signals value below, or a changed system maximum, replaces it. Fewer, longer positions; in tests the entries improved, but Live orders did not.</p>
           <label className="flex items-center justify-between gap-4 text-sm">
             Auto Hold Time
             <Switch checked={autoHoldTime} onCheckedChange={setAutoHoldTime} />

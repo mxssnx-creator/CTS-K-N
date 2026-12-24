@@ -83,7 +83,7 @@ export interface HistoricCandleSimulatorOptions {
   trailingStartRatio?: number
   trailingGapBasis?: TrailingGapBasis
   maxHoldMinutes?: number
-  maxHoldMinutesFor?: (request: HistoricTestSimulationRequest) => number
+  maxHoldMinutesFor?: (request: HistoricTestSimulationRequest, takeProfitPct: number) => number
   /** Round-trip cost in percent; also the PositionCost the result is expressed in. */
   positionCostPercent?: number
   /** Exchange taker fee per side, as a fraction; defaults to the shared constant. */
@@ -143,7 +143,7 @@ export function createHistoricCandleSimulator(
     const stopLossPct = tpslPair
       ? tpslPair.stopLossPct
       : Number(options.stopLossPct) > 0 ? Number(options.stopLossPct) : positionCostPercent * 20
-    const maximumHoldMs = normalizePositionHoldMs(Number(options.maxHoldMinutesFor?.(request) ?? options.maxHoldMinutes) * HOLD_MINUTE_MS, DEFAULT_POSITION_HOLD_MS)
+    const maximumHoldMs = normalizePositionHoldMs(Number(options.maxHoldMinutesFor?.(request, takeProfitPct) ?? options.maxHoldMinutes) * HOLD_MINUTE_MS, DEFAULT_POSITION_HOLD_MS)
     const maxHoldMinutes = maximumHoldMs / HOLD_MINUTE_MS
 
     const result = runDcaBacktest(candles, {

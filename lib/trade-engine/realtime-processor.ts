@@ -736,7 +736,7 @@ export class RealtimeProcessor {
       const now = Date.now()
       const openedAt = positionTimestampMs(position.opened_at) || positionTimestampMs(position.entry_time) || positionTimestampMs(position.created_at)
       const maxHold = positionHoldExpiry({ openedAt, now, committedCapMs: position.hold_limit_ms,
-        currentCapMs: positionHoldCapMs(getEngineTimings(), strategyProcessingRange(position)) })
+        currentCapMs: positionHoldCapMs(getEngineTimings(), strategyProcessingRange(position), position.takeprofit_factor) })
       const specialDeadline = positionTimestampMs(position.special_expires_at)
       const specialExpired = specialDeadline > openedAt && now >= specialDeadline
       if (maxHold || specialExpired) {
