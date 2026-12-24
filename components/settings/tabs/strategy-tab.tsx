@@ -317,7 +317,9 @@ export function StrategyTab({ settings, handleSettingChange }: StrategyTabProps)
           </select>
         </label>
         <p className="mt-1 text-xs text-muted-foreground">
-          Auto PF uses two groups of 12 settled outcomes older than the current Last-N window. A full winning group still contributes to calibration.
+          1 = more orders at a lower PF, 10 = fewer orders at a higher PF. Auto PF reads two groups of 12 closes older than
+          the current Last-N window. A Set whose weaker group missed the stage minimum needs up to 0.05 × ratio more PF now;
+          one that held it keeps the stage minimum.
         </p>
         {LAST_N_STAGES.map(stage => {
           const policy = lastNPolicies[stage]

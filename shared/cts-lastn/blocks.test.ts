@@ -45,23 +45,47 @@ test('zero, unknown, insufficient and signed alternatives remain separate; sizin
   assert.equal(a.long.pf,b.long.pf);assert.equal(a.state,b.state);
 });
 
+// Newest first: 3 closes under judgement, then two older halves of 12 with a chosen PF.
+const half=(pf:number)=>Array.from({length:12},(_,i)=>i%2?-1:pf);
+const floorOf=(recent:number,earlier:number,minimum:number,ratio:number)=>
+  calibratedBlockFloor(blockPrefix([.02,-.01,.01,...half(recent),...half(earlier)]),3,minimum,ratio);
+
 test('Auto PF reads older own positions and preserves the floor on unknown calibration',()=>{
-  const recent=[.02,-.01,.01];
-  const older: number[]=Array.from({length:24},(_,i)=>i%2 ? -.01 : .012);
-  const p=blockPrefix([...recent,...older]);
-  assert.ok(calibratedBlockFloor(p,3,1.05,8)>calibratedBlockFloor(p,3,1.05,4));
+  assert.ok(floorOf(1.1,.9,1.2,8)>floorOf(1.1,.9,1.2,4));
+  const older: (number|null)[]=[...half(.8),...half(.8)];
+  assert.ok(calibratedBlockFloor(blockPrefix([.02,-.01,.01,...older]),3,1.05,4)>1.05);
   older[2]=NaN;
-  assert.equal(calibratedBlockFloor(blockPrefix([...recent,...older]),3,1.05,4),1.05);
+  assert.equal(calibratedBlockFloor(blockPrefix([.02,-.01,.01,...older]),3,1.05,4),1.05);
+  assert.equal(calibratedBlockFloor(blockPrefix([.02,-.01,.01,...older.slice(3,26)]),3,1.05,4),1.05);
 });
 
-test('a complete winning calibration window uses the weaker half and cap', () => {
-  const current = [0.3, -0.2, 0.1];
-  const winning = Array(12).fill(0.15);
-  const mixed = [0.6, -0.5, ...Array(10).fill(0)];
-  const floor = (older: number[]) => calibratedBlockFloor(blockPrefix([...current, ...older]), 3, 1.000001, 4);
-  assert.ok(Math.abs(floor([...winning, ...winning]) - 1.200001) < 1e-8);
-  assert.ok(Math.abs(floor([...winning, ...mixed]) - 1.1333336667) < 1e-8);
-  assert.equal(floor([...winning, ...mixed.slice(1)]), 1.000001);
+test('the weaker older half decides: held the minimum = no raise, PF 1 or less = full raise', () => {
+  const near=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-9,`${a} ${b}`);
+  near(floorOf(1.2,3,1.2,4),1.2);
+  near(floorOf(3,1.1,1.2,4),1.3);
+  near(floorOf(1.1,3,1.2,4),1.3);
+  near(floorOf(3,1,1.2,4),1.4);
+  near(floorOf(.3,3,1.2,4),1.4);
+  // A complete winning half has no losses at all.
+  near(calibratedBlockFloor(blockPrefix([.3,-.2,.1,...Array(24).fill(.15)]),3,1.2,10),1.2);
+});
+
+test('the closes a floor judges never move it',()=>{
+  const older=[...half(1.1),...half(.9)];
+  const a=calibratedBlockFloor(blockPrefix([5,5,5,...older]),3,1.2,4),b=calibratedBlockFloor(blockPrefix([-5,-5,-5,...older]),3,1.2,4);
+  assert.equal(a,b);
+});
+
+test('the ratio is a dial: never under the minimum, never lower at a higher ratio, wide from 1 to 10',()=>{
+  for(const minimum of [1.000001,1.02,1.2,1.36])for(const older of [.2,.9,1,1.1,1.25,2]){
+    let prior=0;
+    for(let ratio=1;ratio<=10;ratio++){
+      const floor=floorOf(older,older,minimum,ratio);
+      assert.ok(floor>=minimum&&floor>=prior,`${minimum} ${older} ${ratio}`);
+      prior=floor;
+    }
+  }
+  assert.ok(floorOf(.9,.9,1.2,10)-floorOf(.9,.9,1.2,1)>.4);
 });
 
 test('a Short window needs its minimum wins on top of its PF floor',()=>{

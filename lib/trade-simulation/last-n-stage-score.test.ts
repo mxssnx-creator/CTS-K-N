@@ -397,13 +397,23 @@ test("a position joins a new Set when it becomes active and valid, not at entry"
   assert.equal(result.stages[0].laneEntries, 1)
 })
 
-test("stress: a persistent edge raises PF at every stage until Live, with many orders; no edge does not", async () => {
+test("stress: a persistent edge raises PF into Main and Real and Live keeps it, with many orders; no edge does not", async () => {
   const { ensureProcessingStageLastN, stageLastNChoices } = await import("../disjoint-last-n.ts")
   const { MAIN_TRADE_STAGE_PF_DEFAULTS } = await import("../main-trade-profit-factor.ts")
   const blocks = ensureProcessingStageLastN({}, 4, "full")
   const policiesByStage = Object.fromEntries(LAST_N_STAGES.map((stage) => [stage, stageLastNChoices(blocks, stage)]))
-  const run = (edgeShare: number) => {
-    let seed = 7
+  // One seed is noise of about 0.1 PF per stage, so the edge runs are pooled.
+  const run = (edgeShare: number, seeds: number[]) => {
+    const rowsOf = seeds.flatMap((seed) => runSeed(edgeShare, seed))
+    return LAST_N_STAGES.map((stage) => {
+      const rows = rowsOf.filter((row) => row.stage === stage)
+      let gain = 0
+      let loss = 0
+      for (const row of rows) row.netPct > 0 ? gain += row.netPct : loss -= row.netPct
+      return { stage, orders: rows.length / seeds.length, pf: loss > 0 ? gain / loss : Infinity }
+    })
+  }
+  const runSeed = (edgeShare: number, seed: number) => {
     const rnd = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32)
     const configs = 12
     const trades = []
@@ -420,21 +430,16 @@ test("stress: a persistent edge raises PF at every stage until Live, with many o
       }
     }
     const result = progressLastNLanes({ trades, policiesByStage, stages: LAST_N_STAGES, stagePf: MAIN_TRADE_STAGE_PF_DEFAULTS, positionCostPct: 0.08, stakeUsd: 10 })
-    return LAST_N_STAGES.map((stage) => {
-      const rows = result.admitted.filter((row) => row.stage === stage)
-      let gain = 0
-      let loss = 0
-      for (const row of rows) row.netPct > 0 ? gain += row.netPct : loss -= row.netPct
-      return { stage, orders: rows.length, pf: loss > 0 ? gain / loss : Infinity }
-    })
+    return result.admitted
   }
-  const edge = run(0.5)
-  for (let index = 1; index < edge.length; index++) {
-    assert.ok(edge[index].pf > edge[index - 1].pf, `PF rises into ${edge[index].stage}: ${JSON.stringify(edge)}`)
-  }
+  const edge = run(0.5, [7, 11, 23, 42])
+  const [base, main, real, live] = edge
+  assert.ok(main.pf > base.pf && real.pf > main.pf, `PF rises into Main and Real: ${JSON.stringify(edge)}`)
+  // Live repeats Real's evidence: it holds the level, it does not have to add to it.
+  assert.ok(live.pf > main.pf, `Live stays above Main: ${JSON.stringify(edge)}`)
   assert.ok(edge.at(-1)!.orders >= 200, `Live keeps many orders: ${JSON.stringify(edge)}`)
   assert.ok(edge.every((row) => row.pf > 1.25), JSON.stringify(edge))
-  const none = run(0)
+  const none = run(0, [7])
   assert.ok(none.every((row) => row.pf < 1.1), `no edge, no high PF: ${JSON.stringify(none)}`)
 })
 

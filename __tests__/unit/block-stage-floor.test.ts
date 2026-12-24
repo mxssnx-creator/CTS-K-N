@@ -53,11 +53,13 @@ describe("block PF floor starts at the stage minimum", () => {
   })
 
   test("auto calibration starts from the stage minimum, never below it", () => {
-    // 34 closes = 10 required + 24 calibration; every window has PF 1.05, below the 1.2 minimum,
-    // so the calibrated floor stays exactly at the stage minimum.
-    const stats = derivePosWindowStats(alternatingRecords(34), 10, AUTO_LONG_ONLY, 1.2)
-    expect(stats.blockDecision?.minPf).toBeCloseTo(1.2, 9)
-    expect(stats.blockDecision?.state).toBe("failed")
+    // 34 closes = 10 required + 24 calibration. Older closes that held the minimum leave the floor on it.
+    const held = derivePosWindowStats(alternatingRecords(34, 1.6), 10, AUTO_LONG_ONLY, 1.2)
+    expect(held.blockDecision?.minPf).toBeCloseTo(1.2, 9)
+    // Every window has PF 1.05, three quarters of the way from the 1.2 minimum to 1: three quarters of the 0.2 raise.
+    const weak = derivePosWindowStats(alternatingRecords(34), 10, AUTO_LONG_ONLY, 1.2)
+    expect(weak.blockDecision?.minPf).toBeCloseTo(1.35, 9)
+    expect(weak.blockDecision?.state).toBe("failed")
   })
 })
 

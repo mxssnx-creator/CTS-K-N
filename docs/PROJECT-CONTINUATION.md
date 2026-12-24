@@ -15,6 +15,36 @@ Checked on 10.2 million random lane decisions (436,945 qualified, broken and leg
 output of the B, C and 4-symbol books: no difference. Peak memory of the new code: 2.9 GB on B, 1.0 GB on C; the old code's
 was not recorded. Switching `laneScoreFromJoin` now also drops the held floors and reused lane results of the other ring.
 
+## 2026-12-24 — Auto PF ratio is a real dial; settings reach the engine in simulations
+
+**Dial.** The ratio now raises the floor of Sets whose older closes missed the stage minimum, by up to 0.05 × ratio
+(`docs/auto-pf-calibration.md`). Default stays 4. Engine stages on TP steps 1-18, 20 symbols, 0.15 % cost, distinct orders
+@ PF, 2026-11-30 to 12-10 / 12-10 to 12-18:
+
+| Stage | Before (ratio 4) | Ratio 1 | Ratio 4 (default) | Ratio 10 |
+|---|---|---|---|---|
+| Base | 36,063 @ 0.74 / 26,646 @ 0.84 | 32,518 @ 0.75 / 22,584 @ 0.85 | 26,936 @ 0.76 / 16,402 @ 0.90 | 24,790 @ 0.78 / 13,952 @ 0.93 |
+| Main | 16,894 @ 0.66 / 15,192 @ 0.81 | 14,890 @ 0.67 / 12,336 @ 0.82 | 12,078 @ 0.68 / 8,268 @ 0.87 | 11,066 @ 0.68 / 6,465 @ 0.90 |
+| Real | 6,785 @ 0.63 / 7,961 @ 0.71 | 5,940 @ 0.63 / 6,315 @ 0.71 | 4,754 @ 0.63 / 3,863 @ 0.71 | 4,280 @ 0.64 / 2,726 @ 0.72 |
+| Live | 2,560 @ 0.58 / 3,808 @ 0.62 | 2,265 @ 0.58 / 2,883 @ 0.61 | 1,744 @ 0.58 / 1,614 @ 0.60 | 1,527 @ 0.58 / 1,015 @ 0.64 |
+
+It helps Base and Main. Real and Live only get fewer orders and less drawdown, at the same PF. Nothing reaches PF 1.
+On generated trades where half of the configs have a lasting edge (6 seeds), the new floor raises PF at Base, Main and Real
+in every seed and Live in five (mean Live 1.57 to 1.63). Live then holds Real's level instead of adding to it, so the
+stress test now asks for a rise into Main and Real and a Live above Main, on four pooled seeds instead of one.
+Only widening the old 0.2 cap was tested as well and changed nothing.
+
+**Settings in simulations.** Code loaded from an `.mts` script got a second copy of modules that hold settings, so
+`setOverallPfMinSamples` and `setAutoPfRecalcSamples` called there never reached the engine code. Rerun on the engine's copy:
+
+- Recalculation after 1, 12, 25 or 50 closes: PF within 0.02 at every stage. Drawdown grows slightly with a longer pause.
+  Default stays 12.
+- Overall minimum samples 2, 4 or 12: identical. That is by construction: ranges that each hold a floor above 1 also pool
+  above 1.
+- Extra Real lanes with a negative Short 4/8 beside a Long 10/20, or a negative Last 6-8: no additional orders. Without a
+  Long, a negative Short cannot pass Real at all, because the whole window must still clear the stage minimum. That is why
+  the earlier R3 run changed nothing. R4 had stopped on the limit of 5 Last positions.
+
 ## 2026-12-24 — Proof gate per TP step and side (on by default)
 
 Real strategy orders now need two open checks: the connection's Live regime guard and the proof gate of their own TP step
