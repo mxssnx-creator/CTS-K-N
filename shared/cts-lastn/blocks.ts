@@ -44,16 +44,25 @@ export const AUTO_PF_CALIBRATION = 24;
 export const LAST_N_OUTCOME_RING_CAP = 600;
 const MIN_SETTLED_PF = 1.000001;
 
-/** The weaker half of older, disjoint observations can raise the decision floor. */
+/** The most one ratio point can raise the floor: 0.2 at the default ratio 4, 0.5 at ratio 10. */
+export const AUTO_PF_RAISE_PER_RATIO = .05;
+/** At least this much under the minimum earns the full raise when the minimum itself sits close to 1. */
+const AUTO_PF_SHORTFALL_SPAN_MIN = .05;
+
+/**
+ * A Set that did not hold the minimum on its older closes has to show more on its newer ones. The weaker of two older,
+ * disjoint halves decides: at the minimum or above there is no raise, at PF 1 or below the raise is full, between them it
+ * is proportional. A higher ratio raises more, so it means fewer orders at a higher PF, and never lowers a floor.
+ * Without both complete halves the floor stays at the minimum.
+ */
 export function calibratedBlockFloor(pre:BlockPrefix, required:number, minimum:number, ratio:number):number {
   const half = AUTO_PF_CALIBRATION / 2;
   const recent = blockWindow(pre, required, half, minimum);
   const earlier = blockWindow(pre, required + half, half, minimum);
   if (recent.pf === null || earlier.pf === null) return minimum;
-  // Positive infinity means a complete sample with gains and no losses.
-  // The weaker half still controls the increase, including the existing cap.
-  const surplus = Math.max(0, Math.min(recent.pf, earlier.pf) - minimum);
-  return minimum + Math.min(.2, surplus * ratio / 6);
+  const shortfall = minimum - Math.min(recent.pf, earlier.pf);
+  const share = Math.min(1, Math.max(0, shortfall / Math.max(minimum - 1, AUTO_PF_SHORTFALL_SPAN_MIN)));
+  return minimum + AUTO_PF_RAISE_PER_RATIO * ratio * share;
 }
 
 /** The block floor starts at the stage's own minimum (never below 1.000001) and the auto calibration adds on top. */

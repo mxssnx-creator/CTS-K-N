@@ -91,25 +91,25 @@ describe("derivePosWindowStats uses the held floor between recalculations", () =
     expect(stats.blockDecision?.minPf).toBeCloseTo(uncachedFloor(high), 9)
   })
 
-  // A weak regime (PF 0.8) gives a floor of exactly the stage minimum, while the strong regime (PF 3)
-  // gives the capped 1.4; the two differ, so each assertion below can tell held from recalculated.
+  // A strong regime (PF 3) leaves the floor on the stage minimum, while a weak one (PF 0.8) earns the full raise
+  // to 1.4; the two differ, so each assertion below can tell held from recalculated.
   test("closes below the recalc span keep the held floor", () => {
-    const strong = closes(34, 3, 1)
-    const first = derivePosWindowStats(strong, 10, AUTO, STAGE_MINIMUM, "set-a")
-    const weak = closes(40, 0.8, 1)
-    expect(uncachedFloor(weak)).toBeCloseTo(STAGE_MINIMUM, 9)
-    expect(uncachedFloor(strong)).toBeGreaterThan(STAGE_MINIMUM)
-    const held = derivePosWindowStats(weak, 10, AUTO, STAGE_MINIMUM, "set-a")
+    const weak = closes(34, 0.8, 1)
+    const first = derivePosWindowStats(weak, 10, AUTO, STAGE_MINIMUM, "set-a")
+    const strong = closes(40, 3, 1)
+    expect(uncachedFloor(strong)).toBeCloseTo(STAGE_MINIMUM, 9)
+    expect(uncachedFloor(weak)).toBeCloseTo(1.4, 9)
+    const held = derivePosWindowStats(strong, 10, AUTO, STAGE_MINIMUM, "set-a")
     expect(held.blockDecision?.minPf).toBeCloseTo(first.blockDecision?.minPf ?? NaN, 9)
     expect(held.blockDecision?.minPf).toBeGreaterThan(STAGE_MINIMUM)
   })
 
   test("after the recalc span the floor matches a fresh calibration of the new ring", () => {
-    const strong = closes(34, 3, 1)
-    derivePosWindowStats(strong, 10, AUTO, STAGE_MINIMUM, "set-a")
-    const weak = closes(46, 0.8, 1)
-    const recalculated = derivePosWindowStats(weak, 10, AUTO, STAGE_MINIMUM, "set-a")
-    expect(recalculated.blockDecision?.minPf).toBeCloseTo(uncachedFloor(weak), 9)
+    const weak = closes(34, 0.8, 1)
+    derivePosWindowStats(weak, 10, AUTO, STAGE_MINIMUM, "set-a")
+    const strong = closes(46, 3, 1)
+    const recalculated = derivePosWindowStats(strong, 10, AUTO, STAGE_MINIMUM, "set-a")
+    expect(recalculated.blockDecision?.minPf).toBeCloseTo(uncachedFloor(strong), 9)
     expect(recalculated.blockDecision?.minPf).toBeCloseTo(STAGE_MINIMUM, 9)
   })
 

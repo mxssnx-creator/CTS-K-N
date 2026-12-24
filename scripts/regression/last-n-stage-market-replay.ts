@@ -120,7 +120,7 @@ function previousAutoPfFloor(prefix: BlockPrefix, policy: BlockPolicy): number {
   const recent = blockWindow(prefix, count, half, 1.000001).pf
   const earlier = blockWindow(prefix, count + half, half, 1.000001).pf
   return recent === null || earlier === null || !Number.isFinite(recent) || !Number.isFinite(earlier)
-    ? 1.000001 : settledBlockProfitFactorFloor(prefix, policy)
+    ? 1.000001 : 1.000001 + Math.min(0.2, Math.max(0, Math.min(recent, earlier) - 1.000001) * policy.autoPfRatio / 6)
 }
 const sweep = process.argv.includes("--sweep")
 const expandedPlans: Plan[] = sweep

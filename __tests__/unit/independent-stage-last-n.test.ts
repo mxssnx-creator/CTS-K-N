@@ -168,7 +168,10 @@ test("each signed decision takes its own blocks and only older samples calibrate
   const exact = tape([1, -0.4, -0.4, 1, 1, 1, 1, ...Array.from({ length: 24 }, (_, i) => i % 2 ? -0.1 : 1)])
   expect(exact(positive).state).toBe("failed")
   expect(exact(shortNegative)).toMatchObject({ state: "qualified", stats: { count: 7 } })
-  expect(exact({ ...shortNegative, autoPfRatio: 4 }).stats?.blockDecision?.minPf).toBeCloseTo(1.200001)
+  // The older closes held the minimum, so the floor stays on it; weak older closes raise it.
+  expect(exact({ ...shortNegative, autoPfRatio: 4 }).stats?.blockDecision?.minPf).toBeCloseTo(1.000001)
+  const weakOlder = tape([1, -0.4, -0.4, 1, 1, 1, 1, ...Array.from({ length: 24 }, (_, i) => i % 2 ? -1 : 0.5)])
+  expect(weakOlder({ ...shortNegative, autoPfRatio: 4 }).stats?.blockDecision?.minPf).toBeCloseTo(1.200001)
   expect(exact(lastNegative).state).toBe("failed")
   const opposite = tape([-0.2, 0.5, 0.5, 1, 1, 1, 1])
   expect(opposite(lastNegative).state).toBe("qualified")
@@ -181,7 +184,7 @@ test("scalar and independent stages share the same Auto PF and outcome validatio
   const scalar = derivePosWindowStats(records, 7, policy)
   const grid = prepareStageLastNTape(records)(policy)
   expect(grid.stats?.blockDecision).toEqual(scalar.blockDecision)
-  expect(grid.stats?.blockDecision?.minPf).toBeCloseTo(1.200001)
+  expect(grid.stats?.blockDecision?.minPf).toBeCloseTo(1.000001)
   records[0] = "0.5|0||0.5|0.1"
   expect(derivePosWindowStats(records, 7, policy).blockDecision?.state).toBe("unknown")
   expect(prepareStageLastNTape(records)(policy).state).toBe("unknown")

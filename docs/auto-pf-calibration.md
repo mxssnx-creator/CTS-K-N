@@ -5,7 +5,9 @@ Scope: Last-N block decisions that carry `autoPfRatio` (whole number 1–10, def
 ## Floor
 
 - The floor starts at the stage's own PF minimum (Base 1.2, Main/Real/Live 1.3 by default), never below 1.000001. Each window also has its own floor: Long at least 1.25, Short and a negative Last at least 1.15; a higher stage minimum wins.
-- Auto calibration adds `min(0.2, surplus × ratio / 6)`. The surplus is the weaker of two 12-close windows beyond the block (`AUTO_PF_CALIBRATION = 24`) above the stage minimum.
+- Auto calibration adds `0.05 × ratio × share` (`calibratedBlockFloor`). `share` comes from the weaker of two 12-close windows beyond the block (`AUTO_PF_CALIBRATION = 24`): 0 when it held the stage minimum, 1 at PF 1 or below, proportional between them. Without both windows nothing is added.
+- So the ratio is a dial: 1 = more orders at a lower PF, 10 = fewer orders at a higher PF. The largest raise is 0.05 at 1, 0.2 at 4 and 0.5 at 10. A higher ratio never lowers a floor.
+- Until 2026-12-24 the raise was `min(0.2, surplus × ratio / 6)` and applied to Sets whose older closes were *above* the minimum. It asked the most from proven Sets, nothing from weak ones, and ratio 1, 4 and 10 gave the same orders.
 - A block whose classic PF is below the floor cannot qualify, at any stage.
 
 ## Independence
@@ -47,6 +49,7 @@ Changing the value clears the held floors, so the new pause applies from the nex
 ## Verification
 
 - `__tests__/unit/auto-pf-recalc-pause.test.ts`: default and clamping; no hold below the minimum; calibrate once, hold, recalculate at the span; independent Sets; shrink recalculates; the held floor differs from a recalculated one, and each matches an uncached calibration.
+- `shared/cts-lastn/blocks.test.ts`: the ratio never lowers a floor and never goes under the minimum; the closes a floor judges do not move it; the weaker older half decides.
 - `__tests__/unit/block-stage-floor.test.ts`: a block at classic PF 1.05 fails under a 1.2 minimum; the floor never sits below the stage minimum; `blockPrefix` keeps all values.
 - `__tests__/unit/post-base-pf-floor.test.ts`: every admitted lineage row meets its stage minimum on the ratio.
 

@@ -11,8 +11,14 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { LAST_N_STAGES, ensureProcessingStageLastN, stageLastNChoices, stageLongMode, type LastNStage } from "../lib/disjoint-last-n.ts"
 import { AXIS_MIN_PROFIT_FACTOR_DEFAULT } from "../lib/axis-performing.ts"
 import { MAIN_TRADE_STAGE_PF_DEFAULTS } from "../lib/main-trade-profit-factor.ts"
-import { setOverallPfMinSamples, overallPfMinSamples, blockPolicyKey } from "../shared/cts-lastn/blocks.ts"
+import { createRequire } from "node:module"
+import { blockPolicyKey } from "../shared/cts-lastn/blocks.ts"
 import { progressLastNLanes, type LastNScoreTrade } from "../lib/trade-simulation/last-n-stage-score.ts"
+
+// The engine code loads its own instance of a module that holds settings. A setter imported here would change a second
+// copy the engine never reads, so take it from the instance the engine uses.
+const { setOverallPfMinSamples, overallPfMinSamples } =
+  createRequire(import.meta.url)("../shared/cts-lastn/blocks.ts") as typeof import("../shared/cts-lastn/blocks.ts")
 
 interface BookTrade extends LastNScoreTrade {
   joinBars?: number
