@@ -478,10 +478,11 @@ test("variant Sets appear where the engine creates them: Axis from Main, Block c
 })
 
 test("records from join: a stage Set keeps what its own order earned, not the move before the join", () => {
-  // Two wins validate Base. x joins at 5 with +1.2 from entry, but an order opened at the join earns only -0.3.
+  // Two wins validate Base. x ends +1.2 from entry, but -0.3 from the price it joined at. Its fresh order (+5) ends
+  // later, so it is not known at x's close and must never be what the Set records.
   const trades = [
     freshTrade(0, 1.5), freshTrade(1, 1.5, 3),
-    { ...freshTrade(2, 1.2, 9), validAt: 5, joinNetPct: -0.3 },
+    { ...freshTrade(2, 1.2, 9), validAt: 5, laneNetPct: -0.3, joinNetPct: 5, joinExitTime: 40 },
     { ...freshTrade(6, 0.9, 12), validAt: 7 },
   ]
   const run = (recordFrom: "entry" | "join") => progressLastNLanes({
@@ -490,8 +491,9 @@ test("records from join: a stage Set keeps what its own order earned, not the mo
   })
   const entry = run("entry")
   assert.deepEqual(entry.admitted.filter((item) => item.stage === "base").map((item) => item.netPct), [1.2, 0.9])
-  assert.equal(entry.admitted[0].joinNetPct, -0.3)
-  // From join: x is recorded at -0.3, and the entry without a replay inside the tape is not recorded at all.
+  assert.equal(entry.admitted[0].joinNetPct, 5)
+  assert.equal(entry.admitted[0].joinExitTime, 40)
+  // From join: x is recorded at -0.3, and the entry without a join result is not recorded at all.
   const join = run("join")
   assert.deepEqual(join.admitted.filter((item) => item.stage === "base").map((item) => item.netPct), [-0.3])
 })

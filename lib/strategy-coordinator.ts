@@ -33,7 +33,7 @@ import {
   type StageLastNLane,
   type StageLastNTape,
 } from "@/lib/stage-last-n-lineage"
-import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, fillEmptyLaneSet, normalizeLaneJoinConfirmSeconds, opensForNextStage, stampConfirmedJoins, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
+import { LANE_JOIN_CONFIRM_SECONDS_DEFAULT, fillEmptyLaneSet, normalizeLaneJoinConfirmSeconds, openPositionMark, opensForNextStage, stampConfirmedJoins, type LaneOpenPosition } from "@/lib/stage-lane-open-entries"
 import {derivePosWindowStats} from "@/lib/pos-history";
 import {PORTED_CATALOG as VOLUME_SOURCE_CATALOG} from "@/shared/cts-indications/catalog.ts"
 import { DDR_DEFAULT_MAX, drawdownRatioNewestFirst, maxDrawdownRatioSetting, passesDrawdownRatio } from "@/lib/drawdown-ratio"
@@ -109,6 +109,8 @@ import {
   getStrategyLedgerTotals,
   getStrategySetWindowBatch as readStrategySetWindowBatch,
   baseMeasuredHistoryRejection,
+  normalizeLaneScoreFromJoin,
+  setLaneScoreFromJoin,
   type StrategyLedgerTotals,
   type StrategySetLedgerSnapshot,
   type PosWindowStats,
@@ -1962,6 +1964,7 @@ export function selectLiveSetsWithActivePriority(
   activeSetKeys: ReadonlySet<string>,
   metrics: Pick<EvaluationMetrics, "minProfitFactor" | "maxDrawdownTime" | "maxDrawdownRatio">,
   _legacyMaximum?: number,
+  factors?: { baseFactor?: unknown; increaseFactor?: unknown },
 ): { selected: StrategySet[]; active: StrategySet[] } {
   const active: StrategySet[] = []
   const candidates: StrategySet[] = []
@@ -1972,7 +1975,7 @@ export function selectLiveSetsWithActivePriority(
     if (activeSetKeys.has(set.setKey)) {
       active.push(set)
     } else if (
-      set.avgProfitFactor >= stageMinimumForTakeProfit("live", set.takeProfitMarketPct, metrics.minProfitFactor) &&
+      set.avgProfitFactor >= stageMinimumForTakeProfit("live", set.takeProfitMarketPct, metrics.minProfitFactor, factors?.baseFactor, factors?.increaseFactor) &&
       set.avgDrawdownTime <= metrics.maxDrawdownTime
     ) {
       candidates.push(set)
@@ -3419,7 +3422,8 @@ export class StrategyCoordinator {
       for (const position of active) {
         const id = String(position?.id || position?.position_id || "").trim()
         if (!id) continue
-        const storedFactor = Number(position.profit_factor ?? position.profitFactor ?? position.effective_profit_factor)
+        // The mark, not the stored profit_factor: that is the Set's score when the position was opened and never moves.
+        const mark = openPositionMark(position)
         book.push({
           id,
           setKey: String(position.strategy_set_key || position.strategySetKey || position.setKey || "").trim() || undefined,
@@ -3427,7 +3431,8 @@ export class StrategyCoordinator {
           symbol: String(position.symbol || "").trim() || undefined,
           direction: normalizeTradeDirection(position.direction ?? position.side) || undefined,
           indicationType: String(position.indication_type || position.indicationType || "").trim() || undefined,
-          profitFactor: Number.isFinite(storedFactor) ? storedFactor : undefined,
+          profitFactor: mark?.ratio,
+          markPrice: mark?.price,
           status: String(position.status || "open"),
           sizeMultiplier: Number(position.size_multiplier ?? position.sizeMultiplier) || undefined,
           leverage: Number(position.leverage) || undefined,
@@ -3769,16 +3774,18 @@ export class StrategyCoordinator {
   ): Promise<void> {
     const pending = memberships.filter(({ positionId, setKey }) => !this._laneMembers.has(`${positionId}\u0000${setKey}`))
     if (pending.length === 0) return
-    const { recordStrategyPositionEntry } = await import("@/lib/pos-history")
+    const { laneMemberEntryId, laneScoreFromJoin, recordLaneJoinMark, recordStrategyPositionEntry } = await import("@/lib/pos-history")
     for (let start = 0; start < pending.length; start += 64) {
       await Promise.all(pending.slice(start, start + 64).map(async ({ positionId, setKey, parentSetKey }) => {
         const position = openById.get(positionId)
         if (!position?.symbol || !position.direction) return
         try {
+          // Join-price scoring books this position from here, so the mark comes first. Without one the join waits.
+          if (laneScoreFromJoin(this.connectionId) && !await recordLaneJoinMark(this.connectionId, positionId, setKey, Number(position.markPrice), Date.now())) return
           await recordStrategyPositionEntry({
             connectionId: this.connectionId,
             positionId,
-            entryId: `${positionId}:member:${setKey}`,
+            entryId: laneMemberEntryId(positionId, setKey),
             setKey,
             parentSetKey,
             symbol: position.symbol,
@@ -4394,6 +4401,7 @@ export class StrategyCoordinator {
       this._coordinationSettings.laneJoinConfirmSeconds = normalizeLaneJoinConfirmSeconds(
         (s as any).laneJoinConfirmSeconds ?? (s as any).lane_join_confirm_seconds,
       )
+      setLaneScoreFromJoin(this.connectionId, normalizeLaneScoreFromJoin((s as any).laneScoreFromJoin))
       this._coordinationSettings.axisPerformingOnly = normalizeAxisPerformingOnly(
         (s as any).axisPerformingOnly ?? (s as any).axis_performing_only,
       )

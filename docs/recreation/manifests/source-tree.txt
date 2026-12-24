@@ -474,6 +474,7 @@ __tests__/unit/quickstart-live-readiness.test.ts
 __tests__/unit/quickstart-ordering.test.ts
 __tests__/unit/quickstart-overview-snapshot.test.ts
 __tests__/unit/quickstart-timeouts.test.ts
+__tests__/unit/range-band-engine-cycle.test.ts
 __tests__/unit/range-set-protection.test.ts
 __tests__/unit/rate-limiter-queue.test.ts
 __tests__/unit/real-position-durability.test.ts
@@ -2269,6 +2270,7 @@ scripts/short-range-capture.ts
 scripts/short-range-research.ts
 scripts/sim-25x3d-lastn.mts
 scripts/sim-all-50x3d.mts
+scripts/sim-live-diagnose.mts
 scripts/sim-tactics.mts
 scripts/simulate-last-6h.ts
 scripts/simulate-signal-source-ranking.ts

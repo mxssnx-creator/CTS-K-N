@@ -41,6 +41,8 @@ export function rangeHoldLimitMs(holdBars: unknown): number | undefined {
 export function closedBars(
   candles: ReadonlyArray<{ timestamp?: number | string; time?: number | string; t?: number | string; close?: number | string; c?: number | string }>,
   minutes: number = RANGE_BAND_BAR_MINUTES,
+  /** Everything before this time is known to be complete, so a bar ending there has closed without a later candle. */
+  completedThroughMs = Number.NaN,
 ): { closes: number[]; barStartMs: number } {
   const bucketMs = minutes * 60_000
   const closes: number[] = []
@@ -63,6 +65,10 @@ export function closedBars(
     bucket = b
     last = close
     lastTs = ts
+  }
+  if ((bucket + 1) * bucketMs <= completedThroughMs) {
+    closes.push(last)
+    closedBucket = bucket
   }
   return { closes, barStartMs: Number.isFinite(closedBucket) ? closedBucket * bucketMs : Number.NaN }
 }
@@ -181,7 +187,13 @@ export function rangeContinuationSignal(
 }
 
 /** Close-only trade. The stop is checked before the target on the same bar. */
-export function rangeTradePnl(
+export function rangeTradePnl(...args: Parameters<typeof rangeTradeExit>): number | null {
+  const [closes, index, , profile] = args
+  return index + profile.holdBars >= closes.length ? null : rangeTradeExit(...args)?.pnl ?? null
+}
+
+/** The same trade with the bar it ends on. Null while it is still open at the last close. */
+export function rangeTradeExit(
   closes: readonly number[],
   index: number,
   direction: "long" | "short",
@@ -189,16 +201,17 @@ export function rangeTradePnl(
   size = 1,
   /** The position's real round-trip cost. Defaults to the profile's signal cost. */
   costPct = profile.costPct,
-): number | null {
+): { pnl: number; exitIndex: number } | null {
   const entry = closes[index]
-  const exitAt = index + profile.holdBars
-  if (!(entry > 0) || exitAt >= closes.length) return null
+  if (!(entry > 0)) return null
   const sign = direction === "long" ? 1 : -1
-  let pnl = (closes[exitAt] - entry) / entry * 100 * sign
   for (let step = 1; step <= profile.holdBars; step++) {
+    if (index + step >= closes.length) return null
     const move = (closes[index + step] - entry) / entry * 100 * sign
-    if (move <= -profile.stopLossPct) { pnl = -profile.stopLossPct; break }
-    if (move >= profile.takeProfitPct) { pnl = profile.takeProfitPct; break }
+    const exit = move <= -profile.stopLossPct ? -profile.stopLossPct
+      : move >= profile.takeProfitPct ? profile.takeProfitPct
+      : step === profile.holdBars ? move : null
+    if (exit !== null) return { pnl: (exit - costPct) * size, exitIndex: index + step }
   }
-  return (pnl - costPct) * size
+  return null
 }
