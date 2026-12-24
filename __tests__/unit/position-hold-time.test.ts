@@ -3,6 +3,7 @@ import {
   effectiveHoldLimitMs, holdTimeRangeKey, normalizePositionHoldMs, normalizeHoldByTarget, positionHoldCapMs, positionHoldExpiry, positionTimestampMs, targetHoldMs, type HoldTimeTrial,
 } from "@/lib/position-hold-time"
 import { autoHoldCheckpoint, completeAutoHoldTrial, getAutomaticHoldMs, holdEvidenceKey, queueAutoHoldTrial } from "@/lib/auto-hold-time"
+import { DEFAULT_ENGINE_TIMINGS } from "@/lib/engine-timings"
 import { getRedisClient, initRedis } from "@/lib/redis-db"
 
 const start = Date.UTC(2026, 10, 27, 9)
@@ -20,9 +21,9 @@ test("the minimum range band reads the minimal hold setting, and a band's own li
   expect(effectiveHoldLimitMs(positionHoldCapMs(settings, "minimum"), minutes(90))).toBe(minutes(45))
 })
 
-test("a Main or Signal position holds by its target until the operator sets a limit", () => {
+test("a Main or Signal position holds by its target only when that is switched on and no other limit is saved", () => {
   const at = (settings: object, range: string, target?: unknown) =>
-    positionHoldCapMs({ maxPositionHoldMs: minutes(240), positionHoldByRange: {}, autoHoldTimeEnabled: false, ...settings }, range, target)
+    positionHoldCapMs({ maxPositionHoldMs: minutes(240), positionHoldByRange: {}, autoHoldTimeEnabled: false, holdByTargetEnabled: true, ...settings }, range, target)
   expect([0.4, 0.7, 0.8, 1.2, 1.3, 5].map((target) => at({}, "signals", target) / minutes(60))).toEqual([4, 4, 12, 12, 24, 24])
   expect(at({}, "signals", "1.8")).toBe(minutes(1440))
   expect(at({}, "signals")).toBe(minutes(240))
@@ -32,12 +33,14 @@ test("a Main or Signal position holds by its target until the operator sets a li
   expect(at({}, "direct", 5)).toBe(minutes(240))
   expect(at({}, "low-range", 5)).toBe(minutes(240))
   expect(at({ holdByTargetEnabled: false }, "signals", 5)).toBe(minutes(240))
+  expect(at({ holdByTargetEnabled: undefined }, "signals", 5)).toBe(minutes(240))
+  expect(DEFAULT_ENGINE_TIMINGS.holdByTargetEnabled).toBe(false)
   expect(at({ maxPositionHoldMs: minutes(60) }, "signals", 5)).toBe(minutes(60))
   expect(at({ maxPositionHoldMs: 0 }, "signals", 5)).toBe(0)
   expect(at({ positionHoldByRange: { signals: 480 } }, "signals", 5)).toBe(minutes(480))
   // A position opened with a shorter committed limit keeps it.
   expect(effectiveHoldLimitMs(at({}, "signals", 5), minutes(240))).toBe(minutes(240))
-  expect([undefined, "", "true", 1, false, "0", "off"].map(normalizeHoldByTarget)).toEqual([true, true, true, true, false, false, false])
+  expect([undefined, "", "true", 1, false, "0", "off"].map(normalizeHoldByTarget)).toEqual([false, false, true, true, false, false, false])
   expect(targetHoldMs(0)).toBeUndefined()
 })
 

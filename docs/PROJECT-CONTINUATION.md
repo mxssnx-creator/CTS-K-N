@@ -1,12 +1,27 @@
-## 2026-12-24 — Main and Signal positions hold by their target (on by default)
+## 2026-12-24 — Hold by target for Main and Signal positions (available, off by default)
 
-Maximum hold: 4 h for targets up to 0.7 % (TP step 7), 12 h up to 1.2 % (step 12), 24 h above. It replaces the shared 4 h
+**Why off:** it improves the pool of entries in every test, but not the orders the stages let through. Range-signal entries,
+all stages at the default settings, TP steps 1-18, distinct orders @ PF (without the best day) and drawdown, tuning /
+validation / final week:
+
+| Stage | 4 h | By target |
+|---|---|---|
+| Entries | 237,792 @ 0.73 (0.72) dd 41,157 / 183,306 @ 0.76 (0.71) dd 27,048 / 133,993 @ 0.73 (0.69) dd 21,429 | 217,227 @ 0.77 (0.76) dd 37,766 / 161,980 @ 0.83 (0.79) dd 21,025 / 116,692 @ 0.80 (0.76) dd 19,020 |
+| Base | 20,464 @ 0.80 (0.63) dd 4,823 / 7,389 @ 0.67 (0.60) dd 1,686 / 9,512 @ 0.66 (0.61) dd 2,183 | 22,437 @ 0.77 (0.61) dd 7,158 / 11,439 @ 0.83 (0.73) dd 2,172 / 12,321 @ 0.69 (0.62) dd 3,679 |
+| Main | 7,778 @ 0.75 (0.57) dd 2,625 / 2,365 @ 0.60 (0.53) dd 702 / 3,521 @ 0.62 (0.55) dd 980 | 8,687 @ 0.70 (0.57) dd 3,735 / 4,721 @ 0.77 (0.65) dd 1,365 / 5,121 @ 0.66 (0.56) dd 1,721 |
+| Real | 2,738 @ 0.72 (0.56) dd 1,182 / 702 @ 0.54 (0.50) dd 259 / 1,210 @ 0.59 (0.50) dd 419 | 2,877 @ 0.62 (0.52) dd 1,582 / 1,794 @ 0.65 (0.57) dd 797 / 1,794 @ 0.61 (0.52) dd 725 |
+| Live | 888 @ 0.67 (0.54) dd 496 / 189 @ 0.41 (0.41) dd 97 / 340 @ 0.67 (0.57) dd 117 | 841 @ 0.59 (0.52) dd 587 / 600 @ 0.61 (0.55) dd 297 / 564 @ 0.51 (0.42) dd 296 |
+
+With one position per step, symbol and side the picture is the same: Live 0.74 / 0.37 / 0.61 becomes 0.63 / 0.65 / 0.57 with
+more drawdown in every period. Tuning alone fails the rule (PF up, drawdown not up), so the final week did not decide it.
+
+Switched on, the maximum hold is 4 h for targets up to 0.7 % (TP step 7), 12 h up to 1.2 % (step 12), 24 h above. It replaces the shared 4 h
 for the Main and Signal ranges, as long as the system maximum is at its default (240 min) and the range has no saved value.
 Range bands, Low-Range, presets and Direct Trade keep their limits. Setting: System > Position holding time > "Hold by
 target" (`hold_by_target`). Open positions keep the limit they were opened with.
 
 20 symbols, 0.15 % cost, orders @ PF (without the best day) and drawdown in summed percent. Tuning 2026-11-30 to 12-10 /
-validation 12-10 to 12-18 / final 12-18 to 12-24. The final week was opened once, after this choice was fixed. Signal rows:
+validation 12-10 to 12-18 / final 12-18 to 12-24. The final week was opened once, after the rule itself was fixed. The entries on their own. Signal rows:
 entries of the engine's eight distinct sources with the brackets it trades, one position per symbol and side. Direct rows:
 one position per type, symbol and side.
 
@@ -19,7 +34,7 @@ one position per type, symbol and side.
 | Direct active | 3,940 @ 0.83 (0.80) dd 512 / 1,672 @ 0.72 (0.68) dd 330 / 1,272 @ 0.73 (0.64) dd 269 | 3,235 @ 0.86 (0.83) dd 402 / 1,101 @ 0.80 (0.73) dd 231 / 848 @ 0.77 (0.69) dd 193 |
 
 All eight tested brackets, TP steps 8, 12 and 18, all eight sources and all six direct types (direction, move, active,
-optimal, trend, auto) gain in all three periods, with and without the best day, with less drawdown. Direct types overlap
+optimal, trend, auto) gain in all three periods as entries, with and without the best day, with less drawdown. Direct types overlap
 strongly: direction and move are almost the same orders. Trailing lanes gain 0.00 to 0.03 in tuning and validation. Common
 indicators share the Main range and were not measured on their own.
 
@@ -37,7 +52,7 @@ validation: step 8 0.65 / 0.76 becomes 0.57 / 0.65, step 12 0.71 / 0.79 becomes 
   validation. 60 minutes helped in the final week; that is not used, because that week was only for the fixed choice.
 
 **Simulation:** `replaySignalMatrix` booked the target in the configuration's name, while the engine trades a wider one
-("TP 1 %, stop 1 %" trades 1.56 %). `sim-25x3d-lastn.mts` now passes the engine's bracket and hold.
+("TP 1 %, stop 1 %" trades 1.56 %). `sim-25x3d-lastn.mts` now passes the engine's bracket.
 
 ## 2026-12-24 — Take-profit steps 1-18 as their own Signal lanes (off by default)
 

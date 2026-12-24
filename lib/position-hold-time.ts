@@ -10,13 +10,14 @@ export interface PositionHoldTimeSettings {
   maxPositionHoldMs: number
   autoHoldTimeEnabled: boolean
   positionHoldByRange: HoldTimeByRange
-  /** Main and Signal positions hold by their target (`targetHoldMs`). Missing means on. */
+  /** Main and Signal positions hold by their target (`targetHoldMs`). Off by default: it helps the pool of
+   * entries, but the Live stage lost PF and drew down more with it (docs/PROJECT-CONTINUATION.md, 2026-12-24). */
   holdByTargetEnabled?: boolean
 }
 
-/** On unless it was switched off explicitly. */
+/** Off unless it was switched on explicitly. */
 export function normalizeHoldByTarget(raw: unknown): boolean {
-  return !(raw === false || raw === 0 || ["0", "false", "off"].includes(String(raw ?? "").trim().toLowerCase()))
+  return raw === true || ["1", "true", "on"].includes(String(raw ?? "").trim().toLowerCase())
 }
 
 /**
@@ -67,21 +68,21 @@ export function holdTimeRangeKey(range: string): HoldTimeRange | string {
 }
 
 /**
- * The hold cap of a range. A saved range value or a changed system maximum always decides. While both are at their
- * defaults, a Main or Signal position with a known target holds by that target; a saved Main or Signal value may then be
+ * The hold cap of a range. A saved range value or a changed system maximum always decides. With hold by target
+ * switched on and both at their defaults, a Main or Signal position with a known target holds by that target; a saved Main or Signal value may then be
  * longer than the default system maximum as well. Range bands, Low-Range, presets and Direct Trade keep their own limits.
  */
 export function positionHoldCapMs(settings: PositionHoldTimeSettings, range?: string, takeProfitPct?: unknown): number {
   const key = range ? holdTimeRangeKey(range) : undefined
   const rangeMinutes = settings.positionHoldByRange?.[key as HoldTimeRange]
-  const byTarget = settings.holdByTargetEnabled !== false && settings.maxPositionHoldMs === DEFAULT_POSITION_HOLD_MS &&
+  const byTarget = settings.holdByTargetEnabled === true && settings.maxPositionHoldMs === DEFAULT_POSITION_HOLD_MS &&
     /^(main|signals|signal-(short|medium|long))$/.test(key ?? "")
   if (rangeMinutes) return Math.min(byTarget ? MAX_POSITION_HOLD_MS : settings.maxPositionHoldMs, rangeMinutes * HOLD_MINUTE_MS)
   return (byTarget ? targetHoldMs(takeProfitPct) : undefined) ?? settings.maxPositionHoldMs
 }
 
 export function holdLimitsSignature(settings: PositionHoldTimeSettings): string {
-  return ["hold-v2", settings.holdByTargetEnabled !== false ? 1 : 0, settings.maxPositionHoldMs, ...HOLD_TIME_RANGES.map(range => positionHoldCapMs(settings, range))].join(":")
+  return ["hold-v2", settings.holdByTargetEnabled === true ? 1 : 0, settings.maxPositionHoldMs, ...HOLD_TIME_RANGES.map(range => positionHoldCapMs(settings, range))].join(":")
 }
 
 /** Open timestamps may be ISO strings, epoch milliseconds or legacy epoch seconds. */

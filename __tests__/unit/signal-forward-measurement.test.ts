@@ -159,8 +159,8 @@ describe("resolve: exactly-once booking and expiry", () => {
   it("expires an entry unbooked once bars past its cap never reached its first minute", async () => {
     const connectionId = `sigexp-${Date.now()}-${Math.random()}`
     await noteSignalForwardEntries({ connectionId, symbol: "BTCUSDT", price: 100, positionCostPct: 0.1, nowMs: T0 + 5_000, indications: [signalRow("long", "a")] })
-    // Bars start long after the entry and its 24 h hold: nothing can be graded honestly, so nothing is booked.
-    const late = [bar(1600, 100, 100.1, 99.9, 100), bar(1601, 100, 100.1, 99.9, 100)]
+    // Bars start long after the entry: nothing can be graded honestly, so nothing is booked.
+    const late = [bar(400, 100, 100.1, 99.9, 100), bar(401, 100, 100.1, 99.9, 100)]
     expect(await resolveSignalForwardMeasurements({ connectionId, symbol: "BTCUSDT", bars: late })).toHaveLength(0)
     expect((await readSignalForwardSummary(connectionId, ["BTCUSDT"])).open).toBe(0)
     const windows = await getPosWindowBatch(connectionId, "BTCUSDT", [{ indicationType: "signal", direction: "long" }], 25)

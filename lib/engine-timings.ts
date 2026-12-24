@@ -169,7 +169,7 @@ export const DEFAULT_ENGINE_TIMINGS: EngineTimings = {
   maxPositionHoldMs:    normalizePositionHoldMs(process.env.MAX_POSITION_HOLD_MS),
   autoHoldTimeEnabled: false,
   positionHoldByRange: {},
-  holdByTargetEnabled: true,
+  holdByTargetEnabled: false,
   progressionBufferFlushMs:  3_000,
   // ── API/Exchange operation timeout defaults ────────────────────────────
   apiTimeoutMs:            40_000,  // 40s general timeout for BingX API

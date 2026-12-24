@@ -245,7 +245,7 @@ export function SystemSettings() {
   const [engineSettings, setEngineSettings] = useState<EngineSettings | null>(null)
   const [timings, setTimings] = useState<EngineTimings>(DEFAULT_TIMINGS)
   const [autoHoldTime, setAutoHoldTime] = useState(false)
-  const [holdByTarget, setHoldByTarget] = useState(true)
+  const [holdByTarget, setHoldByTarget] = useState(false)
   const [holdTimeByRange, setHoldTimeByRange] = useState<HoldTimeByRange>({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -927,7 +927,7 @@ value={timings.normalizeMaxPerDirection}
             Hold by target
             <Switch checked={holdByTarget} onCheckedChange={setHoldByTarget} />
           </label>
-          <p className="text-xs text-muted-foreground">Main and Signal positions hold 4 h for targets up to 0.7 %, 12 h up to 1.2 % and 24 h above. A Main or Signals value below, or a changed system maximum, replaces it.</p>
+          <p className="text-xs text-muted-foreground">Off by default. Main and Signal positions hold 4 h for targets up to 0.7 %, 12 h up to 1.2 % and 24 h above. A Main or Signals value below, or a changed system maximum, replaces it. Fewer, longer positions; in tests the entries improved, but Live orders did not.</p>
           <label className="flex items-center justify-between gap-4 text-sm">
             Auto Hold Time
             <Switch checked={autoHoldTime} onCheckedChange={setAutoHoldTime} />
