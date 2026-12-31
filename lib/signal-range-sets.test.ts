@@ -76,6 +76,24 @@ test("fixed trailing keeps the entry distance while dynamic uses the peak ratio"
   })
   assert.equal(fixed.stopRangeRatio, 0.01)
   assert.ok(dynamic.stopRangeRatio > fixed.stopRangeRatio)
+  // 0.2 x (110 - 100) behind the peak, on both sides
+  assert.equal(dynamic.stopPrice, 108)
+  const short = calculateSignalTrailingTick({
+    entryPrice: 100, currentPrice: 90, side: "short", profile: { ...profile, mode: "signal_dynamic" },
+    active: false, anchor: 0, stopPrice: 0,
+  })
+  assert.equal(short.stopPrice, 92)
+  // the next ratchet waits until the peak moved half the gap further (1.0 at this gap of 2)
+  const early = calculateSignalTrailingTick({
+    entryPrice: 100, currentPrice: 110.9, side: "long", profile: { ...profile, mode: "signal_dynamic" },
+    active: true, anchor: 110, stopPrice: 108, stopRangeRatio: dynamic.stopRangeRatio,
+  })
+  assert.equal(early.changed, false)
+  const later = calculateSignalTrailingTick({
+    entryPrice: 100, currentPrice: 111, side: "long", profile: { ...profile, mode: "signal_dynamic" },
+    active: true, anchor: 110, stopPrice: 108, stopRangeRatio: dynamic.stopRangeRatio,
+  })
+  assert.equal(Math.round(later.stopPrice * 100) / 100, 108.8)
 })
 
 test("auto PF waits for a full sample and then pauses", () => {

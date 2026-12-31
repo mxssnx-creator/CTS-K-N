@@ -81,7 +81,7 @@ describe("Signal trailing contract", () => {
     expect(firstRatchet.changed).toBe(true)
     expect(firstRatchet.stopPrice).toBeGreaterThan(initial.stopPrice)
 
-    // A +5% favorable move uses 40% of that move as the stop range = 2%.
+    // A +5 price move: the stop stays 40 % of it (2.0) behind the peak, whatever the price level.
     const expanded = calculateSignalTrailingTick({
       entryPrice: 100,
       currentPrice: 105,
@@ -92,8 +92,8 @@ describe("Signal trailing contract", () => {
       stopPrice: firstRatchet.stopPrice,
       stopRangeRatio: firstRatchet.stopRangeRatio,
     })
-    expect(expanded.stopRangeRatio).toBeCloseTo(0.02, 12)
-    expect(expanded.stopPrice).toBeCloseTo(102.9, 12)
+    expect(expanded.stopRangeRatio).toBeCloseTo(2 / 105, 12)
+    expect(expanded.stopPrice).toBeCloseTo(103, 12)
   })
 
   test("keeps every Signal source and protection configuration in an independent execution slot", () => {
@@ -174,8 +174,8 @@ describe("Signal trailing contract", () => {
       stopPrice: initial.stopPrice,
       stopRangeRatio: initial.stopRangeRatio,
     })
-    expect(expanded.stopRangeRatio).toBeCloseTo(0.02, 12)
-    expect(expanded.stopPrice).toBeCloseTo(96.9, 12)
+    expect(expanded.stopRangeRatio).toBeCloseTo(2 / 95, 12)
+    expect(expanded.stopPrice).toBeCloseTo(97, 12)
     expect(resolveSignalExecutionLane({
       indicationType: "signal",
       trailingProfile: profile,

@@ -195,8 +195,9 @@ export type SignalTrailingTickResult = {
 /**
  * Calculate one Signal trailing tick without side effects.
  *
- * Stop range:
- *   max(configured minimum (never below 0.8 %), favorable move × ratio)
+ * Stop gap (price units):
+ *   max(current price × configured minimum (never below 0.8 %), ratio × (peak − entry))
+ * A ratio of 0.3 keeps the stop 30 % of the favorable price difference behind the peak.
  *
  * Ratchet threshold:
  *   previous stop range × update ratio
@@ -247,12 +248,13 @@ export function calculateSignalTrailingTick(
     if (!advanced) return unchanged
   }
 
-  const nextRange = profile.mode === "fixed"
-    ? minStopRatio
-    : Math.max(minStopRatio, favorableMoveRatio * positiveMoveRatio)
+  const nextGap = profile.mode === "fixed"
+    ? currentPrice * minStopRatio
+    : Math.max(currentPrice * minStopRatio, favorableMoveRatio * entryPrice * positiveMoveRatio)
+  const nextRange = nextGap / currentPrice
   const candidateStop = side === "long"
-    ? currentPrice * (1 - nextRange)
-    : currentPrice * (1 + nextRange)
+    ? currentPrice - nextGap
+    : currentPrice + nextGap
   const monotonicStop = input.stopPrice > 0
     ? side === "long"
       ? Math.max(input.stopPrice, candidateStop)
